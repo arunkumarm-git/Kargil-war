@@ -1,188 +1,332 @@
 /* Chapter 2: The Road to Dras (May 1999)
-   Isolated chapter module — reuses shared engine, combat, squad AI, decals, weapons,
-   voice acting, briefing-map.js, carry.js (2s bandage + shoulder carry), and adds
-   the reusable whistling artillery & overhead hard-cover system (src/features/artillery.js). */
+   Fixed terrain/culvert collisions, sculpted Dras River valley & eastern peaks,
+   broad sniper terraces with sandbags, detailed military convoy trucks,
+   plus Enemy Gunship Helicopter climax & pickupable RL-1 Rocket Launcher! */
 import { THREE } from '../core/three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, createSoldier, placeOnTerrain } from '../core/model-loader.js';
 import { ArtillerySystem } from '../features/artillery.js';
 import { CarryFeature } from '../features/carry.js';
 import { BriefingMap } from '../features/briefing-map.js';
+import { HelicopterFeature } from '../features/helicopter.js';
 
 function roadCenterX(z) {
-  return Math.sin((z + 10) * 0.022) * 8.2 + Math.cos(z * 0.011) * 2.8;
+  return Math.sin((z + 10) * 0.02) * 7.2 + Math.cos(z * 0.01) * 2.2;
 }
 
 function roadSlopeY(z) {
-  // Steady climb from South Staging Post (z=+140, y=2.0) north to Dras Camp (z=-130, y=14.2)
   const u = Math.max(0, Math.min(1, (140 - z) / 270));
-  return 2.0 + u * 12.2 + Math.sin(u * Math.PI * 2.0) * 0.4;
+  return 2.2 + u * 11.4 + Math.sin(u * Math.PI * 2.0) * 0.35;
 }
+
+const CULVERT_ZS = [88, 36, -16, -68];
+const LEDGE_ZS = [50, -14];
 
 function createHighwayHeightFn() {
   return (x, z) => {
     const rx = roadCenterX(z);
     const ry = roadSlopeY(z);
     const dx = x - rx;
-    const absDx = Math.abs(dx);
 
-    // Flat graded asphalt NH-1D roadbed (12.4 m wide)
-    if (absDx <= 6.2) return ry;
+    // Wide flat NH-1D roadbed (13 m wide)
+    if (Math.abs(dx) <= 6.5) return ry;
 
-    // West side (left): steep rocky Himalayan wall with two natural spotter ledges
-    if (dx < -6.2) {
-      const dist = -6.2 - dx;
-      let wall = ry + Math.pow(dist, 1.18) * 1.12;
-      // Carve small flat pockets for the 4 blast culverts on the west shoulder
-      for (const cz of [88, 36, -16, -68]) {
+    // West side (left): wide flat culvert bays & sniper terraces before steep cliff rises!
+    if (dx < -6.5) {
+      const dist = -6.5 - dx; // distance west past road edge
+
+      // Carve generous flat bay for each concrete blast culvert so cliff NEVER clips roof/player!
+      for (const cz of CULVERT_ZS) {
         const dz = Math.abs(z - cz);
-        if (dz < 6.0 && dist < 5.5) {
-          return ry + 0.08;
+        if (dz < 7.8 && dist < 8.5) {
+          return ry;
         }
       }
-      // Subtle flat ambush ledges at z=48 and z=-14
-      if ((Math.abs(z - 48) < 10 || Math.abs(z + 14) < 10) && dist > 6.5 && dist < 13.5) {
-        wall = ry + 6.8 + Math.sin(z * 0.19) * 0.4;
+
+      // Broad flat rocky terraces for visible roadside ambushers & spotter sangars
+      for (const lz of LEDGE_ZS) {
+        const dz = Math.abs(z - lz);
+        if (dz < 11.0 && dist > 6.5 && dist < 17.5) {
+          return ry + 4.4;
+        }
+        if (dz < 11.0 && dist <= 6.5) {
+          const u = dist / 6.5;
+          return ry + u * 4.4;
+        }
       }
-      wall += Math.sin(x * 0.14 + z * 0.09) * 1.4;
+
+      // Push steep cliff wall smoothly back behind culvert bays
+      const effectiveDist = Math.max(0, dist - 2.2);
+      let wall = ry + Math.pow(effectiveDist, 1.15) * 0.88;
+      wall += Math.sin(x * 0.14 + z * 0.09) * 1.1;
       return wall;
     }
 
-    // East side (right): steep icy drop into the Dras River ravine
-    const dropDist = dx - 6.2;
-    let slope = ry - Math.pow(dropDist, 1.12) * 0.72 + Math.sin(z * 0.11 + x * 0.15) * 0.85;
-    // Far Tololing massif silhouette rising dramatically north of Dras camp
-    if (z < -136) {
-      const nz = -136 - z;
-      slope = Math.max(slope, ry + nz * 0.85 + Math.cos(x * 0.04) * 9.0);
+    // East side (right): real Dras River gorge valley dropping to riverbed then rising into East Peaks!
+    const eDist = dx - 6.5;
+    let h = ry;
+    if (eDist < 24) {
+      const u = eDist / 24;
+      h = ry - u * u * (ry + 11.5);
+    } else if (eDist < 42) {
+      // Dras River gorge floor
+      h = -11.5 + Math.sin(z * 0.08 + x * 0.11) * 0.6;
+    } else {
+      // Opposite eastern snow-dusted mountain wall (eliminates bright white empty void!)
+      const rise = eDist - 42;
+      h = -11.5 + Math.pow(rise, 1.16) * 0.78 + Math.sin(z * 0.075) * 4.5 + Math.cos(x * 0.09 + z * 0.05) * 2.8;
     }
-    return slope;
+
+    // Gentle distant valley backdrop curving north of Dras Camp
+    if (z < -134) {
+      const nz = -134 - z;
+      h = Math.max(h, ry + nz * 0.42 + Math.sin(x * 0.05) * 5.0);
+    }
+    return h;
   };
+}
+
+function createSculptedTololingMassif(world) {
+  const g = new THREE.Group();
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.94, flatShading: true });
+  const snowMat = new THREE.MeshStandardMaterial({ color: 0xc8d2da, roughness: 0.82, flatShading: true });
+
+  const peaks = [
+    { x: -64, z: -205, r: 58, h: 68 },
+    { x: -16, z: -222, r: 66, h: 86 },
+    { x: 34, z: -214, r: 54, h: 72 },
+    { x: 88, z: -198, r: 62, h: 60 },
+    { x: -102, z: -186, r: 52, h: 56 },
+  ];
+  peaks.forEach((p, idx) => {
+    const base = new THREE.Mesh(new THREE.ConeGeometry(p.r, p.h, 7), rockMat);
+    base.position.set(p.x, p.h * 0.42, p.z);
+    base.rotation.y = idx * 0.7;
+    base.scale.set(1.25, 1.0, 0.78);
+    g.add(base);
+
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(p.r * 0.44, p.h * 0.36, 7), snowMat);
+    cap.position.set(p.x, p.h * 0.76, p.z);
+    cap.rotation.y = idx * 0.7;
+    cap.scale.set(1.22, 1.0, 0.75);
+    g.add(cap);
+  });
+  world.add(g);
 }
 
 function createConvoyTruck(variant = 'ammo') {
   const g = new THREE.Group();
-  const oliveMat = new THREE.MeshStandardMaterial({ color: 0x454e34, roughness: 0.88, metalness: 0.15 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e2022, roughness: 0.72, metalness: 0.35 });
-  const canvasCol = variant === 'med' ? 0xc8c2b2 : variant === 'mail' ? 0x6b6049 : 0x5c5e42;
+  const oliveMat = new THREE.MeshStandardMaterial({ color: 0x424a32, roughness: 0.86, metalness: 0.16 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x2a2f22, roughness: 0.78, metalness: 0.3 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.72, metalness: 0.4 });
+  // Muted military canvas (no glowing pure white box!)
+  const canvasCol = variant === 'med' ? 0x8e8d7e : variant === 'mail' ? 0x675d48 : 0x55583c;
   const canvasMat = new THREE.MeshStandardMaterial({ color: canvasCol, roughness: 0.96 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x3b4d5a, roughness: 0.25, metalness: 0.6 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x263540, roughness: 0.22, metalness: 0.65 });
 
-  // Chassis + cab
-  const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.55, 6.2), darkMat);
-  chassis.position.set(0, 0.82, 0);
+  // Heavy chassis + front steel bumper & bullbar
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.52, 6.4), darkMat);
+  chassis.position.set(0, 0.84, 0);
   chassis.castShadow = chassis.receiveShadow = true;
   g.add(chassis);
 
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.85, 1.45), oliveMat);
-  hood.position.set(0, 1.42, 2.25);
+  const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.52, 0.28, 0.32), trimMat);
+  bumper.position.set(0, 0.88, 3.16);
+  g.add(bumper);
+
+  // Hood + grille slats + side mirrors
+  const hood = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.84, 1.52), oliveMat);
+  hood.position.set(0, 1.44, 2.28);
   hood.castShadow = true;
   g.add(hood);
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.52, 0.08), darkMat);
+  grille.position.set(0, 1.42, 3.06);
+  g.add(grille);
 
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(2.25, 1.25, 1.55), oliveMat);
-  cab.position.set(0, 1.75, 0.95);
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.28, 1.58), oliveMat);
+  cab.position.set(0, 1.78, 0.95);
   cab.castShadow = true;
   g.add(cab);
+  const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.14, 1.66), trimMat);
+  cabRoof.position.set(0, 2.46, 0.95);
+  g.add(cabRoof);
 
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.58, 0.08), glassMat);
-  windshield.position.set(0, 1.98, 1.74);
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.58, 0.08), glassMat);
+  windshield.position.set(0, 2.0, 1.74);
   g.add(windshield);
 
-  // Rear cargo canopy
-  const cargo = new THREE.Mesh(new THREE.BoxGeometry(2.32, 1.85, 3.65), canvasMat);
-  cargo.position.set(0, 2.02, -1.25);
+  [-1.24, 1.24].forEach((mx) => {
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.34, 0.22), darkMat);
+    mirror.position.set(mx, 1.98, 1.52);
+    g.add(mirror);
+  });
+
+  // Exhaust smokestack
+  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.1, 8), darkMat);
+  exhaust.position.set(1.18, 2.05, 0.08);
+  g.add(exhaust);
+
+  // Rear cargo wood bed + ribbed canvas canopy
+  const bed = new THREE.Mesh(new THREE.BoxGeometry(2.42, 0.62, 3.78), trimMat);
+  bed.position.set(0, 1.32, -1.25);
+  g.add(bed);
+  const cargo = new THREE.Mesh(new THREE.BoxGeometry(2.32, 1.56, 3.68), canvasMat);
+  cargo.position.set(0, 2.16, -1.25);
   cargo.castShadow = cargo.receiveShadow = true;
   g.add(cargo);
 
-  // Red Cross emblem for Medical/Ration truck
+  // Canvas hoop ribs for silhouette detail
+  [-2.6, -1.7, -0.8, 0.1].forEach((rz) => {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(2.38, 1.62, 0.12), trimMat);
+    rib.position.set(0, 2.16, rz);
+    rib.material = canvasMat;
+    g.add(rib);
+  });
+
+  // Rear tailgate slats + brake taillights
+  const tailgate = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.72, 0.12), trimMat);
+  tailgate.position.set(0, 1.52, -3.14);
+  g.add(tailgate);
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xb83024 });
+  [-0.92, 0.92].forEach((lx) => {
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.06), tailMat);
+    tl.position.set(lx, 1.0, -3.21);
+    g.add(tl);
+  });
+
+  // Muted military Red-Cross emblem panel for medical/ration truck
   if (variant === 'med') {
-    const red = new THREE.MeshBasicMaterial({ color: 0xc42828 });
+    const badgeMat = new THREE.MeshBasicMaterial({ color: 0xd4cfc2 });
+    const red = new THREE.MeshBasicMaterial({ color: 0x9e2422 });
     [-1.18, 1.18].forEach((sx) => {
-      const hBar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.24, 0.8), red);
-      const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.8, 0.24), red);
-      hBar.position.set(sx, 2.15, -1.2);
-      vBar.position.set(sx, 2.15, -1.2);
-      g.add(hBar, vBar);
+      const sq = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.86, 0.86), badgeMat);
+      sq.position.set(sx, 2.18, -1.25);
+      const hBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.62), red);
+      const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.62, 0.18), red);
+      hBar.position.set(sx, 2.18, -1.25);
+      vBar.position.set(sx, 2.18, -1.25);
+      g.add(sq, hBar, vBar);
     });
   }
 
-  // Headlight glow discs (faint warm beam in cold haze)
-  const lampMat = new THREE.MeshBasicMaterial({ color: 0xffe4a8 });
+  // Headlight glow discs
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0xffdf9a });
   [-0.78, 0.78].forEach((lx) => {
-    const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.18, 10), lampMat);
-    lamp.position.set(lx, 1.32, 3.01);
+    const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.17, 10), lampMat);
+    lamp.position.set(lx, 1.32, 3.06);
     g.add(lamp);
   });
 
-  // 4 rotating wheels
-  const wheelGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.34, 12);
+  // 4 rotating wheels + fenders
+  const wheelGeo = new THREE.CylinderGeometry(0.54, 0.54, 0.36, 12);
   wheelGeo.rotateZ(Math.PI / 2);
   const wheels = [];
   [
-    [-1.18, 0.52, 1.95],
-    [1.18, 0.52, 1.95],
-    [-1.18, 0.52, -1.65],
-    [1.18, 0.52, -1.65],
+    [-1.22, 0.54, 2.0],
+    [1.22, 0.54, 2.0],
+    [-1.22, 0.54, -1.7],
+    [1.22, 0.54, -1.7],
   ].forEach(([wx, wy, wz]) => {
     const w = new THREE.Mesh(wheelGeo, darkMat);
     w.position.set(wx, wy, wz);
     w.castShadow = true;
     g.add(w);
     wheels.push(w);
+    const fender = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 1.24), trimMat);
+    fender.position.set(wx, wy + 0.56, wz);
+    g.add(fender);
   });
 
   g.userData.wheels = wheels;
+  g.userData.exhaust = exhaust;
   g.userData.cargo = cargo;
-  g.userData.hood = hood;
   return g;
 }
 
-function createBlastCulvert(world, x, y, z, label) {
+/* Reinforced concrete walk-in blast culvert with REAL obstacle colliders on back/end walls
+   so the player enters smoothly from the road and NEVER clips into concrete roofs or cliffs! */
+function createBlastCulvert(world, obstacles, x, y, z, label) {
   const g = new THREE.Group();
-  const concMat = new THREE.MeshStandardMaterial({ color: 0x7b7e7a, roughness: 0.94, metalness: 0.05 });
+  const concMat = new THREE.MeshStandardMaterial({ color: 0x6e726e, roughness: 0.94, metalness: 0.04 });
+  const darkConc = new THREE.MeshStandardMaterial({ color: 0x4f534f, roughness: 0.96 });
   const stripeMat = new THREE.MeshStandardMaterial({ color: 0xc99c38, roughness: 0.8 });
 
-  // Thick concrete overhead roof + back/side walls (open on East side facing road!)
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.85, 10.6), concMat);
-  roof.position.set(0, 3.55, 0);
+  // Raised concrete pad floor flush with highway
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.24, 11.4), darkConc);
+  floor.position.set(0, 0.02, 0);
+  floor.receiveShadow = true;
+  g.add(floor);
+
+  // Tall 4.35 m concrete roof (keeps third-person camera clean inside!)
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.72, 11.4), concMat);
+  roof.position.set(0, 4.35, 0);
   roof.castShadow = roof.receiveShadow = true;
   g.add(roof);
 
-  const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.75, 3.6, 10.6), concMat);
-  backWall.position.set(-2.45, 1.75, 0);
+  // Back concrete retaining wall
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.75, 4.2, 11.4), concMat);
+  backWall.position.set(-2.82, 2.1, 0);
   backWall.castShadow = backWall.receiveShadow = true;
   g.add(backWall);
 
-  [-4.9, 4.9].forEach((sz) => {
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(5.4, 3.4, 0.72), concMat);
-    pillar.position.set(0, 1.65, sz);
+  // North & south side pillars (leaving wide open East face facing road!)
+  [-5.1, 5.1].forEach((sz) => {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(6.0, 4.15, 0.65), concMat);
+    pillar.position.set(0, 2.08, sz);
     pillar.castShadow = true;
     g.add(pillar);
+    // Corner blast sandbags on road edge
+    const sb = createAsset('sandbagWall', 3, 2);
+    sb.position.set(2.55, 0.08, sz > 0 ? sz - 1.2 : sz + 1.2);
+    sb.rotation.y = Math.PI * 0.5;
+    g.add(sb);
   });
 
-  // Safety hazard yellow/black stripe on front fascia so player spots shelter fast in heavy shelling!
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.35, 10.6), stripeMat);
-  stripe.position.set(2.74, 3.48, 0);
+  // Yellow hazard stripe along front fascia
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.36, 11.4), stripeMat);
+  stripe.position.set(3.18, 4.28, 0);
   g.add(stripe);
 
-  // Small hanging shelter lantern sprite inside
+  // Red-Cross banner strip on Culvert 3 Aid Station
+  if (label.includes('AID')) {
+    const tarp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.75, 2.8), new THREE.MeshBasicMaterial({ color: 0xc8c2b4 }));
+    tarp.position.set(3.2, 3.65, 0);
+    const rh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.56), new THREE.MeshBasicMaterial({ color: 0xa42422 }));
+    const rv = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 0.16), new THREE.MeshBasicMaterial({ color: 0xa42422 }));
+    rh.position.set(3.2, 3.65, 0);
+    rv.position.set(3.2, 3.65, 0);
+    g.add(tarp, rh, rv);
+  }
+
+  // Interior warm beacon lamp
   const lamp = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: KargilGraphics.starFlareTexture(),
-      color: 0xffd088,
+      color: label.includes('AID') ? 0xffb866 : 0xffdf99,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.85,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
   );
-  lamp.position.set(0.6, 2.85, 0);
-  lamp.scale.setScalar(1.3);
+  lamp.position.set(0.4, 3.65, 0);
+  lamp.scale.setScalar(1.45);
   g.add(lamp);
 
   g.position.set(x, y, z);
   world.add(g);
-  return { x, z, halfW: 2.9, halfD: 4.9, label };
+
+  // REAL obstacle colliders on back wall & end pillars (open East doorway!)
+  for (let oz = -4.2; oz <= 4.2; oz += 2.1) {
+    obstacles.push({ x: x - 2.82, z: z + oz, r: 0.9, h: 4.5, y, blocksLOS: true, material: 'rock' });
+  }
+  [-5.1, 5.1].forEach((sz) => {
+    for (let ox = -1.6; ox <= 2.2; ox += 1.9) {
+      obstacles.push({ x: x + ox, z: z + sz, r: 0.85, h: 4.5, y, blocksLOS: true, material: 'rock' });
+    }
+  });
+
+  return { x, z, halfW: 3.1, halfD: 5.0, label, lamp };
 }
 
 function addHighwayRoadAndDetails(world, H) {
@@ -206,39 +350,37 @@ function addHighwayRoadAndDetails(world, H) {
     const segLen = Math.hypot(x2 - x1, zNext - z) + 0.35;
     const yaw = Math.atan2(x2 - x1, zNext - z);
 
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.22, segLen), roadMat);
-    slab.position.set(midX, midY - 0.08, midZ);
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.24, segLen), roadMat);
+    slab.position.set(midX, midY - 0.1, midZ);
     slab.rotation.y = yaw;
     slab.rotation.x = -Math.atan2(y2 - y1, segLen);
     slab.receiveShadow = true;
     world.add(slab);
 
-    // Center dashed yellow line every other segment
     if (Math.abs(Math.round(z)) % 9 < 4) {
       const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.24, segLen * 0.52), dashMat);
       dash.rotation.x = -Math.PI / 2;
       dash.rotation.z = -yaw;
-      dash.position.set(midX, midY + 0.05, midZ);
+      dash.position.set(midX, midY + 0.04, midZ);
       world.add(dash);
     }
 
-    // East-side steel crash guardrail posts overlooking Dras River gorge
     if (Math.round(z) % 9 < 5) {
-      const rx = x1 + 5.75;
+      const rx = x1 + 6.0;
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.05, 0.16), railMat);
       post.position.set(rx, y1 + 0.5, z);
       world.add(post);
     }
     const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, segLen), railMat);
-    rail.position.set(midX + 5.75, midY + 0.85, midZ);
+    rail.position.set(midX + 6.0, midY + 0.85, midZ);
     rail.rotation.y = yaw;
     world.add(rail);
   }
 
-  // Concrete jersey blast barriers staggered along road for crouched/prone cover
+  // Concrete jersey blast barriers staggered along road for crouched/prone blast cover
   const barrierZs = [110, 68, 52, 16, 2, -32, -50, -86, -100];
   barrierZs.forEach((bz, i) => {
-    const side = i % 2 === 0 ? -3.8 : 3.2;
+    const side = i % 2 === 0 ? -4.0 : 3.4;
     const bx = roadCenterX(bz) + side;
     const by = H(bx, bz);
     const bar = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.15, 3.6), barrierMat);
@@ -249,9 +391,9 @@ function addHighwayRoadAndDetails(world, H) {
     barriers.push({ x: bx, z: bz, r: 1.55, h: 1.15 });
   });
 
-  // Painted BRO-style milepost stones
+  // Painted milepost stones
   [120, 48, -42, -118].forEach((mz) => {
-    const mx = roadCenterX(mz) + 5.1;
+    const mx = roadCenterX(mz) + 5.3;
     const stone = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.1, 0.35), postMat);
     stone.position.set(mx, H(mx, mz) + 0.5, mz);
     stone.castShadow = true;
@@ -277,21 +419,17 @@ const CH2_MAP_SVG = `
     <path d="M 70 40 Q 170 110, 190 230 T 145 365"/>
     <path d="M 520 55 Q 480 180, 560 350"/>
   </g>
-  <!-- Dras River gorge east -->
   <path d="M 480 0 Q 505 160, 445 260 T 520 390" fill="none" stroke="#3c7394" stroke-width="14" opacity="0.55"/>
-  <text x="515" y="210" font-family="monospace" font-size="11" fill="#214f6b" font-weight="bold">DRAS RIVER GORGE</text>
-  <!-- NH-1D Supply Highway -->
+  <text x="515" y="210" font-family="monospace" font-size="11" fill="#214f6b" font-weight="bold">DRAS RIVER + GUNSHIP</text>
   <path d="M 330 355 C 350 285, 290 215, 345 145 C 375 105, 330 65, 340 35" fill="none" stroke="#3d3e3f" stroke-width="12" stroke-linecap="round"/>
   <path d="M 330 355 C 350 285, 290 215, 345 145 C 375 105, 330 65, 340 35" fill="none" stroke="#d8bd68" stroke-width="1.6" stroke-dasharray="6 5"/>
-  <!-- 4 Blast Culverts -->
   <rect x="296" y="294" width="22" height="14" fill="#6b706b" stroke="#222"/>
   <text x="195" y="305" font-family="monospace" font-size="10" fill="#2c2419" font-weight="bold">CULVERT 1 (SHELTER)</text>
   <rect x="292" y="220" width="22" height="14" fill="#6b706b" stroke="#222"/>
   <text x="190" y="231" font-family="monospace" font-size="10" fill="#2c2419" font-weight="bold">CULVERT 2 (SHELTER)</text>
   <rect x="308" y="148" width="22" height="14" fill="#6b706b" stroke="#222"/>
-  <text x="155" y="159" font-family="monospace" font-size="10" fill="#8f291c" font-weight="bold">CULVERT 3 — AID STATION</text>
+  <text x="128" y="159" font-family="monospace" font-size="10" fill="#8f291c" font-weight="bold">CULVERT 3 — AID + RL-1 CRATE</text>
   <rect x="306" y="88" width="22" height="14" fill="#6b706b" stroke="#222"/>
-  <!-- Spotter markers -->
   <circle cx="210" cy="200" r="14" fill="rgba(165,42,30,0.18)" stroke="#8f291c" stroke-width="1.5" stroke-dasharray="3 3"/>
   <text x="115" y="198" font-family="monospace" font-size="9.5" fill="#7c1f16" font-weight="bold">ARTY SPOTTERS</text>
   <circle cx="340" cy="36" r="24" fill="rgba(48,66,76,0.22)" stroke="#3e3120" stroke-width="1.5"/>
@@ -308,20 +446,20 @@ export default {
   title: 'The Road to Dras',
   date: 'May 1999',
   atmosphere: 'day',
-  fogDensityOverride: 0.0048,
-  windLevel: 0.065,
+  fogDensityOverride: 0.0041,
+  windLevel: 0.068,
   windFreq: 380,
   allowEnemyFire: true,
   endingLine: 'Arjun finds a letter from his sister Priya waiting in the mailbag: "Come home soon."',
   historicalNote:
-    'Historical Context: Throughout May 1999, enemy artillery positioned on Tololing and surrounding ridges directly overlooked NH-1D (the Srinagar–Leh highway), the sole lifeline carrying food, ammunition, and mail to Dras and Kargil. Convoys pushed through under constant shell warnings before Indian forces recaptured the heights in June. The squad depicted here is fictional.',
+    'Historical Context: Throughout May 1999, enemy artillery positioned on Tololing and surrounding ridges directly overlooked NH-1D (the Srinagar–Leh highway), the sole lifeline carrying food, ammunition, and mail to Dras and Kargil. Convoys pushed through under constant shell warnings before Indian forces recaptured the heights in June. The squad and gunship skirmish depicted here are fictionalized for gameplay.',
 
   init(ctx) {
-    const { world, player, combat, squad, compass, physics, checkpoints, hud, atmosphere, quality, cutscene, featureHud, input, audio, decals } = ctx;
+    const { world, player, combat, squad, compass, physics, checkpoints, hud, atmosphere, quality, cutscene, featureHud, input, audio, decals, ballistics } = ctx;
 
-    const segs = quality === 'low' ? 112 : quality === 'high' ? 180 : 148;
+    const segs = quality === 'low' ? 112 : quality === 'high' ? 184 : 156;
     const land = KargilGraphics.terrain(320, 48, segs, {
-      snowLine: 18.5,
+      snowLine: 18.0,
       erosionSteps: quality === 'low' ? 6 : 12,
       heightFn: createHighwayHeightFn(),
       usePbr: quality !== 'low',
@@ -336,18 +474,20 @@ export default {
       fogDensityOverride: this.fogDensityOverride,
     });
 
-    // Subtle mountain flurries & river gorge below
+    // Real Dras River shimmering in the east gorge + sculpted Tololing massif + flurries!
     world.add(KargilGraphics.horizonPeaks(360, 175));
-    world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 150 : 420, 220, (x, z) => Math.abs(x - roadCenterX(z)) < 7.8));
-    world.add(KargilGraphics.junipers(H, quality === 'low' ? 12 : 34, 150, 12, (x, z) => Math.abs(x - roadCenterX(z)) < 10.5 || x < roadCenterX(z) - 8));
+    world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 140 : 380, 220, (x, z) => Math.abs(x - roadCenterX(z)) < 13));
+    world.add(KargilGraphics.junipers(H, quality === 'low' ? 12 : 34, 150, 12, (x, z) => Math.abs(x - roadCenterX(z)) < 14 || x < roadCenterX(z) - 8));
+    // River sheet flowing N-S through east gorge floor (x ~ +34m)
+    const riverMat = new THREE.MeshStandardMaterial({ color: 0x457b98, roughness: 0.25, metalness: 0.35, transparent: true, opacity: 0.88 });
+    const river = new THREE.Mesh(new THREE.PlaneGeometry(24, 340).rotateX(-Math.PI / 2), riverMat);
+    river.position.set(34, -10.8, 0);
+    world.add(river);
+    createSculptedTololingMassif(world);
 
-    // Add distant Tololing dark silhouette peak looming north of Dras Camp
-    const tolMat = new THREE.MeshStandardMaterial({ color: 0x3b4048, roughness: 0.96, flatShading: true });
-    const tolGeo = new THREE.ConeGeometry(88, 92, 9);
-    const tol = new THREE.Mesh(tolGeo, tolMat);
-    tol.position.set(-14, 42, -210);
-    tol.scale.set(1.4, 1.0, 0.72);
-    world.add(tol);
+    // Light mountain snow flurries in daylight
+    this._snow = KargilGraphics.snowfallHeavy(quality === 'low' ? 450 : 1100, 180, 62);
+    world.add(this._snow);
 
     // Painted highway + jersey blast barriers + guardrails
     const barrierObs = addHighwayRoadAndDetails(world, H);
@@ -361,16 +501,37 @@ export default {
       material: 'rock',
     }));
 
-    // 4 concrete blast culverts along west shoulder (overhead hard cover against artillery!)
-    const shelters = [
-      createBlastCulvert(world, roadCenterX(88) - 7.1, H(roadCenterX(88) - 7.1, 88), 88, 'CULVERT 1'),
-      createBlastCulvert(world, roadCenterX(36) - 7.1, H(roadCenterX(36) - 7.1, 36), 36, 'CULVERT 2'),
-      createBlastCulvert(world, roadCenterX(-16) - 7.1, H(roadCenterX(-16) - 7.1, -16), -16, 'CULVERT 3 (AID)'),
-      createBlastCulvert(world, roadCenterX(-68) - 7.1, H(roadCenterX(-68) - 7.1, -68), -68, 'CULVERT 4'),
-    ];
-    this._aidStationPos = new THREE.Vector3(shelters[2].x, H(shelters[2].x, shelters[2].z), shelters[2].z);
+    // 4 concrete blast culverts with real wall colliders & wide open east doorways!
+    this._culverts = CULVERT_ZS.map((cz, idx) => {
+      const label = idx === 2 ? 'CULVERT 3 (AID)' : `CULVERT ${idx + 1}`;
+      const cx = roadCenterX(cz) - 7.8;
+      return createBlastCulvert(world, obstacles, cx, H(cx, cz), cz, label);
+    });
+    this._aidStationPos = new THREE.Vector3(this._culverts[2].x + 0.5, H(this._culverts[2].x + 0.5, this._culverts[2].z), this._culverts[2].z);
 
-    // Staging post props (South, z = +134) & Dras Transit Camp (North, z = -124)
+    // RL-1 Rocket Launcher Pickup Crates (inside Culvert 3 AND Culvert 4!)
+    this._rlCrates = [this._culverts[2], this._culverts[3]].map((cv) => {
+      const rx = cv.x + 1.1;
+      const rz = cv.z + (cv.label.includes('AID') ? -2.2 : 1.6);
+      const ry = H(rx, rz);
+      const crate = placeOnTerrain(createAsset('crate'), H, rx, rz, 0.2);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.95, 1.25, 24),
+        new THREE.MeshBasicMaterial({ color: 0xff9f38, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(rx, ry + 0.14, rz);
+      world.add(crate, ring);
+      return { pos: new THREE.Vector3(rx, ry, rz), ring, used: false };
+    });
+
+    // Sandbag sangar parapets perched visibly on both sniper terraces (NO hidden cliff clipping!)
+    LEDGE_ZS.forEach((lz) => {
+      const lx = roadCenterX(lz) - 16.5;
+      world.add(placeOnTerrain(createAsset('sandbagWall', 6, 2), H, lx + 1.8, lz, Math.PI * 0.5));
+    });
+
+    // Staging post props (South) & Dras Transit Camp (North)
     const mapCratePos = new THREE.Vector3(roadCenterX(132) - 4.8, H(roadCenterX(132) - 4.8, 132), 132);
     world.add(placeOnTerrain(createAsset('crate'), H, mapCratePos.x, mapCratePos.z, 0.2));
     world.add(placeOnTerrain(createAsset('radio'), H, mapCratePos.x, mapCratePos.z, 0.2, 0.45));
@@ -382,7 +543,7 @@ export default {
     world.add(flag);
     this._flag = flag;
 
-    // 3 Active Convoy Trucks (Ammo Lead, Red-Cross Med/Rations, Fuel/Mail Rear)
+    // 3 Active Detailed Convoy Trucks
     const variants = ['ammo', 'med', 'mail'];
     this._trucks = variants.map((v, idx) => {
       const mesh = createConvoyTruck(v);
@@ -403,7 +564,7 @@ export default {
     });
     this._convoyIntegrity = 100;
 
-    // Cast: Lt. Rao, Imran, Naik Joseph (Medic!), Convoy Driver, and live AI Havildar Thapa!
+    // Cast: Joseph, Rao, Imran, Driver, live Thapa!
     const joseph = placeOnTerrain(createSoldier('joseph', 'insas'), H, roadCenterX(132) - 3.2, 132, 0.3);
     world.add(joseph);
     this._joseph = joseph;
@@ -417,7 +578,7 @@ export default {
     this._imran = imran;
 
     const driver = placeOnTerrain(createSoldier('driver'), H, roadCenterX(122) + 2.2, 122, 0.2);
-    driver.visible = false; // Appears thrown clear on asphalt after Act IV lead truck hit!
+    driver.visible = false;
     world.add(driver);
     this._driver = driver;
 
@@ -425,7 +586,7 @@ export default {
     player.configureWorld({
       heightAt: H,
       obstacles,
-      bounds: { minX: -24, maxX: 24, minZ: -130, maxZ: 144 },
+      bounds: { minX: -22, maxX: 18, minZ: -130, maxZ: 144 },
       maxHealth: 100,
       magSize: 20,
       reserve: 80,
@@ -434,6 +595,11 @@ export default {
     player.smokeGrenades = 3;
     player.reset({ x: roadCenterX(134), z: 134, yaw: 0.0 });
     player.smokeGrenades = 3;
+
+    // Wire RL-1 Rocket Launcher firing hook straight into HelicopterFeature!
+    player.onRocketFire = (origin, dir, wep) => {
+      if (this.heli) this.heli.spawnRocket(origin, dir, wep.damage || 115);
+    };
 
     const coverNodes = combat.autoCoverFromObstacles(obstacles, 1);
     squad.configure({ heightAt: H, obstacles, coverNodes });
@@ -455,34 +621,33 @@ export default {
       onExplosion: (pos, radius, dmg) => combat.applyExplosionDamage(pos, radius, dmg, player),
     });
 
-    // Hostile spotters & roadside ambushers on the western ledges!
     combat.configure({
       heightAt: H,
       obstacles,
       coverNodes,
       reinforcementSpawns: [
-        { x: roadCenterX(48) - 14.5, z: 48 },
-        { x: roadCenterX(-18) - 14.5, z: -18 },
+        { x: roadCenterX(50) - 18.2, z: 50 },
+        { x: roadCenterX(-14) - 18.2, z: -14 },
       ],
       maxReinforcementWaves: 2,
     });
     combat.setDifficulty(ctx.difficulty || 'kargil');
 
-    // Ambush Pocket 1 (z ~ 50)
-    combat.spawnEnemy({ id: 'ch2-a1', role: 'caller', x: roadCenterX(48) - 13.5, z: 48, range: 110 });
-    combat.spawnEnemy({ id: 'ch2-a2', role: 'rifleman', x: roadCenterX(54) - 12.2, z: 54, range: 105 });
-    combat.spawnEnemy({ id: 'ch2-a3', role: 'flanker', x: roadCenterX(42) - 5.2, z: 42, range: 95 });
-    // Ambush Pocket 2 (z ~ -14, overlooking the disabled truck & rescue zone!)
-    combat.spawnEnemy({ id: 'ch2-b1', role: 'caller', x: roadCenterX(-14) - 13.5, z: -14, range: 110 });
-    combat.spawnEnemy({ id: 'ch2-b2', role: 'gunner', x: roadCenterX(-20) - 13.2, z: -20, range: 115 });
-    combat.spawnEnemy({ id: 'ch2-b3', role: 'rifleman', x: roadCenterX(-6) - 4.8, z: -6, range: 95 });
-    combat.spawnEnemy({ id: 'ch2-b4', role: 'flanker', x: roadCenterX(-38) - 4.5, z: -38, range: 95 });
+    // Visible enemies standing cleanly ON TOP of broad flattened rock terraces behind sangars!
+    combat.spawnEnemy({ id: 'ch2-a1', role: 'caller', x: roadCenterX(50) - 18.2, z: 50, range: 110 });
+    combat.spawnEnemy({ id: 'ch2-a2', role: 'rifleman', x: roadCenterX(55) - 18.2, z: 55, range: 105 });
+    combat.spawnEnemy({ id: 'ch2-a3', role: 'flanker', x: roadCenterX(42) - 4.2, z: 42, range: 95 });
 
-    // Features: ArtillerySystem (NEW!) + CarryFeature (reused!) + BriefingMap (reused!)
+    combat.spawnEnemy({ id: 'ch2-b1', role: 'caller', x: roadCenterX(-14) - 18.2, z: -14, range: 110 });
+    combat.spawnEnemy({ id: 'ch2-b2', role: 'gunner', x: roadCenterX(-19) - 18.2, z: -19, range: 115 });
+    combat.spawnEnemy({ id: 'ch2-b3', role: 'rifleman', x: roadCenterX(-5) - 4.2, z: -5, range: 95 });
+    combat.spawnEnemy({ id: 'ch2-b4', role: 'flanker', x: roadCenterX(-38) - 4.2, z: -38, range: 95 });
+
+    // Features: Artillery + Carry + BriefingMap + NEW Enemy Gunship Helicopter!
     this.artillery = new ArtillerySystem(featureHud, world, player, audio, decals);
     this.artillery.configure({
       heightAt: H,
-      shelters,
+      shelters: this._culverts,
       barriers: barrierObs,
       onImpact: (pos, radius) => {
         for (const t of this._trucks) {
@@ -497,6 +662,7 @@ export default {
     });
     this.carry = new CarryFeature(world, player, input, hud, audio);
     this.briefingMap = new BriefingMap(featureHud, input, audio);
+    this.heli = new HelicopterFeature(featureHud, world, player, audio, ballistics);
 
     // Checkpoints
     checkpoints.add({ id: 'cp-convoy-start', label: 'NH-1D Staging Post', x: roadCenterX(128), z: 128, heightAt: H, isStart: true });
@@ -504,17 +670,19 @@ export default {
     checkpoints.captureSnapshot('cp-convoy-start', player, combat, this.getCheckpointData());
 
     // State
-    this.phase = 'intro'; // intro | escort | rescue | push | ending | done
+    this.phase = 'intro'; // intro | escort | rescue | heli | push | ending | done
     this.mapChecked = false;
     this.truckHitTriggered = false;
     this.driverRescued = false;
+    this.rlPickedUp = false;
+    this.heliSpawned = false;
+    this.heliDestroyed = false;
     this.bandageShoutPlayed = false;
-    this.barrageTimer = 6.5;
+    this.barrageTimer = 7.0;
     this.coverShoutCd = 0;
     this.spotterShoutPlayed = false;
     this.clearShoutPlayed = false;
     this.time = 0;
-    this.coverFireTimer = 0.4;
     this._truckFireLight = new THREE.PointLight(0xff7722, 0, 16);
     world.add(this._truckFireLight);
 
@@ -588,9 +756,8 @@ export default {
     const dz = -18;
     const dy = this._H(dx, dz);
 
-    // Move Naik Joseph straight into Culvert 3 Aid Station waiting to receive the driver!
     if (this._joseph) {
-      this._joseph.position.set(this._aidStationPos.x + 0.6, this._aidStationPos.y, this._aidStationPos.z);
+      this._joseph.position.set(this._aidStationPos.x, this._aidStationPos.y, this._aidStationPos.z);
       this._joseph.rotation.set(0, Math.PI * 0.5, 0);
     }
 
@@ -630,20 +797,21 @@ export default {
           toLook: new THREE.Vector3(dx, dy + 0.75, dz),
           speaker: 'Convoy Driver',
           text: 'Axle is gone — I cannot move my leg! Help, someone!',
-          onUpdate: (_t, lt) => {
-            this._driver.userData.setPose('wounded', lt, 0.03);
-          },
+          onUpdate: (_t, lt) => this._driver.userData.setPose('wounded', lt, 0.03),
         },
         {
           duration: 3.8,
           fov: 46,
-          fromPos: new THREE.Vector3(this._aidStationPos.x + 5.8, this._aidStationPos.y + 2.0, this._aidStationPos.z + 4.5),
-          toPos: new THREE.Vector3(this._aidStationPos.x + 4.2, this._aidStationPos.y + 1.65, this._aidStationPos.z + 2.8),
-          fromLook: new THREE.Vector3(this._aidStationPos.x, this._aidStationPos.y + 1.2, this._aidStationPos.z),
+          fromPos: new THREE.Vector3(this._aidStationPos.x + 6.2, this._aidStationPos.y + 2.2, this._aidStationPos.z + 4.5),
+          toPos: new THREE.Vector3(this._aidStationPos.x + 4.6, this._aidStationPos.y + 1.85, this._aidStationPos.z + 2.8),
+          fromLook: new THREE.Vector3(this._aidStationPos.x, this._aidStationPos.y + 1.4, this._aidStationPos.z),
           toLook: new THREE.Vector3(dx, dy + 0.9, dz),
           speaker: 'Naik Joseph',
           text: 'Get smoke on the road, Arjun! Bandage his leg and bring him into Culvert Three — I am right here!',
           onStart: () => audio.play('radioCall'),
+          onUpdate: (_t, lt) => {
+            if (this._joseph) this._joseph.userData.setPose('wave', lt, 0.03);
+          },
         },
       ],
       {
@@ -659,6 +827,32 @@ export default {
     );
   },
 
+  _spawnEnemyGunship(ctx) {
+    if (this.heliSpawned || !this.heli) return;
+    this.heliSpawned = true;
+    this.phase = 'heli';
+    ctx.hud.queueSubtitle('Havildar Thapa', 'Gunship inbound from the east gorge! Get under the culvert roof!', 3.6);
+    ctx.hud.queueSubtitle('Naik Joseph', 'Arjun! Grab the rocket launcher from my crate — slot four! Bring that gunship down!', 4.5);
+    ctx.hud.showToast('GRAB RL-1 LAUNCHER [E] inside Culvert 3 to shoot down the Gunship!', 5.0);
+
+    this.heli.spawn({
+      roadXFn: roadCenterX,
+      heightAt: this._H,
+      centerZ: -44,
+      onFirstHit: () => {
+        ctx.hud.queueSubtitle('Lt. Sameer Rao', 'Rocket away — direct hit! Keep tracking it!', 2.8);
+      },
+      onDestroyed: () => {
+        this.heliDestroyed = true;
+        this.phase = 'push';
+        ctx.audio.play('checkpoint');
+        ctx.hud.queueSubtitle('Imran (Radio)', '[STATIC] Gunship is going down! Clear the east rail — move, move!', 3.2);
+        ctx.hud.queueSubtitle('Havildar Thapa', 'Nice shot, Arjun! Sky is clear — get the trucks into Dras!', 4.0);
+        ctx.hud.showToast('GUNSHIP DESTROYED! Escort the convoy to Dras Camp!', 4.2);
+      },
+    });
+  },
+
   _startDriverCarry(ctx, pos) {
     this._driver.visible = true;
     this.carry.start({
@@ -666,7 +860,7 @@ export default {
       pos,
       label: 'Convoy Driver',
       dropoffPos: this._aidStationPos.clone(),
-      dropoffRadius: 4.8,
+      dropoffRadius: 5.2,
       requireBandage: true,
       bandageDuration: 2.0,
       onBandaged: () => {
@@ -674,16 +868,15 @@ export default {
       },
       onDelivered: () => {
         this.driverRescued = true;
-        this.phase = 'push';
         ctx.audio.play('checkpoint');
-        this._driver.position.set(this._aidStationPos.x - 0.6, this._aidStationPos.y, this._aidStationPos.z);
+        this._driver.position.set(this._aidStationPos.x - 0.8, this._aidStationPos.y, this._aidStationPos.z);
         this._driver.userData.setPose('wounded', 0, 0.1);
         ctx.hud.queueSubtitle(
           'Naik Joseph',
           'Good pull, Arjun. Pressure is holding — I have him. Escort the remaining trucks into Dras!',
-          4.4
+          4.0
         );
-        ctx.hud.showToast('Driver safe! Escort Trucks 2 & 3 into Dras Camp!', 3.2);
+        this._spawnEnemyGunship(ctx);
       },
     });
   },
@@ -695,7 +888,6 @@ export default {
     this.artillery.setEnabled(false);
     const { cutscene, atmosphere, quality } = ctx;
 
-    // Emotional dusk transition as convoy arrives safely in Dras!
     atmosphere.apply('dusk', { heightAt: this._H, quality, fogDensityOverride: 0.0042 });
     const gx = roadCenterX(-122);
     const gy = this._H(gx, -122);
@@ -729,7 +921,7 @@ export default {
           fromPos: new THREE.Vector3(gx + 1.2, gy + 1.5, -119.8),
           toPos: new THREE.Vector3(gx + 0.6, gy + 1.6, -120.6),
           fromLook: new THREE.Vector3(gx, gy + 1.2, -121.5),
-          toLook: new THREE.Vector3(-12, 34, -205),
+          toLook: new THREE.Vector3(-14, 34, -205),
           speaker: 'Sepoy Arjun Singh',
           text: 'Everything is ready for the wedding. Come home soon, Arjun.',
         },
@@ -738,8 +930,8 @@ export default {
           fov: 46,
           fromPos: new THREE.Vector3(gx + 2.2, gy + 2.1, -118.5),
           toPos: new THREE.Vector3(gx + 1.0, gy + 3.2, -119.5),
-          fromLook: new THREE.Vector3(-12, 36, -205),
-          toLook: new THREE.Vector3(-14, 48, -210),
+          fromLook: new THREE.Vector3(-14, 38, -210),
+          toLook: new THREE.Vector3(-16, 56, -220),
           speaker: 'Havildar Thapa',
           text: 'Keep it dry, lad. Look up there — Tololing is next.',
         },
@@ -755,10 +947,25 @@ export default {
 
   update(dt, ctx) {
     this._lastCtx = ctx;
-    const { player, hud, combat, cutscene, input, audio, compass } = ctx;
+    const { player, hud, combat, cutscene, input, compass } = ctx;
     this.time += dt;
+    if (this._snow && this._snow.userData.update) this._snow.userData.update(dt, 4.2, 1.4, 0.7);
     if (this._flag && this._flag.userData.wave) this._flag.userData.wave(this.time);
-    if (this._joseph) this._joseph.userData.setPose(this.driverRescued ? 'radio' : 'idle', this.time, dt);
+    for (const cv of this._culverts) {
+      if (cv.lamp) cv.lamp.scale.setScalar(1.35 + Math.sin(this.time * 4.5 + cv.z) * 0.16);
+    }
+    for (const cr of this._rlCrates) {
+      if (!cr.used) cr.ring.scale.setScalar(1 + Math.sin(this.time * 5.2) * 0.1);
+    }
+
+    // More living animations: Joseph waves during rescue, Rao/Imran brace during shells!
+    const shellActive = this.artillery && this.artillery.shells.length > 0;
+    if (this._joseph) {
+      const jPose = this.phase === 'rescue' ? 'wave' : this.driverRescued ? 'radio' : 'idle';
+      this._joseph.userData.setPose(jPose, this.time, dt);
+    }
+    if (this._rao) this._rao.userData.setPose(shellActive ? 'brace' : 'idle', this.time, dt);
+    if (this._imran) this._imran.userData.setPose(shellActive ? 'brace' : 'radio', this.time, dt);
     if (this._driver && this._driver.visible && !this.carry.carrying) {
       this._driver.userData.setPose('wounded', this.time, dt);
     }
@@ -771,7 +978,7 @@ export default {
 
     this.artillery.update(dt);
 
-    // Update convoy truck movement along NH-1D highway spline!
+    // Update convoy truck rolling + subtle suspension bounce
     const targetSpeed = this.phase === 'escort' ? 4.2 : this.phase === 'push' ? 5.6 : 0;
     this._trucks.forEach((t, idx) => {
       if (t.disabled) return;
@@ -784,7 +991,8 @@ export default {
       }
       const nx = roadCenterX(t.z);
       const nx2 = roadCenterX(t.z - 2.0);
-      t.mesh.position.set(nx, this._H(nx, t.z), t.z);
+      const bounce = t.speed > 0 ? Math.sin(this.time * 11 + idx * 1.4) * 0.04 : 0;
+      t.mesh.position.set(nx, this._H(nx, t.z) + bounce, t.z);
       t.mesh.rotation.y = Math.atan2(nx2 - nx, -2.0);
       if (t.speed > 0 && t.mesh.userData.wheels) {
         t.wheelSpin += t.speed * dt * 1.9;
@@ -792,12 +1000,25 @@ export default {
       }
     });
 
-    // Rolling whistling artillery barrages during escort & rescue!
+    // Smoke cover check hides Arjun from ridge fire & gunship!
+    const clouds = ctx.physics.getActiveSmokeClouds ? ctx.physics.getActiveSmokeClouds() : [];
+    const inSmoke = clouds.some(
+      (sc) => Math.hypot(sc.x - player.position.x, sc.z - player.position.z) < sc.radius + 9.0
+    );
+    hud.setSmokeConcealed(inSmoke);
+    const sh = this.artillery.isPlayerSheltered(player);
+
+    // Update Enemy Gunship Helicopter & smoke-trailing rockets!
+    if (this.heli) {
+      this.heli.update(dt, { isSheltered: sh.hard, inSmoke });
+    }
+
+    // Rolling whistling artillery barrages
     if (this.phase === 'escort' || this.phase === 'rescue' || this.phase === 'push') {
       this.barrageTimer -= dt;
       this.coverShoutCd = Math.max(0, this.coverShoutCd - dt);
       if (this.barrageTimer <= 0 && player.position.z < 112 && player.position.z > -108) {
-        this.barrageTimer = ctx.difficulty === 'standard' ? 9.6 : 6.8;
+        this.barrageTimer = ctx.difficulty === 'standard' ? 10.0 : 7.2;
         const cz = player.position.z - (4 + Math.random() * 14);
         this.artillery.spawnBracket({
           centerX: roadCenterX(cz),
@@ -816,16 +1037,36 @@ export default {
       }
     }
 
-    // Smoke cover check hides Arjun from ridge fire during rescue & push
-    const clouds = ctx.physics.getActiveSmokeClouds ? ctx.physics.getActiveSmokeClouds() : [];
-    const inSmoke = clouds.some(
-      (sc) => Math.hypot(sc.x - player.position.x, sc.z - player.position.z) < sc.radius + 9.0
-    );
-    hud.setSmokeConcealed(inSmoke);
+    let prompt = '';
+    // RL-1 Rocket Launcher pickup / refill crates inside Culvert 3 & 4!
+    for (const cr of this._rlCrates) {
+      if (Math.hypot(player.position.x - cr.pos.x, player.position.z - cr.pos.z) < 3.2) {
+        if (!this.rlPickedUp || !cr.used) {
+          prompt = !this.rlPickedUp
+            ? '[E] Take RL-1 Rocket Launcher (4 Rockets — Slot 4!)'
+            : '[E] Refill +3 Rockets for RL-1 Launcher';
+          if (input.consumeJustPressed('KeyE')) {
+            cr.used = true;
+            cr.ring.visible = false;
+            if (!this.rlPickedUp) {
+              this.rlPickedUp = true;
+              player.unlockWeapon('rl1', 4);
+              hud.showToast('RL-1 Rocket Launcher equipped (Slot 4)! Shoot down the Gunship!', 3.8);
+            } else {
+              const slot = player.weapons.find((s) => s.def.id === 'rl1');
+              if (slot) slot.reserve += 3;
+              if (player.getActiveWeapon().id === 'rl1') player.reserve += 3;
+              hud.showToast('+3 RL-1 Rockets loaded!', 2.4);
+            }
+            ctx.audio.play('reload');
+          }
+          break;
+        }
+      }
+    }
 
     // Optional Hood Map briefing at Staging Post
-    let prompt = '';
-    if (!this.mapChecked && Math.hypot(player.position.x - this._mapPos.x, player.position.z - this._mapPos.z) < 3.4) {
+    if (!prompt && !this.mapChecked && Math.hypot(player.position.x - this._mapPos.x, player.position.z - this._mapPos.z) < 3.4) {
       prompt = '[E] Inspect NH-1D Convoy Route Map';
       if (input.consumeJustPressed('KeyE')) {
         this.mapChecked = true;
@@ -836,8 +1077,8 @@ export default {
           svgInner: CH2_MAP_SVG,
           notesHtml: `
             <div><strong>MISSION:</strong> Escort 3 trucks north to Dras Transit Camp under Tololing artillery.</div>
-            <div><strong>SHELTER:</strong> When shells whistle, dive inside the concrete <strong>Culverts (1–4)</strong> on the west wall or crouch/prone behind jersey barriers.</div>
-            <div><strong>RESCUE:</strong> If a truck goes down, pop smoke (<kbd>T</kbd>), hold <kbd>E</kbd> (2s) to bandage the driver, and carry him to Culvert 3.</div>
+            <div><strong>SHELTER:</strong> Dive inside concrete <strong>Culverts (1–4)</strong> on the west wall when shells whistle!</div>
+            <div><strong>ANTI-AIR:</strong> An RL-1 Rocket Launcher crate is staged inside <strong>Culvert 3</strong>.</div>
           `,
           onClose: () => {
             player.canShoot = true;
@@ -847,14 +1088,13 @@ export default {
       }
     }
 
-    // === ACT II & III: ESCORT ===
     if (this.phase === 'escort') {
       compass.setObjective({ label: 'DRAS CONVOY', x: this._trucks[0].mesh.position.x, z: this._trucks[0].mesh.position.z });
       const distGoal = Math.max(0, Math.round(player.position.z - -118));
       hud.setObjective(
         player.position.z > 20
           ? 'Escort convoy north along NH-1D. Dive into Culverts 1–2 when shells whistle!'
-          : 'Lead truck approaching straightaway — clear spotters on the west wall!',
+          : 'Lead truck approaching straightaway — clear spotters on the west rock terrace!',
         `DRAS: ${distGoal}m · HOSTILES: ${combat.aliveCount()}`
       );
       if (!this.spotterShoutPlayed && player.position.z < 64) {
@@ -865,10 +1105,7 @@ export default {
         this._playTruckHitCutscene(ctx);
         return;
       }
-    }
-
-    // === ACT IV: WOUNDED DRIVER RESCUE ===
-    if (this.phase === 'rescue') {
+    } else if (this.phase === 'rescue') {
       const carryPrompt = this.carry.update(dt, this._H);
       if (carryPrompt) prompt = carryPrompt;
       if (this.carry.bandaging && !this.bandageShoutPlayed) {
@@ -882,10 +1119,17 @@ export default {
         compass.setObjective({ label: 'WOUNDED DRIVER', x: this.carry.woundedPos.x, z: this.carry.woundedPos.z });
         hud.setObjective('Pop Smoke [T], hold [E] (2s) beside Driver to bandage & lift!', 'DRIVER DOWN');
       }
-    }
-
-    // === ACT V: FINAL PUSH INTO DRAS CAMP ===
-    if (this.phase === 'push') {
+    } else if (this.phase === 'heli') {
+      if (this.heli && this.heli.mesh) {
+        compass.setObjective({ label: 'GUNSHIP', x: this.heli.mesh.position.x, z: this.heli.mesh.position.z });
+      }
+      hud.setObjective(
+        this.rlPickedUp
+          ? 'Aim RL-1 Rocket Launcher [4] at the Enemy Gunship over the east gorge!'
+          : 'Grab the RL-1 Rocket Launcher [E] inside Culvert 3 to shoot down the Gunship!',
+        this.heli ? `GUNSHIP: ${Math.max(0, Math.round((this.heli.hp / this.heli.maxHp) * 100))}%` : ''
+      );
+    } else if (this.phase === 'push') {
       compass.setObjective({ label: 'DRAS CAMP GATE', x: roadCenterX(-118), z: -118 });
       const distGoal = Math.max(0, Math.round(player.position.z - -118));
       hud.setObjective('Escort surviving trucks into Dras Transit Camp!', `CAMP GATE: ${distGoal}m`);
@@ -909,6 +1153,9 @@ export default {
       mapChecked: this.mapChecked,
       truckHitTriggered: this.truckHitTriggered,
       driverRescued: this.driverRescued,
+      rlPickedUp: this.rlPickedUp,
+      heliSpawned: this.heliSpawned,
+      heliDestroyed: this.heliDestroyed,
       convoyIntegrity: this._convoyIntegrity,
       truckZs: this._trucks ? this._trucks.map((t) => t.z) : null,
     };
@@ -920,6 +1167,9 @@ export default {
     this.mapChecked = !!data.mapChecked;
     this.truckHitTriggered = !!data.truckHitTriggered;
     this.driverRescued = !!data.driverRescued;
+    this.rlPickedUp = !!data.rlPickedUp;
+    this.heliSpawned = !!data.heliSpawned;
+    this.heliDestroyed = !!data.heliDestroyed;
     this._convoyIntegrity = data.convoyIntegrity ?? 100;
     if (Array.isArray(data.truckZs) && this._trucks) {
       this._trucks.forEach((t, i) => {
@@ -936,7 +1186,7 @@ export default {
     if (this.truckHitTriggered && !this.driverRescued && this._lastCtx) {
       this._trucks[0].disabled = true;
       this._trucks[0].mesh.rotation.z = -0.18;
-      if (this._joseph) this._joseph.position.set(this._aidStationPos.x + 0.6, this._aidStationPos.y, this._aidStationPos.z);
+      if (this._joseph) this._joseph.position.set(this._aidStationPos.x, this._aidStationPos.y, this._aidStationPos.z);
       const dx = roadCenterX(-18) + 2.4;
       const dz = -18;
       this._startDriverCarry(this._lastCtx, new THREE.Vector3(dx, this._H(dx, dz), dz));
@@ -944,6 +1194,11 @@ export default {
   },
 
   dispose() {
+    if (this._lastCtx?.player) this._lastCtx.player.onRocketFire = null;
+    if (this.heli) {
+      this.heli.dispose();
+      this.heli = null;
+    }
     if (this.artillery) {
       this.artillery.dispose();
       this.artillery = null;
@@ -957,6 +1212,9 @@ export default {
       this.briefingMap = null;
     }
     this._trucks = [];
+    this._culverts = [];
+    this._rlCrates = [];
+    this._snow = null;
     this._joseph = null;
     this._rao = null;
     this._imran = null;

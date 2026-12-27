@@ -190,6 +190,14 @@ export function createTacticalSoldier(who = 'arjun') {
   rifle.rotation.y = -0.06;
   if (isDriver) rifle.visible = false;
   torso.add(rifle);
+
+  // Shoulder-fired RL-1 rocket launcher tube (shown when equipped / pose === 'shoulderLauncher')
+  const launcher = grp(torso, 0.24, 0.56, 0.14);
+  cyl(launcher, 0.058, 1.18, smat(0x3b4432, 0.65, 0.35), 0, 0, 0, 0.058, 10).rotation.x = Math.PI / 2;
+  cyl(launcher, 0.072, 0.18, smat(0x222520, 0.5, 0.6), 0, 0, 0.56, 0.058, 10).rotation.x = Math.PI / 2; // warhead cone collar
+  cyl(launcher, 0.078, 0.14, smat(0x1f221f, 0.5, 0.6), 0, 0, -0.58, 0.062, 10).rotation.x = Math.PI / 2; // rear venturi
+  box(launcher, 0.05, 0.14, 0.08, 0x1a1c1a, 0, -0.1, 0.15); // grip
+  launcher.visible = false;
   const muzzlePoint = rifle.userData.muzzlePoint;
 
   // Handset prop for radio callers
@@ -199,7 +207,7 @@ export function createTacticalSoldier(who = 'arjun') {
     handset.visible = false;
   }
 
-  root.userData.parts = { hip, torso, head, helmet, armL, armR, legL, legR, rifle, pack, radioBeacon, handset };
+  root.userData.parts = { hip, torso, head, helmet, armL, armR, legL, legR, rifle, launcher, pack, radioBeacon, handset };
   root.userData.muzzlePoint = muzzlePoint;
   root.userData.helmetColor = helmetCol;
   root.userData.isEnemy = isEnemy;
@@ -330,10 +338,41 @@ export function createTacticalSoldier(who = 'arjun') {
       armRRoll = -0.25;
       armLPitch = -0.3;
       torsoPitch += -0.05;
+    } else if (pose === 'shoulderLauncher') {
+      // Bracing RL-1 rocket launcher over right shoulder!
+      torsoPitch += 0.06;
+      armRPitch = -1.52;
+      armRRoll = -0.18;
+      armLPitch = -1.35;
+      armLRoll = 0.45;
+      head.rotation.y = -0.08;
+    } else if (pose === 'brace') {
+      // Ducking/shielding helmet from incoming artillery whistle!
+      hip.position.y -= 0.24;
+      torsoPitch = 0.58 + Math.sin(t * 9) * 0.04;
+      armLPitch = -2.25;
+      armRPitch = -2.25;
+      legL.thigh.rotation.x = -0.65;
+      legR.thigh.rotation.x = -0.5;
+      kneeBendL = 0.85;
+      kneeBendR = 0.72;
+    } else if (pose === 'wave') {
+      // Beckoning wave (Naik Joseph calling Arjun into Culvert 3!)
+      armRPitch = -2.35;
+      armRRoll = -0.35 + Math.sin(t * 8.5) * 0.42;
+      armLPitch = -0.35;
+      torsoPitch = 0.04;
     } else {
-      // Idle breath sway
+      // Idle breath sway + natural head look-around scan
       torsoPitch += Math.sin(t * 2.1) * 0.025;
+      head.rotation.y = Math.sin(t * 0.72) * 0.22;
       rifle.position.set(0.11, 0.31, 0.31);
+    }
+
+    if (launcher) {
+      const showLauncher = pose === 'shoulderLauncher';
+      launcher.visible = showLauncher;
+      if (!isDriver) rifle.visible = !showLauncher;
     }
 
     if (!isWounded && !isProne && pose !== 'crouch' && pose !== 'crouchAim' && pose !== 'radio' && pose !== 'reload') {

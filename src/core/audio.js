@@ -344,6 +344,23 @@ export class AudioSystem {
         this._tone(360, 490, 0.18, 0.022, 'triangle', 0.22);
         this._tone(2100, 1850, 0.04, 0.03, 'square', 0.42);
         break;
+      case 'rocketFire':
+        // Shoulder-fired RL-1 backblast WHOOSH + deep launch thump
+        this._noise(0.75, 1150, 0.48, 1.35, 'bandpass');
+        this._noise(0.28, 3400, 0.25, 2.2, 'highpass');
+        this._tone(160, 42, 0.26, 0.34, 'sawtooth');
+        break;
+      case 'heliChop':
+        // Rhythmic helicopter blade thump
+        this._noise(0.085, 280, 0.22, 1.5, 'lowpass');
+        this._tone(74, 48, 0.075, 0.11, 'sine');
+        break;
+      case 'heliCrash':
+        // Massive tearing metal + fireball explosion
+        this._noise(2.1, 380, 0.68, 1.4);
+        this._noise(1.1, 1950, 0.34, 2.0, 'bandpass');
+        this._tone(110, 22, 1.15, 0.42, 'sawtooth');
+        break;
       default:
         break;
     }

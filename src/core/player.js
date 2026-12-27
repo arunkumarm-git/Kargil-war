@@ -73,6 +73,7 @@ export class PlayerController {
       def,
       ammo: def.magSize,
       reserve: def.reserveDefault,
+      unlocked: !def.requiresPickup,
     }));
     this.weaponIndex = 0;
 
@@ -121,6 +122,7 @@ export class PlayerController {
     this.speedMultiplier = 1;
     this.canShoot = true;
     this.onShot = null;
+    this.onRocketFire = null; // (origin, dir, weapon) => void for RL-1 Launcher!
     this.onGrenadeThrow = null;
     this.onDamageTaken = null; // (attackerPos) => void for Hit-Direction Arc!
     this.onFootstep = null; // (x, z, yaw, isLeft) => void for snow footprints!
@@ -164,6 +166,7 @@ export class PlayerController {
 
   switchWeapon(index) {
     if (index < 0 || index >= this.weapons.length || index === this.weaponIndex || this.dead) return;
+    if (!this.weapons[index].unlocked) return;
     this.weapons[this.weaponIndex].ammo = this.ammo;
     this.weapons[this.weaponIndex].reserve = this.reserve;
     this.weaponIndex = index;
@@ -175,6 +178,17 @@ export class PlayerController {
       this.mesh.userData.swapWeaponModel(this.getActiveWeapon().id);
     }
     this.audio.play('uiClick');
+  }
+
+  unlockWeapon(id, ammoTotal = 4) {
+    const idx = this.weapons.findIndex((s) => s.def.id === id);
+    if (idx < 0) return false;
+    const slot = this.weapons[idx];
+    slot.unlocked = true;
+    slot.ammo = Math.min(slot.def.magSize, ammoTotal);
+    slot.reserve = Math.max(slot.reserve, ammoTotal - slot.ammo);
+    this.switchWeapon(idx);
+    return true;
   }
 
   configureWorld({
@@ -194,6 +208,7 @@ export class PlayerController {
       def,
       ammo: i === 0 ? magSize : def.magSize,
       reserve: i === 0 ? reserve : def.reserveDefault,
+      unlocked: !def.requiresPickup,
     }));
     this.weaponIndex = 0;
     this._syncWeaponToFields();
@@ -463,10 +478,11 @@ export class PlayerController {
       this.pitch += Math.cos(t * 1.7) * 0.0002 * swayMult;
     }
 
-    // Weapon switching (1: INSAS 5.56, 2: L1A1 SLR 7.62, 3: 9mm Carbine)
+    // Weapon switching (1: INSAS 5.56, 2: L1A1 SLR 7.62, 3: 9mm Carbine, 4: RL-1 Launcher once picked up!)
     if (this.input.consumeJustPressed('Digit1')) this.switchWeapon(0);
     if (this.input.consumeJustPressed('Digit2')) this.switchWeapon(1);
     if (this.input.consumeJustPressed('Digit3')) this.switchWeapon(2);
+    if (this.input.consumeJustPressed('Digit4')) this.switchWeapon(3);
 
     // Crouch TOGGLE with C; Prone/Crawl TOGGLE with Z (blocked while carrying wounded ally).
     if (this.carrying) {
@@ -630,7 +646,8 @@ export class PlayerController {
 
     if (this.throwAnimTimer > 0) this.throwAnimTimer -= dt;
     let pose = 'idle';
-    if (this.throwAnimTimer > 0) pose = 'throw';
+    if (this.getActiveWeapon().isRocket && !this.prone && !this.throwAnimTimer) pose = 'shoulderLauncher';
+    else if (this.throwAnimTimer > 0) pose = 'throw';
     else if (this.reloading) pose = 'reload';
     else if (this.prone) pose = isMoving ? 'proneCrawl' : 'prone';
     else if (this.crouching) pose = this.aiming ? 'crouchAim' : 'crouch';
@@ -749,6 +766,13 @@ export class PlayerController {
       const ejectPos = new THREE.Vector3();
       this.mesh.userData.muzzlePoint.getWorldPosition(ejectPos);
       this.onShellEject(ejectPos, this._right.clone());
+    }
+
+    if (wep.isRocket) {
+      const ray = this.getAimRay();
+      this.mesh.userData.muzzlePoint.getWorldPosition(this._muzzleWorld);
+      if (this.onRocketFire) this.onRocketFire(this._muzzleWorld.clone(), ray.direction.clone(), wep);
+      return;
     }
 
     if (this.onShot) {

@@ -1448,3 +1448,23 @@ kbd {
   letter-spacing: 0.06em;
   animation: pulseLowHp 0.45s infinite alternate ease-in-out;
 }
+
+/* Enemy Gunship Helicopter HUD Bar */
+#heli-hud {
+  position: fixed;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 240px;
+  padding: 6px 10px;
+  background: rgba(24, 14, 14, 0.8);
+  border: 1px solid rgba(255, 92, 68, 0.55);
+  border-radius: 6px;
+  pointer-events: none;
+  z-index: 14;
+}
+#heli-hp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ff5436, #ff9944);
+  transition: width 0.2s ease;
+}

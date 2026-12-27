@@ -134,6 +134,13 @@ LINES = [
     ("Sepoy Arjun Singh", "A letter… from Chandigarh. Priya tied it with red thread."),
     ("Sepoy Arjun Singh", "Everything is ready for the wedding. Come home soon, Arjun."),
     ("Havildar Thapa", "Keep it dry, lad. Look up there — Tololing is next."),
+
+    # Chapter 2 Climax — Enemy Gunship Helicopter & Rocket Launcher
+    ("Havildar Thapa", "Gunship inbound from the east gorge! Get under the culvert roof!"),
+    ("Naik Joseph", "Arjun! Grab the rocket launcher from my crate — slot four! Bring that gunship down!"),
+    ("Lt. Sameer Rao", "Rocket away — direct hit! Keep tracking it!"),
+    ("Imran (Radio)", "[STATIC] Gunship is going down! Clear the east rail — move, move!"),
+    ("Havildar Thapa", "Nice shot, Arjun! Sky is clear — get the trucks into Dras!"),
 ]
 
 

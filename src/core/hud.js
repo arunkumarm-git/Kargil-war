@@ -500,9 +500,10 @@ export class HudSystem {
       this.els.weaponIcon.innerHTML = activeWep.icon;
       if (player.weapons) {
         this.els.weaponSlots.innerHTML = player.weapons
+          .filter((slot) => slot.unlocked !== false)
           .map(
-            (slot, idx) =>
-              `<span class="wep-slot ${idx === player.weaponIndex ? 'is-active' : ''}">${slot.def.slot} ${slot.def.name.split(' ')[0]}</span>`
+            (slot) =>
+              `<span class="wep-slot ${slot.def.id === activeWep.id ? 'is-active' : ''}">${slot.def.slot} ${slot.def.name.split(' ')[0]}</span>`
           )
           .join('');
       }
