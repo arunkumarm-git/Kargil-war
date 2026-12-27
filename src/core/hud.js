@@ -60,6 +60,7 @@ export class HudSystem {
           <div class="stat-label">HEALTH</div>
           <div class="bar-track"><div id="hp-fill"></div></div>
           <div id="stance-badges">
+            <span id="badge-prone" class="hidden">PRONE</span>
             <span id="badge-crouch" class="hidden">CROUCH</span>
             <span id="badge-reload" class="hidden">RELOADING</span>
             <span id="badge-supp" class="hidden">SUPPRESSED</span>
@@ -127,13 +128,13 @@ export class HudSystem {
           <footer class="controls-strip">
             <span><kbd>WASD</kbd> Move</span>
             <span><kbd>Shift</kbd> Sprint</span>
-            <span><kbd>C</kbd> Crouch (Toggle)</span>
+            <span><kbd>C</kbd> Crouch</span>
+            <span><kbd>Z</kbd> Prone</span>
             <span><kbd>Space</kbd> Jump/Vault</span>
             <span><kbd>1-3</kbd> Guns</span>
             <span><kbd>G</kbd> Frag</span>
             <span><kbd>T</kbd> Smoke</span>
-            <span><kbd>B</kbd> Binoculars</span>
-            <span><kbd>R</kbd> Reload</span>
+            <span><kbd>B</kbd> Binos</span>
           </footer>
         </div>
       </div>
@@ -175,6 +176,7 @@ export class HudSystem {
           <div class="kicker">CHAPTER COMPLETE</div>
           <h2 id="complete-title"></h2>
           <p id="complete-line"></p>
+          <div id="complete-stats" class="debrief-grid hidden"></div>
           <div id="complete-note" class="historical-note hidden"></div>
           <div class="card-actions">
             <button id="btn-next-chapter" class="primary-btn">Next Chapter</button>
@@ -209,6 +211,7 @@ export class HudSystem {
       subSpeaker: q('sub-speaker'),
       subText: q('sub-text'),
       hpFill: q('hp-fill'),
+      badgeProne: q('badge-prone'),
       badgeCrouch: q('badge-crouch'),
       badgeReload: q('badge-reload'),
       badgeSupp: q('badge-supp'),
@@ -237,6 +240,7 @@ export class HudSystem {
       completeOverlay: q('complete-overlay'),
       completeTitle: q('complete-title'),
       completeLine: q('complete-line'),
+      completeStats: q('complete-stats'),
       completeNote: q('complete-note'),
       btnNextChapter: q('btn-next-chapter'),
     };
@@ -408,9 +412,23 @@ export class HudSystem {
     this.showScreen('pause');
   }
 
-  showComplete(title, endingLine, hasNextPlayable, historicalNote = '') {
+  showComplete(title, endingLine, hasNextPlayable, historicalNote = '', stats = null) {
     this.els.completeTitle.textContent = title;
     this.els.completeLine.textContent = endingLine || '';
+    if (stats) {
+      this.els.completeStats.innerHTML = `
+        <div><span>ACCURACY</span><strong>${stats.accuracy} (${stats.shots})</strong></div>
+        <div><span>HEADSHOTS</span><strong>${stats.headshots}</strong></div>
+        <div><span>HOSTILES DOWN</span><strong>${stats.kills}</strong></div>
+        <div><span>POSITIONS MARKED</span><strong>${stats.spotted}</strong></div>
+        <div><span>SMOKE / FRAGS</span><strong>${stats.smokeUsed} / ${stats.fragsUsed}</strong></div>
+        <div><span>BACKUPS STOPPED</span><strong>${stats.backupsStopped}</strong></div>
+        <div><span>TIME TAKEN</span><strong>${stats.time}</strong></div>
+      `;
+      this.els.completeStats.classList.remove('hidden');
+    } else {
+      this.els.completeStats.classList.add('hidden');
+    }
     if (historicalNote) {
       this.els.completeNote.textContent = historicalNote;
       this.els.completeNote.classList.remove('hidden');
@@ -435,6 +453,7 @@ export class HudSystem {
     this.els.ammoRes.textContent = String(player.reserve);
     this.els.grenadeCount.textContent = `G: ${player.grenades}`;
     if (this.els.smokeCount) this.els.smokeCount.textContent = `T: ${player.smokeGrenades ?? 0}`;
+    if (this.els.badgeProne) this.els.badgeProne.classList.toggle('hidden', !player.prone);
 
     // Update curved directional red hit arcs around crosshair
     if (this.els.hitArcs) {

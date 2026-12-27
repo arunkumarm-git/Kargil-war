@@ -157,7 +157,11 @@ export class SpottingFeature {
     if (this.enabled && this.exposureEnabled && !this.allFired) {
       this.expHud.classList.remove('hidden');
       const rate = isExposedZone
-        ? this.player.crouching
+        ? this.player.prone
+          ? this.active
+            ? -6
+            : -12
+          : this.player.crouching
           ? this.active
             ? -2.5
             : -8

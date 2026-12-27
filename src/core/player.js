@@ -59,6 +59,8 @@ export class PlayerController {
     this.grounded = true;
     this.crouching = false;
     this.crouchToggled = false;
+    this.prone = false;
+    this.proneToggled = false;
     this.sprinting = false;
     this.aiming = false;
     this.firstPersonEye = false; // True when binoculars are raised!
@@ -117,6 +119,8 @@ export class PlayerController {
     this.onShot = null;
     this.onGrenadeThrow = null;
     this.onDamageTaken = null; // (attackerPos) => void for Hit-Direction Arc!
+    this.onFootstep = null; // (x, z, yaw, isLeft) => void for snow footprints!
+    this._footLeft = false;
     this.onShellEject = null;
     this.onDeath = null;
 
@@ -220,6 +224,8 @@ export class PlayerController {
     this.grounded = true;
     this.crouching = false;
     this.crouchToggled = false;
+    this.prone = false;
+    this.proneToggled = false;
     this.sprinting = false;
     this.aiming = false;
     this.firstPersonEye = false;
@@ -348,7 +354,8 @@ export class PlayerController {
   }
 
   getCenterWorldPos(target = new THREE.Vector3()) {
-    return target.set(this.position.x, this.position.y + (this.crouching ? 0.85 : 1.15), this.position.z);
+    const h = this.prone ? 0.36 : this.crouching ? 0.85 : 1.15;
+    return target.set(this.position.x, this.position.y + h, this.position.z);
   }
 
   _findVaultableCover(moveDir) {
@@ -453,15 +460,22 @@ export class PlayerController {
     if (this.input.consumeJustPressed('Digit2')) this.switchWeapon(1);
     if (this.input.consumeJustPressed('Digit3')) this.switchWeapon(2);
 
-    // Crouch TOGGLE with C (press once to crouch, again to stand); ControlLeft still works as hold!
+    // Crouch TOGGLE with C; Prone/Crawl TOGGLE with Z!
+    if (this.input.consumeJustPressed('KeyZ')) {
+      this.proneToggled = !this.proneToggled;
+      if (this.proneToggled) this.crouchToggled = false;
+    }
     if (this.input.consumeJustPressed('KeyC')) {
       this.crouchToggled = !this.crouchToggled;
+      if (this.crouchToggled) this.proneToggled = false;
     }
     const wantsSprintKey = this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight');
-    if (wantsSprintKey && this.input.getMoveAxes().z > 0.25 && this.crouchToggled) {
+    if (wantsSprintKey && this.input.getMoveAxes().z > 0.25) {
       this.crouchToggled = false;
+      this.proneToggled = false;
     }
-    this.crouching = this.crouchToggled || this.input.isDown('ControlLeft');
+    this.prone = this.proneToggled;
+    this.crouching = !this.prone && (this.crouchToggled || this.input.isDown('ControlLeft'));
     this.aiming = this.input.isAiming();
 
     // Movement axes
@@ -475,6 +489,7 @@ export class PlayerController {
     const isMoving = this._move.lengthSq() > 0.01;
     this.sprinting =
       isMoving &&
+      !this.prone &&
       !this.crouching &&
       !this.aiming &&
       !this.cookingGrenade &&
@@ -482,7 +497,8 @@ export class PlayerController {
       axes.z > 0.2;
 
     let baseSpeed = 5.4;
-    if (this.crouching) baseSpeed = 2.9;
+    if (this.prone) baseSpeed = 1.65;
+    else if (this.crouching) baseSpeed = 2.9;
     else if (this.aiming) baseSpeed = 3.5;
     else if (this.sprinting) baseSpeed = 8.6;
     baseSpeed *= this.speedMultiplier;
@@ -531,9 +547,11 @@ export class PlayerController {
       // Jump or vault low sandbag cover!
       const groundY = this.heightAt(this.position.x, this.position.z);
       if (this.grounded && this.input.consumeJustPressed('Space')) {
-        if (this.crouching) {
+        if (this.crouching || this.prone) {
           this.crouchToggled = false;
+          this.proneToggled = false;
           this.crouching = false;
+          this.prone = false;
         }
         const vaultObj = isMoving ? this._findVaultableCover(this._move) : null;
         if (vaultObj) {
@@ -578,17 +596,22 @@ export class PlayerController {
     let pose = 'idle';
     if (this.throwAnimTimer > 0) pose = 'throw';
     else if (this.reloading) pose = 'reload';
+    else if (this.prone) pose = isMoving ? 'proneCrawl' : 'prone';
     else if (this.crouching) pose = this.aiming ? 'crouchAim' : 'crouch';
     else if (this.aiming) pose = 'aim';
     else if (this.sprinting) pose = 'sprint';
     else if (isMoving) pose = 'walk';
 
     if (isMoving && this.grounded) {
-      const rate = this.sprinting ? 1.5 : this.crouching ? 0.65 : 1.0;
+      const rate = this.prone ? 0.52 : this.sprinting ? 1.5 : this.crouching ? 0.65 : 1.0;
       this.walkCycle += dt * rate;
       this.stepTimer -= dt * rate;
       if (this.stepTimer <= 0) {
         this.audio.play('step');
+        if (this.onFootstep && !this.prone) {
+          this._footLeft = !this._footLeft;
+          this.onFootstep(this.position.x, this.position.z, this.bodyYaw, this._footLeft);
+        }
         this.stepTimer = 0.4;
       }
     } else {
@@ -597,7 +620,7 @@ export class PlayerController {
     }
     this.mesh.userData.setPose(pose, this.walkCycle, dt);
 
-    const targetNoise = !isMoving ? 0.05 : this.crouching ? 0.18 : this.sprinting ? 0.92 : 0.48;
+    const targetNoise = !isMoving ? 0.05 : this.prone ? 0.09 : this.crouching ? 0.18 : this.sprinting ? 0.92 : 0.48;
     this.noiseLevel += (targetNoise - this.noiseLevel) * Math.min(1, dt * 6);
 
     // Smoke grenade quick-toss (T)
@@ -706,7 +729,7 @@ export class PlayerController {
 
   updateCamera(dt, instant = false) {
     const wep = this.getActiveWeapon();
-    const headHeight = this.crouching ? 1.24 : 1.64;
+    const headHeight = this.prone ? 0.62 : this.crouching ? 1.24 : 1.64;
     const targetFov =
       this.overrideFov !== null
         ? this.overrideFov

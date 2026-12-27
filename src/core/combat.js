@@ -44,6 +44,8 @@ export class CombatSystem {
 
     this.onReinforcementEvent = null; // (type, info) => void
     this.onEnemyShot = null; // (pos) => void (used by Compass acoustic blips)
+    this.onHitStats = null; // ({ isHead, killed }) => void for Debrief stats
+    this.onCrater = null; // (x, z, scale) => void for persistent shell craters
     this.onTagData = null; // callback optional
 
     this._v = new THREE.Vector3();
@@ -503,6 +505,7 @@ export class CombatSystem {
 
   applyExplosionDamage(center, radius, maxDamage, player) {
     this.spawnExplosion(center.x, center.y, center.z);
+    if (this.onCrater) this.onCrater(center.x, center.z, Math.max(0.75, radius / 7.2));
 
     // Damage enemies + launch physics ragdolls!
     for (const e of this.enemies) {
@@ -742,8 +745,9 @@ export class CombatSystem {
         player,
         enemies: this.enemies,
         onEnemyHit: (enemy, dmg, zone, hitPoint, shotDir) => {
-          this.damageEnemy(enemy, dmg, zone, hitPoint, shotDir, false);
+          const killed = this.damageEnemy(enemy, dmg, zone, hitPoint, shotDir, false);
           player.triggerHitMarker(zone === 'head');
+          if (this.onHitStats) this.onHitStats({ isHead: zone === 'head', killed });
         },
         onPlayerHit: (dmg, _dir, attackerPos) => {
           player.damage(dmg, 0.22, attackerPos);

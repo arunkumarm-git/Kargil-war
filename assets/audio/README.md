@@ -1,13 +1,7 @@
-# Optional CC0 Audio Samples
+# Audio Foley Samples (`assets/audio/`)
 
-`src/core/audio.js` automatically loads any matching files placed here and falls back smoothly to the built-in Web Audio synthesizer when missing.
+`src/core/audio.js` automatically loads matching clips here via Web Audio `AudioBuffer` (with slight pitch jitter on bursts) and falls back to the built-in synth if any file is removed.
 
-Supported drop-in filenames (`.ogg` or `.wav`):
-- `shot_insas.ogg` / `.wav`
-- `shot_enemy.ogg` / `.wav`
-- `impact_rock.ogg`, `impact_wood.ogg`, `impact_metal.ogg`, `impact_dirt.ogg`
-- `step_snow.ogg` / `step_rock.ogg`
-- `explosion.ogg` / `.wav`
-- `reload.ogg` / `.wav`
+Currently bundled with generated multi-layered `.wav` clips (`shot_insas.wav`, `shot_enemy.wav`, `impact_rock.wav`, `impact_wood.wav`, `impact_metal.wav`, `impact_dirt.wav`, `step_snow.wav`, `explosion.wav`, `reload.wav`).
 
-Recommended CC0 source: Kenney *Impact Sounds* at https://kenney.nl/assets
+To swap in real recorded CC0 clips (e.g., **Kenney *Impact Sounds*** from https://kenney.nl/assets/impact-sounds), place `.ogg` versions with the same basenames here — `audio.js` automatically prefers `.ogg` over `.wav`!

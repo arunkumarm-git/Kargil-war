@@ -222,7 +222,8 @@ export function createTacticalSoldier(who = 'arjun') {
     const lerpRate = Math.min(1, dt * 11);
 
     const isCrouch = pose === 'crouch' || pose === 'crouchAim' || pose === 'radio' || pose === 'reload';
-    const targetCrouch = isCrouch ? (pose === 'radio' ? 0.34 : 0.27) : 0;
+    const isProne = pose === 'prone' || pose === 'proneCrawl';
+    const targetCrouch = isProne ? 0.62 : isCrouch ? (pose === 'radio' ? 0.34 : 0.27) : 0;
     const targetLean = pose === 'peekLeft' ? 0.22 : pose === 'peekRight' ? -0.22 : 0;
 
     currentCrouch += (targetCrouch - currentCrouch) * lerpRate;
@@ -230,6 +231,7 @@ export function createTacticalSoldier(who = 'arjun') {
 
     hip.position.y = 0.9 - currentCrouch;
     hip.rotation.z = currentLean;
+    hip.rotation.x = isProne ? 1.42 : 0;
 
     let torsoPitch = -flinchVal * 0.28;
     let legSwing = 0;
@@ -240,7 +242,16 @@ export function createTacticalSoldier(who = 'arjun') {
     let armLRoll = 0.42;
     let armRRoll = -0.06;
 
-    if (pose === 'walk') {
+    if (isProne) {
+      const crawl = pose === 'proneCrawl' ? Math.sin(t * 6.0) : 0;
+      legSwing = crawl * 0.28;
+      kneeBendL = 0.15 + Math.max(0, crawl) * 0.35;
+      kneeBendR = 0.15 + Math.max(0, -crawl) * 0.35;
+      torsoPitch = -0.18;
+      armLPitch = -1.6 + crawl * 0.35;
+      armRPitch = -1.55 - crawl * 0.35;
+      rifle.position.set(0.11, 0.42, 0.28);
+    } else if (pose === 'walk') {
       legSwing = Math.sin(t * 7.2) * 0.48;
       kneeBendL = Math.max(0, -Math.sin(t * 7.2)) * 0.52;
       kneeBendR = Math.max(0, Math.sin(t * 7.2)) * 0.52;
@@ -301,7 +312,10 @@ export function createTacticalSoldier(who = 'arjun') {
       rifle.position.set(0.11, 0.31, 0.31);
     }
 
-    if (pose !== 'crouch' && pose !== 'crouchAim' && pose !== 'radio' && pose !== 'reload') {
+    if (!isProne && pose !== 'crouch' && pose !== 'crouchAim' && pose !== 'radio' && pose !== 'reload') {
+      legL.thigh.rotation.x = legSwing;
+      legR.thigh.rotation.x = -legSwing;
+    } else if (isProne) {
       legL.thigh.rotation.x = legSwing;
       legR.thigh.rotation.x = -legSwing;
     }

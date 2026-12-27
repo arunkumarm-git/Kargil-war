@@ -810,6 +810,7 @@ export default {
     if (this.phase === 'spot') {
       this.spotting.update(dt, { isExposedZone: player.position.z < -15 });
       const count = this.spotting.spottedCount();
+      if (ctx.stats) ctx.stats.positionsSpotted = Math.max(ctx.stats.positionsSpotted, count);
       hud.setObjective(
         'Press [B] for Binoculars. Locate all 4 hidden positions across the gorge (stay crouched!).',
         `LOCATED: ${count} / 4`

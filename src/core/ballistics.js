@@ -227,7 +227,7 @@ export class BallisticsSystem {
           }
         }
       } else if (!dead && pr.owner === 'enemy' && !player.dead) {
-        const hitRadius = player.crouching ? 0.42 : 0.54;
+        const hitRadius = player.prone ? 0.28 : player.crouching ? 0.42 : 0.54;
         const dSq = this._distToSegmentSq(pCenter, this._prev, pr.pos);
         if (dSq < hitRadius * hitRadius) {
           this.spawnImpact(pr.pos, 'flesh');

@@ -43,8 +43,9 @@ export class AudioSystem {
       impactWood: ['assets/audio/impact_wood.ogg', 'assets/audio/impact_wood.wav'],
       impactMetal: ['assets/audio/impact_metal.ogg', 'assets/audio/impact_metal.wav'],
       impactDirt: ['assets/audio/impact_dirt.ogg', 'assets/audio/impact_dirt.wav'],
-      step: ['assets/audio/step_snow.ogg', 'assets/audio/step_rock.ogg'],
+      step: ['assets/audio/step_snow.ogg', 'assets/audio/step_snow.wav', 'assets/audio/step_rock.ogg'],
       explosion: ['assets/audio/explosion.ogg', 'assets/audio/explosion.wav'],
+      grenadeBoom: ['assets/audio/explosion.ogg', 'assets/audio/explosion.wav'],
       reload: ['assets/audio/reload.ogg', 'assets/audio/reload.wav'],
     };
     for (const [key, urls] of Object.entries(manifest)) {

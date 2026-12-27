@@ -12,6 +12,8 @@ import { PlayerController } from './player.js';
 import { CombatSystem } from './combat.js';
 import { SquadAISystem } from './squad-ai.js';
 import { CompassBar } from './compass.js';
+import { DecalSystem } from './decals.js';
+import { StatsTracker } from './stats.js';
 import { CutscenePlayer } from './cutscene.js';
 import { CheckpointSystem, loadProgress, saveProgress } from './checkpoints.js';
 import { HudSystem } from './hud.js';
@@ -42,6 +44,9 @@ export class ChapterManager {
     this.combat = new CombatSystem(this.engine.worldGroup, this.audio, this.physics, this.ballistics);
     this.combat.setDifficulty(this.progress.difficulty);
     this.squad = new SquadAISystem(this.engine.worldGroup, this.audio, this.ballistics);
+    this.decals = new DecalSystem(this.engine.worldGroup);
+    this.decals.setQuality(this.engine.quality);
+    this.stats = new StatsTracker();
     this.checkpoints = new CheckpointSystem(this.engine.worldGroup, this.audio);
 
     this.hud = new HudSystem(hudRoot, {
@@ -77,14 +82,38 @@ export class ChapterManager {
     this.hud.setMuteLabel(this.audio.muted);
     this.hud.setDifficultyLabel(this.progress.difficulty);
 
-    // Wire combat <-> physics <-> player <-> compass callbacks
-    this.player.onShot = (origin, dir, muzzlePos, weapon) =>
-      this.combat.handlePlayerShot(origin, dir, muzzlePos, weapon);
+    // Wire combat <-> physics <-> player <-> compass <-> decals <-> stats callbacks
+    this.player.onShot = (origin, dir, muzzlePos, weapon) => {
+      this.stats.shotsFired += 1;
+      return this.combat.handlePlayerShot(origin, dir, muzzlePos, weapon);
+    };
+    this.player.onFootstep = (x, z, yaw, isLeft) => {
+      this.decals.stampFootprint(x, z, yaw, isLeft);
+    };
+    this.squad.onFootstep = (x, z, yaw, isLeft) => {
+      this.decals.stampFootprint(x, z, yaw, isLeft);
+    };
+    this.squad.onAutoSmoke = ({ origin, velocity, fuse, kind }) => {
+      this.physics.spawnGrenade({ origin, velocity, fuse, owner: 'friendly', kind });
+    };
     this.player.onShellEject = (pos, rightDir) => this.physics.spawnShellCasing(pos, rightDir);
     this.player.onGrenadeThrow = ({ origin, velocity, fuse, kind = 'frag' }) => {
       this.physics.spawnGrenade({ origin, velocity, fuse, owner: 'player', kind });
-      if (kind === 'frag') this.combat.alertInRadius(origin, 26, this.player.position);
-      else this.hud.showToast('Smoke deployed — breaks enemy line of sight!', 2.0);
+      if (kind === 'frag') {
+        this.stats.fragsUsed += 1;
+        this.combat.alertInRadius(origin, 26, this.player.position);
+      } else {
+        this.stats.smokeUsed += 1;
+        this.hud.showToast('Smoke deployed — breaks enemy line of sight!', 2.0);
+      }
+    };
+    this.combat.onHitStats = ({ isHead, killed }) => {
+      this.stats.shotsHit += 1;
+      if (isHead) this.stats.headshots += 1;
+      if (killed) this.stats.kills += 1;
+    };
+    this.combat.onCrater = (x, z, scale = 1.0) => {
+      this.decals.stampCrater(x, z, scale);
     };
     this.player.onDamageTaken = (attackerPos) => {
       if (!attackerPos) return;
@@ -111,6 +140,7 @@ export class ChapterManager {
         this.hud.showToast('Enemy Radio Caller requesting backup — stop him!', 3.2);
         this.hud.queueSubtitle('Havildar Thapa', 'Radio man! Drop him before the flare brings reinforcements!', 3.2);
       } else if (type === 'cancelled') {
+        this.stats.reinforcementsCancelled += 1;
         this.hud.showToast('Reinforcement call cancelled!', 2.4);
       } else if (type === 'arrived') {
         this.hud.showToast(`Enemy reinforcements arriving (${info.count})!`, 3.0);
@@ -188,6 +218,7 @@ export class ChapterManager {
     this.activeChapter = null;
     this.menuBackdrop = null;
     this.squad.clear();
+    this.decals.clear();
     this.compass.clear();
     this.compass.setVisible(false);
     this.physics.clear();
@@ -214,6 +245,8 @@ export class ChapterManager {
       player: this.player,
       combat: this.combat,
       squad: this.squad,
+      decals: this.decals,
+      stats: this.stats,
       compass: this.compass,
       cutscene: this.cutscene,
       checkpoints: this.checkpoints,
@@ -255,9 +288,11 @@ export class ChapterManager {
       this.activeChapter = chapter;
 
       this.player.setVisible(true);
+      this.stats.reset();
       this.audio.setWind(chapter.windLevel ?? 0.04, chapter.windFreq ?? 320);
 
       chapter.init(this._createContext());
+      this.decals.configure({ heightAt: this.player.heightAt });
 
       this.mode = 'playing';
       this.input.setEnabled(true);
@@ -298,6 +333,8 @@ export class ChapterManager {
     if (this.checkpoints.activeSnapshot?.player?.grenades !== undefined) {
       this.player.grenades = Math.max(2, this.checkpoints.activeSnapshot.player.grenades);
     }
+    this.squad.resetAutoSmoke();
+    this.decals.clear();
     this.mode = 'playing';
     this.input.setEnabled(true);
     this.hud.showScreen('playing');
@@ -338,7 +375,13 @@ export class ChapterManager {
     this.audio.play('checkpoint');
     const hasNext = !!this._findNextPlayable();
     const title = this.activeMeta ? `${this.activeMeta.label}: ${this.activeMeta.title}` : 'Complete';
-    this.hud.showComplete(title, endingLine, hasNext, historicalNote || this.activeChapter?.historicalNote || '');
+    this.hud.showComplete(
+      title,
+      endingLine,
+      hasNext,
+      historicalNote || this.activeChapter?.historicalNote || '',
+      this.stats.toSummary()
+    );
   }
 
   _findNextPlayable() {
@@ -359,6 +402,7 @@ export class ChapterManager {
   cycleQuality() {
     const tier = this.engine.cycleQuality();
     this.physics.setQuality(tier);
+    this.decals.setQuality(tier);
     this.progress.quality = tier;
     saveProgress(this.progress);
     this.hud.setQualityLabel(tier);
@@ -431,6 +475,7 @@ export class ChapterManager {
         this.activeChapter.update(dt, this._createContext());
       } else {
         this.compass.setVisible(!this.player.firstPersonEye);
+        this.stats.tick(dt);
         this.player.update(dt);
         this.engine.atmosphere.followTarget(this.player.position);
         this.physics.updatePickups(this.player, (drop) => {
@@ -448,6 +493,7 @@ export class ChapterManager {
         });
         this.squad.update(dt, this.player, this.combat, this.hud, {
           engaged: this.activeChapter.allowEnemyFire !== false,
+          physics: this.physics,
         });
         this.compass.update(dt, this.engine.camera, this.player, this.combat.enemies, this.squad.allies);
         this.checkpoints.update(dt, this.player, this.combat, {

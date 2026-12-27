@@ -1214,3 +1214,41 @@ kbd {
   color: #b7ecff !important;
   border-color: rgba(130, 215, 250, 0.65) !important;
 }
+
+/* Prone badge & Chapter Debrief Stats Grid */
+#badge-prone {
+  background: rgba(145, 210, 145, 0.22) !important;
+  color: #b8f2b8 !important;
+  border-color: rgba(145, 210, 145, 0.55) !important;
+}
+
+.debrief-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: -4px 0 14px;
+  padding: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(235, 214, 180, 0.16);
+  border-radius: 6px;
+  text-align: left;
+}
+
+.debrief-grid div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.debrief-grid span {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.09em;
+  color: var(--text-dim);
+}
+
+.debrief-grid strong {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--accent-bright);
+}

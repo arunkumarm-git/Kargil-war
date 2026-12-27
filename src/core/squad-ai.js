@@ -14,6 +14,8 @@ export class SquadAISystem {
     this.heightAt = () => 0;
     this.obstacles = [];
     this.coverNodes = [];
+    this.onFootstep = null;
+    this.onAutoSmoke = null; // ({ origin, velocity, fuse, kind:'smoke' }) => void
     this._tmp = new THREE.Vector3();
     this._muzzle = new THREE.Vector3();
   }
@@ -42,10 +44,19 @@ export class SquadAISystem {
       burstLeft: 0,
       walkCycle: Math.random() * 4,
       calloutCooldown: 0,
+      stepDist: 0,
+      footLeft: false,
+      lastX: x,
+      lastZ: z,
+      autoSmokeUsed: false,
       active: true,
     };
     this.allies.push(ally);
     return ally;
+  }
+
+  resetAutoSmoke() {
+    for (const a of this.allies) a.autoSmokeUsed = false;
   }
 
   getAlly(id) {
@@ -80,10 +91,42 @@ export class SquadAISystem {
     return best;
   }
 
-  update(dt, player, combat, hud, { engaged = true } = {}) {
+  update(dt, player, combat, hud, { engaged = true, physics = null } = {}) {
     for (const a of this.allies) {
       if (!a.active || !a.mesh.visible) continue;
       a.calloutCooldown = Math.max(0, a.calloutCooldown - dt);
+
+      // Veteran rescue: Thapa automatically pops covering smoke ONCE if Arjun drops < 30 HP without smoke!
+      if (
+        engaged &&
+        a.role === 'thapa' &&
+        !a.autoSmokeUsed &&
+        !player.dead &&
+        player.health < 30 &&
+        player.health > 0 &&
+        physics
+      ) {
+        const clouds = physics.getActiveSmokeClouds ? physics.getActiveSmokeClouds() : [];
+        const covered = clouds.some(
+          (sc) => Math.hypot(sc.x - player.position.x, sc.z - player.position.z) < sc.radius + 7
+        );
+        if (!covered && this.onAutoSmoke) {
+          a.autoSmokeUsed = true;
+          const forwardDir = new THREE.Vector3(
+            -Math.sin(player.yaw),
+            0,
+            -Math.cos(player.yaw)
+          );
+          const origin = a.mesh.position.clone().add(new THREE.Vector3(0, 1.5, 0));
+          const target = player.position.clone().addScaledVector(forwardDir, 4.5);
+          const vel = target.sub(origin).multiplyScalar(0.95).add(new THREE.Vector3(0, 4.2, 0));
+          this.onAutoSmoke({ origin, velocity: vel, fuse: 0.75, kind: 'smoke' });
+          if (hud) {
+            hud.showToast('Thapa popped covering smoke for you!', 3.0);
+            hud.queueSubtitle('Havildar Thapa', 'Smoke out! Stay prone, Arjun — I have got your back!', 3.8);
+          }
+        }
+      }
 
       const targetEnemy = engaged ? this._findTarget(a, combat) : null;
       let pose = 'idle';
@@ -153,6 +196,17 @@ export class SquadAISystem {
       } else if (!moving && !targetEnemy) {
         a.walkCycle += dt * 0.5;
       }
+
+      if (moving && this.onFootstep) {
+        a.stepDist += Math.hypot(a.mesh.position.x - a.lastX, a.mesh.position.z - a.lastZ);
+        if (a.stepDist >= 0.75) {
+          a.stepDist = 0;
+          a.footLeft = !a.footLeft;
+          this.onFootstep(a.mesh.position.x, a.mesh.position.z, a.mesh.rotation.y, a.footLeft);
+        }
+      }
+      a.lastX = a.mesh.position.x;
+      a.lastZ = a.mesh.position.z;
 
       a.mesh.userData.setPose(pose, a.walkCycle, dt);
     }
