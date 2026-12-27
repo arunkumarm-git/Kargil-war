@@ -4,7 +4,7 @@
    Fallback path: Web Speech API with strict gender filtering so male characters NEVER get female voices. */
 const SPEAKER_PROFILES = {
   'local shepherd': { pitch: 0.86, rate: 0.9, preferMale: true, lang: 'en-IN' },
-  'havildar thapa': { pitch: 0.78, rate: 0.92, preferMale: true, lang: 'en-US' },
+  'havildar thapa': { pitch: 0.94, rate: 0.98, preferMale: true, lang: 'en-US' },
   'lt. sameer rao': { pitch: 0.96, rate: 1.0, preferMale: true, lang: 'en-GB' },
   'imran (radio)': { pitch: 1.04, rate: 1.06, preferMale: true, lang: 'en-US' },
   'battalion hq (radio)': { pitch: 0.84, rate: 0.96, preferMale: true, lang: 'en-GB' },

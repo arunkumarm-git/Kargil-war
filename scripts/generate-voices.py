@@ -4,6 +4,7 @@ Creates assets/voice/*.mp3 and assets/voice/manifest.json so VoiceSystem plays
 authentic, distinct male voices offline in the browser without robotic Web Speech API.
 Run: python scripts/generate-voices.py
 """
+import argparse
 import asyncio
 import hashlib
 import json
@@ -19,16 +20,16 @@ OUT_DIR = ROOT / "assets" / "voice"
 # (Note: en-IN-PrabhatNeural and hi-IN-MadhurNeural currently return NoAudioReceived on the free endpoint.)
 VOICE_CAST = {
     "local shepherd": {
-        "voice": "en-US-BrianNeural",
-        "rate": "-8%",
-        "pitch": "-8Hz",
-        "fallback_voice": "en-US-BrianNeural",
+        "voice": "en-ZA-LukeNeural",
+        "rate": "-3%",
+        "pitch": "+0Hz",
+        "fallback_voice": "en-CA-LiamNeural",
     },
     "havildar thapa": {
-        "voice": "en-US-ChristopherNeural",
-        "rate": "-5%",
-        "pitch": "-7Hz",
-        "fallback_voice": "en-US-ChristopherNeural",
+        "voice": "en-US-BrianMultilingualNeural",
+        "rate": "+0%",
+        "pitch": "+0Hz",
+        "fallback_voice": "en-US-BrianNeural",
     },
     "sepoy arjun singh": {
         "voice": "en-US-AndrewMultilingualNeural",
@@ -227,7 +228,11 @@ def norm_key(speaker: str, text: str) -> str:
 def tts_text(text: str) -> str:
     t = re.sub(r"\[STATIC\]", "", text, flags=re.IGNORECASE).strip()
     # Natural prosody cleanup so neural TTS pauses naturally without reading punctuation oddly
-    t = t.replace("go—", "go!").replace("—", ", ").replace("…", "... ")
+    t = t.replace("INCOMING — GET DOWN!", "Incoming! Get down!")
+    t = t.replace("SNIPER ON THE LAST LEDGE — JOSEPH, GET DOWN!", "Sniper on the last ledge! Joseph, get down!")
+    t = t.replace("go—", "go!")
+    t = re.sub(r"\s*—\s*", ", ", t)
+    t = re.sub(r"\s*…\s*", "... ", t)
     # Expand single-key letters/abbreviations slightly where helpful for speech clarity
     t = re.sub(r"\bNO\b", "no", t)
     t = re.sub(r"\bNOT\b", "not", t)
@@ -236,6 +241,7 @@ def tts_text(text: str) -> str:
     t = re.sub(r"\bMOVE\b", "move", t)
     t = re.sub(r"\bGO\b", "go", t)
     t = re.sub(r"\bTHAPA!!", "Thapa!", t)
+    t = re.sub(r"\s+,", ",", t)
     t = re.sub(r"\s+", " ", t).strip()
     return t
 
@@ -269,25 +275,49 @@ async def synthesize_one(idx: int, speaker: str, text: str):
     raise RuntimeError(f"Failed to synthesize ({speaker}): {spoken} -> {last_err}")
 
 
-async def main():
+async def main(speakers=None):
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    # Remove stale mp3s so manifest stays clean
-    for old in OUT_DIR.glob("*.mp3"):
-        old.unlink()
+    target_speakers = {s.strip().lower() for s in speakers} if speakers else None
+    manifest_path = OUT_DIR / "manifest.json"
+
+    if target_speakers is None:
+        # Remove stale mp3s so manifest stays clean on a full rebuild
+        for old in OUT_DIR.glob("*.mp3"):
+            old.unlink()
+        manifest = {}
+        jobs = [(i + 1, sp, tx) for i, (sp, tx) in enumerate(LINES)]
+    else:
+        existing = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+        manifest = dict(existing)
+        jobs = [
+            (i + 1, sp, tx)
+            for i, (sp, tx) in enumerate(LINES)
+            if sp.strip().lower() in target_speakers
+        ]
+        if not jobs:
+            raise ValueError(f"No lines matched --speaker: {sorted(target_speakers)}")
 
     sem = asyncio.Semaphore(4)
     async def run_guarded(i, sp, tx):
         async with sem:
             return await synthesize_one(i, sp, tx)
 
-    results = await asyncio.gather(*(run_guarded(i + 1, sp, tx) for i, (sp, tx) in enumerate(LINES)))
-    manifest = {k: v for k, v in results}
-    manifest_path = OUT_DIR / "manifest.json"
+    results = await asyncio.gather(*(run_guarded(i, sp, tx) for i, sp, tx in jobs))
+    for k, v in results:
+        manifest[k] = v
+
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     total_kb = sum(p.stat().st_size for p in OUT_DIR.glob("*.mp3")) / 1024.0
-    print(f"\nGenerated {len(manifest)} natural male voice clips ({total_kb:.1f} KB total) -> {manifest_path}")
+    print(f"\nGenerated {len(results)} voice clip(s) ({len(manifest)} total in manifest, {total_kb:.1f} KB total) -> {manifest_path}")
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description="Generate neural voice-acting MP3 clips via edge-tts.")
+    parser.add_argument(
+        "--speaker",
+        action="append",
+        help="Regenerate only the named speaker (repeatable, e.g. --speaker \"havildar thapa\").",
+    )
+    args = parser.parse_args()
+    asyncio.run(main(args.speaker))
