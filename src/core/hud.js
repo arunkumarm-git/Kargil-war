@@ -18,6 +18,8 @@ export class HudSystem {
     this.root.innerHTML = `
       <div id="damage-vignette"></div>
       <div id="suppression-vignette"></div>
+      <div id="dizzy-vignette"></div>
+      <div id="frost-vignette"></div>
       <div id="ai-tags-layer"></div>
       <div id="feature-hud"></div>
 
@@ -60,6 +62,7 @@ export class HudSystem {
           <div class="stat-label">HEALTH</div>
           <div class="bar-track"><div id="hp-fill"></div></div>
           <div id="stance-badges">
+            <span id="badge-lowhp" class="hidden">WOUNDED</span>
             <span id="badge-carry" class="hidden">CARRYING</span>
             <span id="badge-prone" class="hidden">PRONE</span>
             <span id="badge-crouch" class="hidden">CROUCH</span>
@@ -212,6 +215,9 @@ export class HudSystem {
       subSpeaker: q('sub-speaker'),
       subText: q('sub-text'),
       hpFill: q('hp-fill'),
+      dizzyVignette: q('dizzy-vignette'),
+      frostVignette: q('frost-vignette'),
+      badgeLowHp: q('badge-lowhp'),
       badgeCarry: q('badge-carry'),
       badgeProne: q('badge-prone'),
       badgeCrouch: q('badge-crouch'),
@@ -374,6 +380,12 @@ export class HudSystem {
     if (this.els.badgeSmoke) this.els.badgeSmoke.classList.toggle('hidden', !flag);
   }
 
+  setFrostLevel(level = 0) {
+    if (this.els.frostVignette) {
+      this.els.frostVignette.style.opacity = Math.max(0, Math.min(0.85, level)).toFixed(2);
+    }
+  }
+
   setPrompt(text = '') {
     if (!text) this.els.prompt.classList.add('hidden');
     else {
@@ -457,6 +469,12 @@ export class HudSystem {
     if (this.els.smokeCount) this.els.smokeCount.textContent = `T: ${player.smokeGrenades ?? 0}`;
     if (this.els.badgeProne) this.els.badgeProne.classList.toggle('hidden', !player.prone);
     if (this.els.badgeCarry) this.els.badgeCarry.classList.toggle('hidden', !player.carrying);
+    if (this.els.badgeLowHp) this.els.badgeLowHp.classList.toggle('hidden', (player.dizzyLevel || 0) < 0.2);
+    if (this.els.dizzyVignette) {
+      const dz = player.dizzyLevel || 0;
+      const pulse = dz > 0.02 ? dz * (0.58 + 0.34 * Math.sin(performance.now() * 0.0062)) : 0;
+      this.els.dizzyVignette.style.opacity = pulse.toFixed(2);
+    }
 
     // Update curved directional red hit arcs around crosshair
     if (this.els.hitArcs) {

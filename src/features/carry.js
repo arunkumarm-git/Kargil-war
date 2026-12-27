@@ -15,6 +15,12 @@ export class CarryFeature {
 
     this.active = false;
     this.carrying = false;
+    this.requireBandage = false;
+    this.bandaged = true;
+    this.bandageDuration = 2.0;
+    this.bandageProgress = 0;
+    this.bandaging = false;
+    this.onBandaged = null;
     this.woundedMesh = null;
     this.woundedPos = new THREE.Vector3();
     this.ring = null;
@@ -27,10 +33,27 @@ export class CarryFeature {
     this._t = 0;
   }
 
-  start({ mesh, pos, label = 'Havildar Thapa', dropoffPos = null, dropoffRadius = 5.5, onPickedUp = null, onDelivered = null }) {
+  start({
+    mesh,
+    pos,
+    label = 'Havildar Thapa',
+    dropoffPos = null,
+    dropoffRadius = 5.5,
+    requireBandage = false,
+    bandageDuration = 2.0,
+    onBandaged = null,
+    onPickedUp = null,
+    onDelivered = null,
+  }) {
     this.clearRing();
     this.active = true;
     this.carrying = false;
+    this.requireBandage = !!requireBandage;
+    this.bandaged = !requireBandage;
+    this.bandageDuration = bandageDuration;
+    this.bandageProgress = 0;
+    this.bandaging = false;
+    this.onBandaged = onBandaged;
     this.woundedMesh = mesh;
     this.woundedPos.copy(pos);
     this.label = label;
@@ -115,6 +138,7 @@ export class CarryFeature {
   complete() {
     this.active = false;
     this.carrying = false;
+    this.bandaging = false;
     this.player.carrying = false;
     this.clearRing();
     if (this.woundedMesh && this.woundedMesh.parent === this.player.mesh) {
@@ -140,12 +164,40 @@ export class CarryFeature {
         this.player.position.z - this.woundedPos.z
       );
       if (dist < 3.6) {
+        // Optional 2-second field bandage beat before lifting (reusable for Ch 4 medic!)
+        if (this.requireBandage && !this.bandaged) {
+          if (this.input.isDown('KeyE')) {
+            if (!this.bandaging) {
+              this.bandaging = true;
+              this.audio.play('bandage');
+            }
+            this.bandageProgress = Math.min(1, this.bandageProgress + dt / this.bandageDuration);
+            const pct = Math.round(this.bandageProgress * 100);
+            if (this.bandageProgress >= 1) {
+              this.bandaged = true;
+              this.bandaging = false;
+              this.audio.play('pickup');
+              if (this.onBandaged) this.onBandaged();
+              this._pickUp();
+              return '';
+            }
+            return `Bandaging ${this.label}… ${pct}% (Keep holding [E])`;
+          } else {
+            this.bandaging = false;
+            this.bandageProgress = Math.max(0, this.bandageProgress - dt * 0.25);
+            return this.bandageProgress > 0.05
+              ? `Hold [E] to finish field bandage (${Math.round(this.bandageProgress * 100)}%)`
+              : `Hold [E] (2s) to bandage & carry ${this.label}`;
+          }
+        }
+
         if (this.input.consumeJustPressed('KeyE')) {
           this._pickUp();
           return '';
         }
         return `[E] Carry wounded ${this.label}`;
       }
+      this.bandaging = false;
       return '';
     }
 

@@ -80,6 +80,9 @@ export class PlayerController {
     this.maxHealth = 100;
     this.health = 100;
     this.dead = false;
+    this.dizzyLevel = 0;
+    this._limpPhase = 0;
+    this._heartbeatTimer = 0;
     this.magSize = this.weapons[0].def.magSize;
     this.ammo = this.weapons[0].ammo;
     this.reserve = this.weapons[0].reserve;
@@ -234,6 +237,9 @@ export class PlayerController {
     this.vaultTimer = 0;
     this.health = health;
     this.dead = false;
+    this.dizzyLevel = 0;
+    this._limpPhase = 0;
+    this._heartbeatTimer = 0;
     this.weaponIndex = 0;
     this.weapons.forEach((slot, i) => {
       slot.ammo = i === 0 ? ammo : slot.def.magSize;
@@ -495,6 +501,19 @@ export class PlayerController {
     this._move.addScaledVector(this._fwd, axes.z);
     this._move.addScaledVector(this._right, axes.x);
 
+    // Low-health dizziness, heartbeat & struggle to walk!
+    const lowHpTarget = !this.dead && this.health > 0 && this.health < 38
+      ? THREE.MathUtils.clamp((38 - this.health) / 28, 0, 1)
+      : 0;
+    this.dizzyLevel += (lowHpTarget - this.dizzyLevel) * Math.min(1, dt * 3.5);
+    if (this.dizzyLevel > 0.12 && !this.dead) {
+      this._heartbeatTimer -= dt;
+      if (this._heartbeatTimer <= 0) {
+        this.audio.play('heartbeat');
+        this._heartbeatTimer = THREE.MathUtils.lerp(1.35, 0.72, this.dizzyLevel);
+      }
+    }
+
     const isMoving = this._move.lengthSq() > 0.01;
     this.sprinting =
       isMoving &&
@@ -503,6 +522,7 @@ export class PlayerController {
       !this.crouching &&
       !this.aiming &&
       !this.cookingGrenade &&
+      this.health >= 24 &&
       (this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight')) &&
       axes.z > 0.2;
 
@@ -512,6 +532,11 @@ export class PlayerController {
     else if (this.crouching) baseSpeed = 2.9;
     else if (this.aiming) baseSpeed = 3.5;
     else if (this.sprinting) baseSpeed = 8.6;
+    if (this.dizzyLevel > 0.08 && isMoving) {
+      this._limpPhase += dt * (4.4 + this.dizzyLevel * 1.4);
+      const stagger = 0.74 + Math.sin(this._limpPhase) * 0.14; // Uneven struggling gait!
+      baseSpeed *= THREE.MathUtils.lerp(1.0, stagger, this.dizzyLevel);
+    }
     baseSpeed *= this.speedMultiplier;
 
     // Cover vaulting active
@@ -811,6 +836,15 @@ export class PlayerController {
     const lookAtPoint = this._camTarget
       .clone()
       .addScaledVector(new THREE.Vector3(fwdX, -Math.sin(effPitch) * 0.65, fwdZ), 18);
+    if (this.dizzyLevel > 0.04) {
+      const swayT = this.walkCycle * 1.1 + performance.now() * 0.0022;
+      lookAtPoint.x += Math.sin(swayT * 1.25) * 1.45 * this.dizzyLevel;
+      lookAtPoint.y += Math.cos(swayT * 0.92) * 0.85 * this.dizzyLevel;
+    }
     this.camera.lookAt(lookAtPoint);
+    if (this.dizzyLevel > 0.04) {
+      const swayT = performance.now() * 0.0018;
+      this.camera.rotation.z += Math.sin(swayT) * 0.068 * this.dizzyLevel;
+    }
   }
 }

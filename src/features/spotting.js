@@ -23,6 +23,8 @@ export class SpottingFeature {
     this.exposure = 0;
     this.exposureEnabled = false;
     this.exposureRate = 11;
+    this._chatterCooldown = 1.5;
+    this._flashTimer = 0;
 
     this._proj = new THREE.Vector3();
     this._dir = new THREE.Vector3();
@@ -64,6 +66,8 @@ export class SpottingFeature {
         <div class="alt-row"><span>SPOTTED RISK</span><span id="exp-pct">0%</span></div>
         <div class="alt-track"><div id="exp-fill"></div></div>
       </div>
+      <div id="bino-flash" class="hidden"></div>
+      <div id="recon-cards"></div>
       <div id="spot-markers"></div>
     `;
     this.mountEl.appendChild(this.wrap);
@@ -73,6 +77,8 @@ export class SpottingFeature {
     this.lockBar = this.wrap.querySelector('#bino-lock-bar');
     this.lockFill = this.wrap.querySelector('#bino-lock-fill');
     this.markersEl = this.wrap.querySelector('#spot-markers');
+    this.flashEl = this.wrap.querySelector('#bino-flash');
+    this.reconCardsEl = this.wrap.querySelector('#recon-cards');
     this.expHud = this.wrap.querySelector('#exposure-hud');
     this.expPct = this.wrap.querySelector('#exp-pct');
     this.expFill = this.wrap.querySelector('#exp-fill');
@@ -92,6 +98,28 @@ export class SpottingFeature {
     this.exposureRate = exposureRate;
     this.exposure = 0;
     this.allFired = false;
+    if (this.reconCardsEl) this.reconCardsEl.innerHTML = '';
+  }
+
+  _reconIconSvg(id) {
+    if (id.includes('left')) return '<svg viewBox="0 0 28 20"><path d="M2 16 L8 11 L18 11 L24 16 Z" fill="#8f291c" opacity=".5"/><path d="M10 11 Q9 7 12 4 Q14 2 13 0" fill="none" stroke="#d8cfc0" stroke-width="1.8"/></svg>';
+    if (id.includes('center')) return '<svg viewBox="0 0 28 20"><rect x="5" y="10" width="14" height="7" fill="#5e4934"/><line x1="21" y1="17" x2="21" y2="3" stroke="#e8c882" stroke-width="1.5"/><circle cx="21" cy="3" r="1.8" fill="#ff7340"/></svg>';
+    if (id.includes('right')) return '<svg viewBox="0 0 28 20"><path d="M3 16 L11 12 L25 16 Z" fill="#6b5c43"/><path d="M15 7 L17 9 L19 7 L17 5 Z" fill="#fff4c4"/><line x1="17" y1="2" x2="17" y2="12" stroke="#ffe7a0" stroke-width="1"/></svg>';
+    return '<svg viewBox="0 0 28 20"><polygon points="2,18 14,4 26,18" fill="#b8c4ce" opacity=".6"/><rect x="10" y="9" width="8" height="4" fill="#8f291c"/></svg>';
+  }
+
+  _addReconCard(t, distM) {
+    if (!this.reconCardsEl) return;
+    if (this.reconCardsEl.querySelector(`[data-rid="${t.id}"]`)) return;
+    const dx = t.pos.x - this.player.position.x;
+    const dz = t.pos.z - this.player.position.z;
+    let brg = Math.round((Math.atan2(dx, -dz) * 180) / Math.PI);
+    if (brg < 0) brg += 360;
+    const card = document.createElement('div');
+    card.className = 'recon-card';
+    card.dataset.rid = t.id;
+    card.innerHTML = `${this._reconIconSvg(t.id)}<div><strong>${t.label}</strong><span>BRG ${String(brg).padStart(3, '0')}° · ${distM}m</span></div>`;
+    this.reconCardsEl.appendChild(card);
   }
 
   setEnabled(flag) {
@@ -133,9 +161,11 @@ export class SpottingFeature {
     this.allFired = !!state.allFired;
     this.exposure = state.exposure || 0;
     const set = new Set(state.spottedIds || []);
+    if (this.reconCardsEl) this.reconCardsEl.innerHTML = '';
     for (const t of this.targets) {
       t.spotted = set.has(t.id);
       t.progress = t.spotted ? 1 : 0;
+      if (t.spotted) this._addReconCard(t, Math.round(this.camera.position.distanceTo(t.pos)));
     }
   }
 
@@ -212,8 +242,29 @@ export class SpottingFeature {
     }
     this.markersEl.innerHTML = markerHtml;
 
+    if (this._flashTimer > 0) {
+      this._flashTimer -= dt;
+      if (this._flashTimer <= 0 && this.flashEl) this.flashEl.classList.add('hidden');
+    }
+
     if (this.active) {
       this.compassEl.textContent = this._compassLabel();
+
+      // Subtle muffled radio chatter when binoculars focus near the enemy command bunker!
+      this._chatterCooldown -= dt;
+      const centerTarget = this.targets.find((tg) => tg.id.includes('center'));
+      if (centerTarget && this._chatterCooldown <= 0) {
+        this._proj.copy(centerTarget.pos).project(this.camera);
+        if (this._proj.z >= -1 && this._proj.z <= 1) {
+          const sx = (this._proj.x * 0.5 + 0.5) * w;
+          const sy = (-this._proj.y * 0.5 + 0.5) * h;
+          if (Math.hypot(sx - w * 0.5, sy - h * 0.5) < 110) {
+            this.audio.play('bunkerChatter');
+            this._chatterCooldown = 5.4;
+          }
+        }
+      }
+
       if (lockingTarget) {
         const distM = Math.round(this.camera.position.distanceTo(lockingTarget.pos));
         this.rangeEl.textContent = `RNG ${distM}m · LOCKING`;
@@ -227,9 +278,15 @@ export class SpottingFeature {
 
         if (lockingTarget.progress >= 1 && !lockingTarget.spotted) {
           lockingTarget.spotted = true;
+          this.audio.play('shutter');
           this.audio.play('spotLock');
+          this._addReconCard(lockingTarget, distM);
+          if (this.flashEl) {
+            this.flashEl.classList.remove('hidden');
+            this._flashTimer = 0.14;
+          }
           this.hud.showToast(
-            `Located: ${lockingTarget.label} (${this.spottedCount()}/${this.targets.length})`,
+            `Photo Logged: ${lockingTarget.label} (${this.spottedCount()}/${this.targets.length})`,
             2.2
           );
           if (this.spottedCount() === this.targets.length && !this.allFired) {

@@ -19,6 +19,7 @@ import {
 import { SpottingFeature } from '../features/spotting.js';
 import { AltitudeStamina } from '../features/altitude.js';
 import { CarryFeature } from '../features/carry.js';
+import { BriefingMap } from '../features/briefing-map.js';
 
 function trailCenterX(z) {
   if (z > 90) return 0;
@@ -144,7 +145,112 @@ function addBridge(world, rawH, b) {
       g.add(rail);
     }
   });
+
+  // Wind-reactive faded Himalayan prayer flags strung along both bridge rails!
+  const flagColors = [0x3b6ea5, 0xd8d3c8, 0xb83c32, 0x457d50, 0xd8a832];
+  const flagEntries = [];
+  const ropeMat = new THREE.MeshBasicMaterial({ color: 0x3a2f22 });
+  [-b.halfW + 0.16, b.halfW - 0.16].forEach((ox, sideIdx) => {
+    const startZ = b.zNorth + 0.4;
+    const endZ = b.zSouth - 0.4;
+    const count = 11;
+    const pts = [];
+    for (let i = 0; i <= count; i++) {
+      const u = i / count;
+      const z = startZ + (endZ - startZ) * u;
+      const sag = Math.sin(u * Math.PI) * 0.28;
+      pts.push(new THREE.Vector3(b.bx + ox, walkable(b.bx, z) + 1.48 - sag, z));
+    }
+    const ropeGeo = new THREE.BufferGeometry().setFromPoints(pts);
+    g.add(new THREE.Line(ropeGeo, ropeMat));
+
+    for (let i = 1; i < count; i++) {
+      const p = pts[i];
+      const fGeo = new THREE.PlaneGeometry(0.28, 0.34, 1, 2);
+      fGeo.translate(0, -0.17, 0);
+      const fMat = new THREE.MeshStandardMaterial({
+        color: flagColors[(i + sideIdx * 2) % flagColors.length],
+        roughness: 0.92,
+        side: THREE.DoubleSide,
+      });
+      const flag = new THREE.Mesh(fGeo, fMat);
+      flag.position.copy(p);
+      flag.rotation.y = Math.PI * 0.5;
+      g.add(flag);
+      flagEntries.push({ mesh: flag, phase: i * 0.7 + sideIdx * 1.4 });
+    }
+  });
+
   world.add(g);
+  return {
+    group: g,
+    update(t, gust = 0.5) {
+      for (const fe of flagEntries) {
+        const amp = 0.32 + gust * 0.72;
+        fe.mesh.rotation.z = amp + Math.sin(t * (5.2 + gust * 6.5) + fe.phase) * (0.18 + gust * 0.22);
+        fe.mesh.rotation.y = Math.PI * 0.5 + Math.cos(t * 3.8 + fe.phase) * 0.16 * gust;
+      }
+    },
+  };
+}
+
+function createBreathPool(world) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const ctx2d = c.getContext('2d');
+  const grad = ctx2d.createRadialGradient(32, 32, 4, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(235,244,252,0.55)');
+  grad.addColorStop(0.55, 'rgba(218,232,244,0.2)');
+  grad.addColorStop(1, 'rgba(218,232,244,0)');
+  ctx2d.fillStyle = grad;
+  ctx2d.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  const puffs = [];
+  for (let i = 0; i < 12; i++) {
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0, depthWrite: false });
+    const sp = new THREE.Sprite(mat);
+    sp.visible = false;
+    world.add(sp);
+    puffs.push({ sp, age: 0, life: 1.2, vx: 0, vy: 0, vz: 0 });
+  }
+  let cursor = 0;
+  return {
+    spawn(pos, windX = 0.35, windZ = 0.15) {
+      const p = puffs[cursor++ % puffs.length];
+      p.age = 0;
+      p.life = 1.05 + Math.random() * 0.45;
+      p.vx = windX + (Math.random() - 0.5) * 0.12;
+      p.vy = 0.28 + Math.random() * 0.1;
+      p.vz = windZ + (Math.random() - 0.5) * 0.12;
+      p.sp.position.copy(pos);
+      p.sp.scale.setScalar(0.18);
+      p.sp.material.opacity = 0.48;
+      p.sp.visible = true;
+    },
+    update(dt) {
+      for (const p of puffs) {
+        if (!p.sp.visible) continue;
+        p.age += dt;
+        if (p.age >= p.life) {
+          p.sp.visible = false;
+          continue;
+        }
+        const u = p.age / p.life;
+        p.sp.position.x += p.vx * dt;
+        p.sp.position.y += p.vy * dt;
+        p.sp.position.z += p.vz * dt;
+        p.sp.scale.setScalar(0.18 + u * 0.55);
+        p.sp.material.opacity = 0.48 * (1 - u) * (1 - u * 0.4);
+      }
+    },
+    dispose() {
+      for (const p of puffs) {
+        world.remove(p.sp);
+        p.sp.material.dispose();
+      }
+      tex.dispose();
+    },
+  };
 }
 
 export default {
@@ -280,7 +386,9 @@ export default {
     });
 
     // === ACT III: JUBBAR STREAM BRIDGE, CAIRNS, CLUES & CLIMB COVER ===
-    addBridge(world, rawH, bridgeSpec);
+    this._prayerFlags = addBridge(world, rawH, bridgeSpec);
+    this._breath = createBreathPool(world);
+    this._breathTimer = 0.8;
     const bridgeAmmo = placeOnTerrain(createAsset('crate'), H, trailCenterX(78) + 2.8, 78.5, 0.25);
     world.add(bridgeAmmo);
     this._bridgeAmmoPos = new THREE.Vector3(trailCenterX(78) + 2.8, H(trailCenterX(78) + 2.8, 78.5), 78.5);
@@ -452,10 +560,11 @@ export default {
 
     compass.setObjective({ label: 'OUTPOST', x: -4.4, z: 114.2 });
 
-    // Features: Altitude Stamina + Upgraded Spotting Recon + Carry-the-Wounded rescue!
+    // Features: Altitude Stamina + Upgraded Spotting Recon + Carry-the-Wounded + Tactical Map Briefing!
     this.altitude = new AltitudeStamina(featureHud, player, audio);
     this.spotting = new SpottingFeature(featureHud, camera, player, input, hud, audio);
     this.carry = new CarryFeature(world, player, input, hud, audio);
+    this.briefingMap = new BriefingMap(featureHud, input, audio);
     this.spotting.setTargets(
       [
         { id: 'spot-left', label: 'LEFT SANGAR (SMOKE)', pos: new THREE.Vector3(-26, H(-26, -86) + 1.8, -86) },
@@ -485,10 +594,12 @@ export default {
     this.smokeDeployedOnEscape = false;
     this.thapaHitTriggered = false;
     this.thapaRescued = false;
+    this.bandageShoutPlayed = false;
     this.allowEnemyFire = false;
     this.time = 0;
     this.pebbleTimer = 2.8;
     this.mortarTimer = 4.5;
+    this.mortarShoutCooldown = 0;
     this.coverFireTimer = 0.35;
     this.shepherdPose = 'warn';
 
@@ -745,13 +856,19 @@ export default {
             world.remove(flashSprite);
             flashSprite.material.dispose();
           }
-          // Start interactive rescue carry right on the bridge!
+          // Start interactive 2s field-bandage + carry rescue right on the bridge!
+          this.bandageShoutPlayed = false;
           this.carry.start({
             mesh: this._thapa,
             pos: new THREE.Vector3(bx, by, bz),
             label: 'Havildar Thapa',
             dropoffPos: new THREE.Vector3(0, this._H(0, 103.5), 103.5),
             dropoffRadius: 6.0,
+            requireBandage: true,
+            bandageDuration: 2.0,
+            onBandaged: () => {
+              hud.showToast('Field dressing tied — lifting Thapa!', 2.2);
+            },
             onPickedUp: () => {
               hud.queueSubtitle(
                 'Havildar Thapa',
@@ -767,7 +884,7 @@ export default {
           });
 
           checkpoints.captureSnapshot('cp-bridge-rescue', player, combat, this.getCheckpointData());
-          hud.showToast('Thapa is down! Press [E] beside him to carry him to safety!', 4.2);
+          hud.showToast('Thapa is down! Hold [E] beside him (2s) to bandage & carry him!', 4.5);
           ctx.input.requestPointerLock();
         },
       }
@@ -817,6 +934,27 @@ export default {
             this._thapa.userData.setPose('wounded', localT, 0.03);
           },
         },
+        {
+          duration: 4.6,
+          fov: 44,
+          fromPos: new THREE.Vector3(-6.8, this._H(-4.4, 114.2) + 1.85, 110.2),
+          toPos: new THREE.Vector3(-5.2, this._H(-4.4, 114.2) + 1.65, 111.4),
+          fromLook: new THREE.Vector3(-4.4, this._H(-4.4, 114.2) + 1.25, 114.2),
+          toLook: new THREE.Vector3(-3.8, this._H(-4.4, 114.2) + 1.3, 113.8),
+          speaker: 'Lt. Sameer Rao',
+          text: 'Battalion HQ, cancel routine patrol — Batalik is fortified! Alert the Dras convoy immediately!',
+          onStart: () => {
+            ctx.audio.play('radioCall');
+            if (this._rao) {
+              this._rao.position.set(-4.0, this._H(-4.0, 113.6), 113.6);
+              this._rao.rotation.set(0, -0.6, 0);
+            }
+          },
+          onUpdate: (_t, localT) => {
+            if (this._rao) this._rao.userData.setPose('radio', localT, 0.03);
+            this._thapa.userData.setPose('wounded', localT, 0.03);
+          },
+        },
       ],
       {
         onComplete: () => {
@@ -832,13 +970,55 @@ export default {
     const { player, hud, physics, combat, cutscene, input, audio } = ctx;
     this.time += dt;
 
-    if (this._shepherd) this._shepherd.userData.setPose(this.shepherdPose, this.time, dt);
-    if (this._rao && this.phase !== 'retreat') this._rao.userData.setPose('idle', this.time, dt);
+    if (this._shepherd) {
+      if (this.phase === 'prep' || (this.phase === 'climb' && player.position.z > 90)) {
+        // Living outpost cast: shepherd watches Arjun leave and points north!
+        this.shepherdPose = player.position.z < 109 ? 'point' : 'idle';
+        this._shepherd.rotation.y = Math.atan2(player.position.x - this._shepherd.position.x, player.position.z - this._shepherd.position.z);
+      }
+      this._shepherd.userData.setPose(this.shepherdPose, this.time, dt);
+    }
+    if (this._rao && this.phase !== 'retreat' && this.phase !== 'ending') {
+      // Rao scans north toward the gorge instead of idling stiffly
+      this._rao.rotation.y = Math.PI + Math.sin(this.time * 0.42) * 0.35;
+      this._rao.userData.setPose(this.phase === 'intro' ? 'idle' : 'aim', this.time, dt);
+    }
     if (this._imran && this.phase !== 'retreat') {
-      this._imran.userData.setPose(this.phase === 'intro' ? 'radio' : 'idle', this.time, dt);
+      this._imran.rotation.y = Math.PI * 0.88 + Math.cos(this.time * 0.35) * 0.25;
+      this._imran.userData.setPose(this.phase === 'intro' || this.phase === 'spot' ? 'radio' : 'idle', this.time, dt);
     }
     for (const a of this._animals) a.mesh.userData.update(this.time, a.seed);
     for (const c of this._cairns) c.userData.update(this.time);
+    const gustWave = 0.5 + 0.5 * Math.sin(this.time * 0.42 + Math.cos(this.time * 0.19) * 1.4);
+    if (this._prayerFlags) this._prayerFlags.update(this.time, gustWave);
+
+    // Cold dawn breath vapor puffs from squad, shepherd & yak!
+    if (this._breath) {
+      this._breathTimer -= dt;
+      if (this._breathTimer <= 0) {
+        this._breathTimer = 1.65 + Math.random() * 0.9;
+        const windX = 0.28 + gustWave * 0.55;
+        const emitters = [];
+        if (!player.firstPersonEye && !cutscene.active) {
+          emitters.push(player.position.clone().add(new THREE.Vector3(-Math.sin(player.yaw) * 0.22, player.prone ? 0.52 : player.crouching ? 1.15 : 1.52, -Math.cos(player.yaw) * 0.22)));
+        }
+        if (this._thapa && !this.carry?.carrying && this._thapa.parent === ctx.world) {
+          emitters.push(this._thapa.position.clone().add(new THREE.Vector3(0, 1.48, 0.2)));
+        }
+        if (this._shepherd && player.position.z > 88) {
+          emitters.push(this._shepherd.position.clone().add(new THREE.Vector3(0, 1.42, 0.18)));
+        }
+        if (this._animals.length > 0 && player.position.z > 88) {
+          emitters.push(this._animals[0].mesh.position.clone().add(new THREE.Vector3(0.45, 0.95, 0.65)));
+        }
+        if (emitters.length) {
+          const pick = emitters[Math.floor(Math.random() * emitters.length)];
+          this._breath.spawn(pick, windX, 0.12);
+        }
+      }
+      this._breath.update(dt);
+    }
+
     if (this._fireLight) {
       const f = 0.85 + Math.sin(this.time * 13) * 0.12 + Math.cos(this.time * 21) * 0.08;
       this._fireLight.intensity = 5.5 * f;
@@ -852,6 +1032,10 @@ export default {
       this.altitude.update(dt, {
         active: !cutscene.active && (this.phase === 'climb' || this.phase === 'retreat'),
       });
+      // Frost edge intensifies with high-altitude fatigue & gust peaks!
+      const elevFrost = Math.max(0, (player.position.y - 8) / 26) * 0.36;
+      const fatigueFrost = (1 - this.altitude.stamina) * 0.52;
+      hud.setFrostLevel(!cutscene.active ? Math.max(elevFrost * gustWave, fatigueFrost) : 0);
     }
 
     // Loose mountain pebbles on climb
@@ -879,6 +1063,9 @@ export default {
     }
 
     if (cutscene.active) return;
+
+    // Pause gameplay smoothly while inspecting the tactical contour briefing map!
+    if (this.briefingMap && this.briefingMap.update(dt)) return;
 
     // Update top horizontal compass objective pip for each act!
     if (this.phase === 'prep') {
@@ -911,12 +1098,20 @@ export default {
       const dKit = Math.hypot(player.position.x - this._kitPos.x, player.position.z - this._kitPos.z);
       let prompt = '';
       if (!this.prepDone.radio && dRadio < 3.0) {
-        prompt = '[E] Check Battalion HQ Map & Radio';
+        prompt = '[E] Inspect Tactical Contour Map & HQ Radio';
         if (input.consumeJustPressed('KeyE')) {
           this.prepDone.radio = true;
           audio.play('radioCall');
-          hud.showToast('Map logged: Jubbar Spur north across the ravine', 2.6);
-          hud.queueSubtitle('Lt. Sameer Rao', 'Stay low on the spur. Log all four bearings if you spot more than a camp.', 4.0);
+          if (this.briefingMap) {
+            player.canShoot = false;
+            this.briefingMap.show({
+              onClose: () => {
+                player.canShoot = true;
+                hud.showToast('Map logged: Jubbar Spur north across the ravine', 2.6);
+                hud.queueSubtitle('Lt. Sameer Rao', 'Stay low on the spur. Log all four bearings if you spot more than a camp.', 4.0);
+              },
+            });
+          }
         }
       } else if (!this.prepDone.kit && dKit < 3.0) {
         prompt = '[E] Collect Binoculars, +20 Ammo & +1 Grenade';
@@ -1022,8 +1217,12 @@ export default {
         combat.blackboard.exposedDeadlyFire = false;
       }
 
-      // Carry-the-wounded update!
+      // Carry-the-wounded update (with 2s field-bandage beat before lift)!
       const carryPrompt = this.carry ? this.carry.update(dt, this._H) : '';
+      if (this.carry && this.carry.bandaging && !this.bandageShoutPlayed) {
+        this.bandageShoutPlayed = true;
+        hud.queueSubtitle('Sepoy Arjun Singh', 'Hold still, Thapa — tying the dressing now!', 2.6);
+      }
 
       // Fallback ammo crate at Jubbar Stream Bridge
       let prompt = carryPrompt;
@@ -1043,13 +1242,18 @@ export default {
       }
       hud.setPrompt(prompt);
 
-      // Periodic incoming mortar warnings on open trail!
+      // Periodic incoming mortar warnings on open trail (+ shouted warning)!
       this.mortarTimer -= dt;
+      this.mortarShoutCooldown = Math.max(0, (this.mortarShoutCooldown || 0) - dt);
       if (this.mortarTimer <= 0 && player.position.z < 92) {
         this.mortarTimer = ctx.difficulty === 'standard' ? 6.8 : 4.6;
         const aheadZ = player.position.z + 5.5 + Math.random() * 6.0;
         const aheadX = player.position.x + (Math.random() - 0.5) * 6.5;
         combat.spawnIncomingMortar(new THREE.Vector3(aheadX, 0, aheadZ), 2.15, player);
+        if (this.mortarShoutCooldown <= 0) {
+          this.mortarShoutCooldown = 8.5;
+          hud.queueSubtitle('Havildar Thapa', 'INCOMING — GET DOWN!', 2.4);
+        }
       }
 
       // Friendly covering fire from Rao & Imran as Arjun carries Thapa into the outpost!
@@ -1126,6 +1330,11 @@ export default {
         label: 'Havildar Thapa',
         dropoffPos: new THREE.Vector3(0, this._H(0, 103.5), 103.5),
         dropoffRadius: 6.0,
+        requireBandage: true,
+        bandageDuration: 2.0,
+        onBandaged: () => {
+          if (this._lastCtx) this._lastCtx.hud.showToast('Field dressing tied — lifting Thapa!', 2.2);
+        },
         onPickedUp: () => {
           if (this._lastCtx) {
             this._lastCtx.hud.queueSubtitle(
@@ -1158,6 +1367,16 @@ export default {
   },
 
   dispose() {
+    if (this._lastCtx && this._lastCtx.hud) this._lastCtx.hud.setFrostLevel(0);
+    if (this.briefingMap) {
+      this.briefingMap.dispose();
+      this.briefingMap = null;
+    }
+    if (this._breath) {
+      this._breath.dispose();
+      this._breath = null;
+    }
+    this._prayerFlags = null;
     if (this.carry) {
       this.carry.dispose();
       this.carry = null;

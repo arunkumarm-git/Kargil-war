@@ -104,6 +104,11 @@ LINES = [
     ("Havildar Thapa", "Backup on the ridge! Use cover and grenades!"),
     ("Havildar Thapa", "Smoke out! Stay prone, Arjun — I have got your back!"),
     ("Havildar Thapa", "Radio caller on the ridge — suppress him before backup arrives!"),
+
+    # Ch 1 Expansion — Mortar Warning, Field Bandage & Ch 2 Radio Hook
+    ("Havildar Thapa", "INCOMING — GET DOWN!"),
+    ("Sepoy Arjun Singh", "Hold still, Thapa — tying the dressing now!"),
+    ("Lt. Sameer Rao", "Battalion HQ, cancel routine patrol — Batalik is fortified! Alert the Dras convoy immediately!"),
 ]
 
 

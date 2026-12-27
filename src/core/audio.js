@@ -322,6 +322,28 @@ export class AudioSystem {
         this._tone(580, 880, 0.09, 0.09, 'triangle');
         this._tone(880, 1180, 0.1, 0.08, 'triangle', 0.07);
         break;
+      case 'bandage':
+        // Crisp field-dressing cloth tear & wrapping rustle
+        this._noise(0.18, 2200, 0.13, 1.8, 'bandpass');
+        this._noise(0.24, 1500, 0.11, 1.6, 'bandpass');
+        break;
+      case 'heartbeat':
+        // Rhythmic low-HP lub-dub pulse
+        this._tone(68, 38, 0.14, 0.24, 'sine');
+        this._tone(58, 32, 0.16, 0.18, 'sine', 0.21);
+        break;
+      case 'shutter':
+        // Binocular recon sketch / shutter tick
+        this._noise(0.055, 3600, 0.14, 3.0, 'bandpass');
+        this._tone(1650, 920, 0.045, 0.08, 'triangle', 0.015);
+        break;
+      case 'bunkerChatter':
+        // Subtle muffled distant VHF radio murmur when aiming directly at the bunker mast
+        this._noise(0.45, 1650, 0.045, 1.1, 'bandpass');
+        this._tone(420, 310, 0.14, 0.025, 'triangle', 0.06);
+        this._tone(360, 490, 0.18, 0.022, 'triangle', 0.22);
+        this._tone(2100, 1850, 0.04, 0.03, 'square', 0.42);
+        break;
       default:
         break;
     }

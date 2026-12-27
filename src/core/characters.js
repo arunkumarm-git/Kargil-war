@@ -127,6 +127,11 @@ export function createTacticalSoldier(who = 'arjun') {
   box(torso, 0.46, 0.56, 0.27, cloth, 0, 0.3, 0);
   box(torso, 0.48, 0.09, 0.29, 0x35311e, 0, 0.04, 0); // Belt
   box(torso, 0.42, 0.34, 0.3, rigColor, 0, 0.31, 0.01); // Tactical vest/webbing
+  // Magazine pouches, shoulder straps & winter collar/scarf for crisp high-altitude silhouette
+  const pouchCol = isEnemy ? 0x3b362b : 0x373c22;
+  [-0.12, 0, 0.12].forEach((px) => box(torso, 0.09, 0.14, 0.07, pouchCol, px, 0.22, 0.175));
+  [-0.14, 0.14].forEach((sx) => box(torso, 0.065, 0.32, 0.05, pouchCol, sx, 0.42, 0.155));
+  cyl(torso, 0.165, 0.11, isEnemy ? 0x3f3930 : 0x4b422d, 0, 0.59, 0, 0.155, 8); // Neck scarf / gaiter
 
   if (who === 'gunner') {
     box(torso, 0.56, 0.14, 0.3, 0x5c5540, 0, 0.53, 0); // Heavy shoulder pauldrons
@@ -158,6 +163,10 @@ export function createTacticalSoldier(who = 'arjun') {
   ball(head, 0.145, skin, 0, 0.14, 0);
   const helmet = ball(head, 0.175, helmetCol, 0, 0.2, 0);
   helmet.scale.y = 0.72;
+  // Tactical helmet goggle band + dark tinted ski/dust goggles rim
+  box(head, 0.32, 0.055, 0.04, 0x1e2022, 0, 0.21, 0.145);
+  box(head, 0.13, 0.048, 0.03, smat(0x283640, 0.25, 0.65), -0.07, 0.21, 0.165);
+  box(head, 0.13, 0.048, 0.03, smat(0x283640, 0.25, 0.65), 0.07, 0.21, 0.165);
   if (who === 'rao') box(head, 0.28, 0.03, 0.13, 0x31361e, 0, 0.18, 0.16);
   if (who === 'thapa') box(head, 0.14, 0.028, 0.03, 0x2a2019, 0, 0.095, 0.138);
   if (who === 'flanker') box(head, 0.26, 0.06, 0.26, 0x352e27, 0, 0.11, 0);
