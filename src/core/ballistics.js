@@ -165,6 +165,8 @@ export class BallisticsSystem {
         }
       }
 
+      // Ray-ordered obstacle vs enemy hit test so enemies in front of cover NEVER get shielded by invisible wall circles!
+      let bestObs = null;
       if (!dead) {
         for (let j = 0; j < this.obstacles.length; j++) {
           const o = this.obstacles[j];
@@ -173,16 +175,21 @@ export class BallisticsSystem {
           const h = o.h || 1.6;
           if (pr.pos.y > base + h + 0.2 && this._prev.y > base + h + 0.2) continue;
           const mid = new THREE.Vector3(o.x, Math.min(base + h, Math.max(base, pr.pos.y)), o.z);
-          if (this._distToSegmentSq(mid, this._prev, pr.pos) < (o.r * 0.92) ** 2) {
-            this.spawnImpact(pr.pos, o.material || (o.r > 1.4 ? 'rock' : 'dirt'));
-            dead = true;
-            break;
+          const rEff = o.r * 0.88;
+          if (this._distToSegmentSq(mid, this._prev, pr.pos) < rEff * rEff) {
+            const dx = this._prev.x - o.x;
+            const dz = this._prev.z - o.z;
+            const distFromPrev = Math.hypot(dx, dz) - rEff;
+            if (!bestObs || distFromPrev < bestObs.dist) {
+              bestObs = { o, dist: Math.max(0, distFromPrev) };
+            }
           }
         }
       }
 
       if (!dead && pr.owner === 'player') {
         const shotDir = pr.vel.clone().normalize();
+        let bestEnemyHit = null;
         for (const e of enemies) {
           if (!e.alive) continue;
           const ex = e.mesh.position.x;
@@ -196,28 +203,22 @@ export class BallisticsSystem {
 
           let zone = null;
           let mult = 1;
-          if (this._distToSegmentSq(headPos, this._prev, pr.pos) < 0.28 * 0.28) {
+          if (this._distToSegmentSq(headPos, this._prev, pr.pos) < 0.32 * 0.32) {
             zone = 'head';
             mult = 2.5;
-          } else if (this._distToSegmentSq(torsoPos, this._prev, pr.pos) < 0.46 * 0.46) {
+          } else if (this._distToSegmentSq(torsoPos, this._prev, pr.pos) < 0.52 * 0.52) {
             zone = 'torso';
             mult = 1.0;
-          } else if (this._distToSegmentSq(legPos, this._prev, pr.pos) < 0.38 * 0.38) {
+          } else if (this._distToSegmentSq(legPos, this._prev, pr.pos) < 0.42 * 0.42) {
             zone = 'limb';
             mult = 0.65;
           }
 
           if (zone) {
-            // Apply real weapon effective-range damage falloff!
-            let rangeMult = 1.0;
-            if (pr.dist > pr.effectiveRange) {
-              const over = (pr.dist - pr.effectiveRange) / Math.max(1, pr.maxDist - pr.effectiveRange);
-              rangeMult = Math.max(0.32, 1.0 - over * 0.68);
+            const dEnemy = Math.hypot(ex - this._prev.x, ez - this._prev.z);
+            if (!bestEnemyHit || dEnemy < bestEnemyHit.dist) {
+              bestEnemyHit = { e, zone, mult, dist: dEnemy };
             }
-            this.spawnImpact(pr.pos, 'flesh');
-            if (onEnemyHit) onEnemyHit(e, pr.damage * mult * rangeMult, zone, pr.pos, shotDir);
-            dead = true;
-            break;
           } else if (
             !pr.suppressedEnemies.has(e.id) &&
             this._distToSegmentSq(torsoPos, this._prev, pr.pos) < 2.6 * 2.6
@@ -226,13 +227,38 @@ export class BallisticsSystem {
             if (onNearEnemyMiss) onNearEnemyMiss(e);
           }
         }
+
+        if (bestEnemyHit && (!bestObs || bestEnemyHit.dist <= bestObs.dist + 0.15)) {
+          let rangeMult = 1.0;
+          if (pr.dist > pr.effectiveRange) {
+            const over = (pr.dist - pr.effectiveRange) / Math.max(1, pr.maxDist - pr.effectiveRange);
+            rangeMult = Math.max(0.32, 1.0 - over * 0.68);
+          }
+          this.spawnImpact(pr.pos, 'flesh');
+          if (onEnemyHit) onEnemyHit(bestEnemyHit.e, pr.damage * bestEnemyHit.mult * rangeMult, bestEnemyHit.zone, pr.pos, shotDir);
+          dead = true;
+        } else if (bestObs) {
+          this.spawnImpact(pr.pos, bestObs.o.material || (bestObs.o.r > 1.4 ? 'rock' : 'dirt'));
+          dead = true;
+        }
       } else if (!dead && pr.owner === 'enemy' && !player.dead) {
         const hitRadius = player.prone ? 0.28 : player.crouching ? 0.42 : 0.54;
-        const dSq = this._distToSegmentSq(pCenter, this._prev, pr.pos);
-        if (dSq < hitRadius * hitRadius) {
-          this.spawnImpact(pr.pos, 'flesh');
-          if (onPlayerHit) onPlayerHit(pr.damage, pr.vel.clone().normalize(), pr.originPos);
+        const dPlayer = Math.hypot(pCenter.x - this._prev.x, pCenter.z - this._prev.z);
+        if (bestObs && bestObs.dist < dPlayer - 0.15) {
+          this.spawnImpact(pr.pos, bestObs.o.material || (bestObs.o.r > 1.4 ? 'rock' : 'dirt'));
           dead = true;
+        } else {
+          const dSq = this._distToSegmentSq(pCenter, this._prev, pr.pos);
+          if (dSq < hitRadius * hitRadius) {
+            this.spawnImpact(pr.pos, 'flesh');
+            if (onPlayerHit) onPlayerHit(pr.damage, pr.vel.clone().normalize(), pr.originPos);
+            dead = true;
+          }
+        }
+      } else if (!dead && bestObs) {
+        this.spawnImpact(pr.pos, bestObs.o.material || (bestObs.o.r > 1.4 ? 'rock' : 'dirt'));
+        dead = true;
+      }
         } else if (!pr.suppressedPlayer && dSq < 2.3 * 2.3) {
           pr.suppressedPlayer = true;
           this.audio.play('bulletWhiz');

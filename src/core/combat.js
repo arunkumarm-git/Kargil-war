@@ -691,6 +691,22 @@ export class CombatSystem {
     if (d < 0.35) return true;
     e.mesh.position.x += (dx / d) * speed * dt;
     e.mesh.position.z += (dz / d) * speed * dt;
+    // Physically push enemies OUT of solid barriers, trucks, sandbags & culvert walls!
+    const eRad = 0.44;
+    for (let i = 0; i < this.obstacles.length; i++) {
+      const o = this.obstacles[i];
+      const base = o.y ?? this.heightAt(o.x, o.z);
+      if (e.mesh.position.y > base + (o.h || 1.6)) continue;
+      const ox = e.mesh.position.x - o.x;
+      const oz = e.mesh.position.z - o.z;
+      const minD = eRad + o.r;
+      const dSq = ox * ox + oz * oz;
+      if (dSq < minD * minD && dSq > 0.0001) {
+        const dd = Math.sqrt(dSq);
+        e.mesh.position.x = o.x + (ox / dd) * minD;
+        e.mesh.position.z = o.z + (oz / dd) * minD;
+      }
+    }
     e.mesh.position.y = this.heightAt(e.mesh.position.x, e.mesh.position.z);
     e.mesh.rotation.y = Math.atan2(dx, dz);
     return false;

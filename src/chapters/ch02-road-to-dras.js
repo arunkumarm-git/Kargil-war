@@ -338,9 +338,9 @@ function addHighwayRoadAndDetails(world, H) {
   });
   const dashMat = new THREE.MeshBasicMaterial({ color: 0xd8bd68, side: THREE.DoubleSide });
   const railMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa2a6,
-    roughness: 0.48,
-    metalness: 0.58,
+    color: 0x5d646b,
+    roughness: 0.78,
+    metalness: 0.22,
     side: THREE.DoubleSide,
   });
   const barrierMat = new THREE.MeshStandardMaterial({ color: 0x9aa09a, roughness: 0.9 });
@@ -428,19 +428,25 @@ function addHighwayRoadAndDetails(world, H) {
   railGeo.computeVertexNormals();
   world.add(new THREE.Mesh(railGeo, railMat));
 
-  // Concrete jersey blast barriers staggered along road for crouched/prone blast cover
+  // Concrete jersey blast barriers staggered along road (3 tight colliders matching box shape!)
   const barriers = [];
   const barrierZs = [110, 68, 52, 16, 2, -32, -50, -86, -100];
   barrierZs.forEach((bz, i) => {
     const side = i % 2 === 0 ? -4.0 : 3.4;
+    const rotY = i % 2 === 0 ? 0.12 : -0.15;
     const bx = roadCenterX(bz) + side;
     const by = H(bx, bz);
     const bar = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.15, 3.6), barrierMat);
     bar.position.set(bx, by + 0.55, bz);
-    bar.rotation.y = i % 2 === 0 ? 0.12 : -0.15;
+    bar.rotation.y = rotY;
     bar.castShadow = bar.receiveShadow = true;
     world.add(bar);
-    barriers.push({ x: bx, z: bz, r: 1.55, h: 1.15 });
+    // 3 tight circular colliders along barrier spine (no invisible bubble blocking bullets in front!)
+    const sx = Math.sin(rotY);
+    const cz = Math.cos(rotY);
+    [-1.15, 0, 1.15].forEach((off) => {
+      barriers.push({ x: bx + sx * off, z: bz + cz * off, r: 0.58, h: 1.15 });
+    });
   });
 
   // Painted milepost stones
