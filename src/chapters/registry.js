@@ -2,16 +2,6 @@
    Chapters become playable one at a time as each passes its Finish Checklist. */
 export const CHAPTER_REGISTRY = [
   {
-    id: 'ch00-sandbox',
-    label: 'BASE',
-    title: 'Shared Base Range',
-    date: 'Verification Range',
-    synopsis: 'Test movement, camera, cover, rifle combat, checkpoints, subtitles, and graphics tiers.',
-    feature: 'Core base mechanics',
-    playable: true,
-    loader: () => import('./ch00-sandbox.js'),
-  },
-  {
     id: 'ch01-shepherds-warning',
     label: 'CH 1',
     title: "The Shepherd's Warning",

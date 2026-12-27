@@ -326,7 +326,7 @@ export class HudSystem {
     chapters.forEach((ch, idx) => {
       const prev = idx === 0 ? null : chapters[idx - 1];
       const completed = progress.completed.includes(ch.id);
-      const seqUnlocked = !prev || prev.id === 'ch00-sandbox' || progress.completed.includes(prev.id);
+      const seqUnlocked = !prev || progress.completed.includes(prev.id);
       const playable = !!ch.playable;
       const unlocked = playable && seqUnlocked;
 

@@ -2,7 +2,7 @@
 
 ## Start
 Run `python -m http.server` in this folder, then open:
-- http://localhost:8000/ (playable Kargil War game — Shared Base & Chapter Select; `game.html` redirects here)
+- http://localhost:8000/ (playable Kargil War game — Chapter Select; `game.html` redirects here)
 - http://localhost:8000/scene.html (mountain visual scene demo)
 
 ## Folders
@@ -12,7 +12,7 @@ Run `python -m http.server` in this folder, then open:
 - `src/` asset and graphics code (`kargil-assets.js`, `kargil-graphics.js`)
 - `src/core/` shared game engine, physics (`cannon-es`), ballistics, tactical AI, cutscenes, characters, input, player, audio, atmosphere, checkpoints, HUD, chapter lifecycle
 - `src/features/` opt-in per-chapter mechanics (`spotting.js` binoculars)
-- `src/chapters/` isolated chapter registry & modules (`ch00-sandbox.js`, `ch01-shepherds-warning.js` playable)
+- `src/chapters/` isolated chapter registry & modules (`ch01-shepherds-warning.js` through `epilogue-memorial.js`)
 - `styles/` HUD, AI tag, cutscene, binoculars, and chapter-select UI styles
 
 ## Controls
