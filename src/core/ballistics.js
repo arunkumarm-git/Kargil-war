@@ -253,17 +253,15 @@ export class BallisticsSystem {
             this.spawnImpact(pr.pos, 'flesh');
             if (onPlayerHit) onPlayerHit(pr.damage, pr.vel.clone().normalize(), pr.originPos);
             dead = true;
+          } else if (!pr.suppressedPlayer && dSq < 2.3 * 2.3) {
+            pr.suppressedPlayer = true;
+            this.audio.play('bulletWhiz');
+            if (onNearPlayerMiss) onNearPlayerMiss();
           }
         }
       } else if (!dead && bestObs) {
         this.spawnImpact(pr.pos, bestObs.o.material || (bestObs.o.r > 1.4 ? 'rock' : 'dirt'));
         dead = true;
-      }
-        } else if (!pr.suppressedPlayer && dSq < 2.3 * 2.3) {
-          pr.suppressedPlayer = true;
-          this.audio.play('bulletWhiz');
-          if (onNearPlayerMiss) onNearPlayerMiss();
-        }
       }
 
       // Position & stretch 3D tracer beam along flight direction
