@@ -243,7 +243,7 @@ export class AtmosphereSystem {
     );
   }
 
-  apply(presetName = 'sunset', { heightAt = () => 0, quality = 'medium', snowOverride = null, fogDensityOverride = null } = {}) {
+  apply(presetName = 'sunset', { heightAt = () => 0, quality = 'high', snowOverride = null, fogDensityOverride = null } = {}) {
     this.clear();
     const token = ++this._applyToken;
     const p = ATMOSPHERE_PRESETS[presetName] || ATMOSPHERE_PRESETS.sunset;

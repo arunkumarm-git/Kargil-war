@@ -16,7 +16,7 @@ export class GameEngine {
     KargilGraphics.heightFog();
 
     this.container = container;
-    this.quality = 'medium';
+    this.quality = 'high';
     this.fps = 60;
     this._fpsAccum = 0;
     this._fpsFrames = 0;
@@ -75,7 +75,7 @@ export class GameEngine {
     this._sunProj = new THREE.Vector3();
     this._camFwd = new THREE.Vector3();
 
-    this.applyQuality('medium');
+    this.applyQuality('high');
 
     this._onResize = () => this.resize();
     window.addEventListener('resize', this._onResize);

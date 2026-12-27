@@ -36,6 +36,13 @@ export class ChapterManager {
       this.audio.unlock();
       this.voice.unlock();
     };
+    this._onGlobalGesture = () => {
+      this.audio.unlock();
+      this.voice.unlock();
+    };
+    window.addEventListener('pointerdown', this._onGlobalGesture, { passive: true });
+    window.addEventListener('keydown', this._onGlobalGesture, { passive: true });
+    this.audio.unlock();
 
     this.physics = new PhysicsSystem(this.engine.worldGroup, this.audio);
     this.physics.setQuality(this.engine.quality);
@@ -69,11 +76,6 @@ export class ChapterManager {
       onRestartChapter: () => this.restartChapter(),
       onOpenMenu: () => this.openMenu(),
       onNextChapter: () => this.startNextPlayable(),
-      onToggleDevUnlock: (flag) => {
-        this.progress.unlockAllDev = !!flag;
-        saveProgress(this.progress);
-        this.hud.renderChapterGrid(CHAPTER_REGISTRY, this.progress);
-      },
     });
 
     this.combat.attachTagsContainer(this.hud.getAiTagsContainer());
@@ -277,6 +279,7 @@ export class ChapterManager {
     this.activeMeta = null;
     this.input.setEnabled(false);
     this.input.exitPointerLock();
+    this.audio.setMenuMusic(true);
     this._buildMenuBackdrop();
     this.hud.renderChapterGrid(CHAPTER_REGISTRY, this.progress);
     this.hud.showScreen('menu');
@@ -298,6 +301,7 @@ export class ChapterManager {
     this.loading = true;
     this.honourOverlay?.close();
     this.audio.unlock();
+    this.audio.setMenuMusic(false);
     this.audio.play('uiClick');
     // Launch straight into fullscreen while still inside the user's click gesture!
     if (!document.fullscreenElement) {
@@ -568,6 +572,9 @@ export class ChapterManager {
   }
 
   dispose() {
+    window.removeEventListener('pointerdown', this._onGlobalGesture);
+    window.removeEventListener('keydown', this._onGlobalGesture);
+    this.audio.dispose();
     this.engine.renderer.setAnimationLoop(null);
     this.honourOverlay?.dispose();
     this._clearAll();

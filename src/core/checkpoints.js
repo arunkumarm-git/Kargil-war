@@ -10,8 +10,7 @@ export function loadProgress() {
     if (!raw) {
       return {
         completed: [],
-        unlockAllDev: true,
-        quality: 'medium',
+        quality: 'high',
         muted: false,
         difficulty: 'kargil',
       };
@@ -19,13 +18,12 @@ export function loadProgress() {
     const parsed = JSON.parse(raw);
     return {
       completed: Array.isArray(parsed.completed) ? parsed.completed : [],
-      unlockAllDev: parsed.unlockAllDev !== undefined ? !!parsed.unlockAllDev : true,
-      quality: ['low', 'medium', 'high'].includes(parsed.quality) ? parsed.quality : 'medium',
+      quality: ['low', 'medium', 'high'].includes(parsed.quality) ? parsed.quality : 'high',
       muted: !!parsed.muted,
       difficulty: parsed.difficulty === 'standard' ? 'standard' : 'kargil',
     };
   } catch {
-    return { completed: [], unlockAllDev: true, quality: 'medium', muted: false, difficulty: 'kargil' };
+    return { completed: [], quality: 'high', muted: false, difficulty: 'kargil' };
   }
 }
 

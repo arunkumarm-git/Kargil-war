@@ -8,6 +8,11 @@ export class AudioSystem {
     this.howlGain = null;
     this.howlFilter = null;
     this.windTarget = 0.055;
+    this.menuMusicActive = false;
+    this.menuMusicGain = null;
+    this._menuNodes = [];
+    this._menuMotifTimer = null;
+    this._menuMotifIdx = 0;
     this.unlocked = false;
     this.onChange = null;
     this.samples = new Map(); // name -> AudioBuffer (optional CC0 files in assets/audio/)
@@ -25,6 +30,7 @@ export class AudioSystem {
       this.ctx = new AC();
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       this._startWindLoop();
+      this._startMenuMusic();
       this.unlocked = true;
       this._probeSamples();
     } catch {
@@ -125,6 +131,151 @@ export class AudioSystem {
     this.howlGain = hGain;
   }
 
+  _startMenuMusic() {
+    if (!this.ctx || this.menuMusicGain) return;
+    const now = this.ctx.currentTime;
+    const master = this.ctx.createGain();
+    master.gain.value = 0;
+    master.connect(this.ctx.destination);
+    this.menuMusicGain = master;
+
+    // Breathing lowpass filter for a warm, distant ridge drone
+    const padFilter = this.ctx.createBiquadFilter();
+    padFilter.type = 'lowpass';
+    padFilter.frequency.value = 310;
+    padFilter.Q.value = 0.6;
+    padFilter.connect(master);
+
+    const filterLfo = this.ctx.createOscillator();
+    const filterLfoGain = this.ctx.createGain();
+    filterLfo.type = 'sine';
+    filterLfo.frequency.value = 0.085;
+    filterLfoGain.gain.value = 95;
+    filterLfo.connect(filterLfoGain).connect(padFilter.frequency);
+    filterLfo.start(now);
+
+    const droneSpecs = [
+      { freq: 73.42, type: 'sine', detune: 0, gain: 0.22 },     // D2
+      { freq: 110.0, type: 'triangle', detune: 4, gain: 0.1 },  // A2
+      { freq: 146.83, type: 'sine', detune: -4, gain: 0.11 },   // D3
+      { freq: 220.0, type: 'sine', detune: 3, gain: 0.055 },    // A3 shimmer
+    ];
+
+    const nodes = [filterLfo];
+    for (const spec of droneSpecs) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = spec.type;
+      osc.frequency.value = spec.freq;
+      osc.detune.value = spec.detune;
+      g.gain.value = spec.gain;
+      osc.connect(g).connect(padFilter);
+      osc.start(now);
+      nodes.push(osc);
+    }
+
+    // Slow swell on the upper harmonic shimmer
+    const shimmerOsc = this.ctx.createOscillator();
+    const shimmerGain = this.ctx.createGain();
+    const shimmerLfo = this.ctx.createOscillator();
+    const shimmerLfoGain = this.ctx.createGain();
+    shimmerOsc.type = 'sine';
+    shimmerOsc.frequency.value = 174.61; // F3 minor third color
+    shimmerGain.gain.value = 0.035;
+    shimmerLfo.type = 'sine';
+    shimmerLfo.frequency.value = 0.06;
+    shimmerLfoGain.gain.value = 0.028;
+    shimmerLfo.connect(shimmerLfoGain).connect(shimmerGain.gain);
+    shimmerOsc.connect(shimmerGain).connect(padFilter);
+    shimmerOsc.start(now);
+    shimmerLfo.start(now);
+    nodes.push(shimmerOsc, shimmerLfo);
+
+    this._menuNodes = nodes;
+    this._applyMenuMusicGain();
+    this._scheduleMenuMotif(1400);
+  }
+
+  _scheduleMenuMotif(delayMs = 3600) {
+    if (this._menuMotifTimer) clearTimeout(this._menuMotifTimer);
+    this._menuMotifTimer = setTimeout(() => {
+      this._menuMotifTimer = null;
+      if (!this.ctx || !this.menuMusicGain) return;
+      if (this.menuMusicActive && !this.muted && this.ctx.state === 'running') {
+        // Solemn D-minor Himalayan flute-like motif with gentle echo
+        const phrase = [293.66, 349.23, 392.0, 440.0, 392.0, 349.23, 329.63, 293.66, 261.63, 293.66];
+        const freq = phrase[this._menuMotifIdx % phrase.length];
+        this._menuMotifIdx += 1;
+        this._playMenuNote(freq, 0, 0.065, 3.6);
+        this._playMenuNote(freq, 0.68, 0.02, 2.8);
+      }
+      const nextMs = 3400 + Math.random() * 2200;
+      this._scheduleMenuMotif(nextMs);
+    }, delayMs);
+  }
+
+  _playMenuNote(freq, delay, peakVol, dur) {
+    if (!this.ctx || !this.menuMusicGain || this.muted) return;
+    const t = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    const flt = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    osc2.type = 'triangle';
+    osc2.frequency.setValueAtTime(freq * 1.002, t);
+
+    flt.type = 'lowpass';
+    flt.frequency.setValueAtTime(1150, t);
+    flt.Q.value = 0.8;
+
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(peakVol, t + 0.42);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    osc.connect(flt);
+    osc2.connect(flt);
+    flt.connect(g).connect(this.menuMusicGain);
+
+    osc.start(t);
+    osc2.start(t);
+    osc.stop(t + dur + 0.05);
+    osc2.stop(t + dur + 0.05);
+  }
+
+  _applyMenuMusicGain() {
+    if (!this.ctx || !this.menuMusicGain) return;
+    const target = this.menuMusicActive && !this.muted ? 0.55 : 0;
+    const tc = target > 0 ? 0.75 : 0.4;
+    this.menuMusicGain.gain.setTargetAtTime(target, this.ctx.currentTime, tc);
+  }
+
+  setMenuMusic(active) {
+    this.menuMusicActive = !!active;
+    if (this.menuMusicActive && this.unlocked && !this.menuMusicGain) {
+      this._startMenuMusic();
+    }
+    this._applyMenuMusicGain();
+  }
+
+  dispose() {
+    if (this._menuMotifTimer) {
+      clearTimeout(this._menuMotifTimer);
+      this._menuMotifTimer = null;
+    }
+    for (const node of this._menuNodes) {
+      try {
+        node.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    this._menuNodes = [];
+    this.menuMusicGain = null;
+  }
+
   updateGust(gust = 0.5) {
     if (!this.ctx || !this.windGain || this.muted) return;
     const now = this.ctx.currentTime;
@@ -156,6 +307,7 @@ export class AudioSystem {
     if (this.howlGain && this.ctx && this.muted) {
       this.howlGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
     }
+    this._applyMenuMusicGain();
     if (this.onChange) this.onChange(this.muted);
     return this.muted;
   }

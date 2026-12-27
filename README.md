@@ -2,8 +2,7 @@
 
 ## Start
 Run `python -m http.server` in this folder, then open:
-- http://localhost:8000/game.html (playable Kargil War game — Shared Base & Chapter Select)
-- http://localhost:8000 (asset showcase)
+- http://localhost:8000/ (playable Kargil War game — Shared Base & Chapter Select; `game.html` redirects here)
 - http://localhost:8000/scene.html (mountain visual scene demo)
 
 ## Folders

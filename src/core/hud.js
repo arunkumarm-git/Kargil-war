@@ -39,7 +39,7 @@ export class HudSystem {
         </div>
 
         <div id="hud-top-right">
-          <button id="btn-quality" class="pill-btn" title="Cycle Graphics (Q)">GFX: MED</button>
+          <button id="btn-quality" class="pill-btn" title="Cycle Graphics (Q)">GFX: HIG</button>
           <button id="btn-mute" class="pill-btn" title="Mute Audio (M)">SFX: ON</button>
           <button id="btn-fullscreen" class="pill-btn" title="Fullscreen (F)">FS</button>
           <button id="btn-pause" class="pill-btn" title="Pause (Esc)">PAUSE</button>
@@ -115,16 +115,11 @@ export class HudSystem {
           </header>
 
           <div class="menu-toolbar">
-            <label class="toggle-wrap">
-              <input type="checkbox" id="chk-dev-unlock" checked />
-              <span>Unlock all playable chapters (dev mode)</span>
-            </label>
             <div class="toolbar-right">
               <button id="menu-diff-btn" class="pill-btn">Difficulty: Kargil Hard</button>
-              <button id="menu-gfx-btn" class="pill-btn">Graphics: Medium</button>
+              <button id="menu-gfx-btn" class="pill-btn">Graphics: High</button>
               <button id="menu-mute-btn" class="pill-btn">Audio: On</button>
               <button id="menu-honour-btn" class="pill-btn">Roll of Honour (674)</button>
-              <a class="pill-btn link-btn" href="index.html">Asset Viewer</a>
               <a class="pill-btn link-btn" href="scene.html">Visual Scene</a>
             </div>
           </div>
@@ -240,7 +235,6 @@ export class HudSystem {
       introTitle: q('intro-title'),
       menuOverlay: q('menu-overlay'),
       chapterGrid: q('chapter-grid'),
-      chkDevUnlock: q('chk-dev-unlock'),
       menuGfxBtn: q('menu-gfx-btn'),
       menuMuteBtn: q('menu-mute-btn'),
       menuDiffBtn: q('menu-diff-btn'),
@@ -273,8 +267,6 @@ export class HudSystem {
     q('btn-next-chapter').onclick = () => this.cb.onNextChapter && this.cb.onNextChapter();
     q('btn-replay-chapter').onclick = () => this.cb.onRestartChapter && this.cb.onRestartChapter();
     q('btn-complete-menu').onclick = () => this.cb.onOpenMenu && this.cb.onOpenMenu();
-    this.els.chkDevUnlock.onchange = () =>
-      this.cb.onToggleDevUnlock && this.cb.onToggleDevUnlock(this.els.chkDevUnlock.checked);
   }
 
   getFeatureContainer() {
@@ -329,7 +321,6 @@ export class HudSystem {
   }
 
   renderChapterGrid(chapters, progress) {
-    this.els.chkDevUnlock.checked = !!progress.unlockAllDev;
     this.els.chapterGrid.innerHTML = '';
 
     chapters.forEach((ch, idx) => {
@@ -337,7 +328,7 @@ export class HudSystem {
       const completed = progress.completed.includes(ch.id);
       const seqUnlocked = !prev || prev.id === 'ch00-sandbox' || progress.completed.includes(prev.id);
       const playable = !!ch.playable;
-      const unlocked = playable && (progress.unlockAllDev || seqUnlocked);
+      const unlocked = playable && seqUnlocked;
 
       const card = document.createElement('button');
       card.className = `chapter-card ${playable ? 'is-playable' : 'is-planned'} ${completed ? 'is-done' : ''}`;

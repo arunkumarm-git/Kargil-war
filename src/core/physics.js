@@ -16,7 +16,7 @@ export class PhysicsSystem {
   constructor(worldGroup, audio) {
     this.worldGroup = worldGroup;
     this.audio = audio;
-    this.quality = 'medium';
+    this.quality = 'high';
     this.heightAt = () => 0;
     this.obstacles = [];
 
@@ -42,7 +42,7 @@ export class PhysicsSystem {
   }
 
   setQuality(tier) {
-    this.quality = TIER_LIMITS[tier] ? tier : 'medium';
+    this.quality = TIER_LIMITS[tier] ? tier : 'high';
   }
 
   configure({ heightAt, obstacles = [], onExplosion = null }) {

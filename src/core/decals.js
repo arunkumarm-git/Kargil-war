@@ -35,7 +35,7 @@ function makeCraterTexture() {
 export class DecalSystem {
   constructor(worldGroup) {
     this.worldGroup = worldGroup;
-    this.quality = 'medium';
+    this.quality = 'high';
     this.heightAt = () => 0;
     this.footprints = [];
     this.craters = [];
@@ -60,7 +60,7 @@ export class DecalSystem {
   }
 
   setQuality(tier) {
-    this.quality = TIER_CAPS[tier] ? tier : 'medium';
+    this.quality = TIER_CAPS[tier] ? tier : 'high';
   }
 
   configure({ heightAt }) {
