@@ -377,6 +377,20 @@ export class AudioSystem {
         this._noise(1.4, 2600, 0.12, 1.0, 'bandpass');
         this._tone(420, 960, 0.65, 0.08, 'sine');
         break;
+      case 'ropeGrab':
+        // Brisk leather glove grip on hemp climbing rope
+        this._noise(0.09, 1400, 0.14, 2.4, 'bandpass');
+        this._tone(180, 90, 0.06, 0.07, 'sine');
+        break;
+      case 'healKit':
+        // Soft gauze zip + comforting harmonic chime
+        this._noise(0.18, 2200, 0.11, 1.8, 'bandpass');
+        this._tone(523, 659, 0.22, 0.09, 'sine', 0.06);
+        break;
+      case 'orderPing':
+        // Crisp tactical squad-command whistle/beep
+        this._tone(880, 1180, 0.07, 0.07, 'triangle');
+        break;
       default:
         break;
     }

@@ -162,6 +162,20 @@ LINES = [
     ("Naik Joseph", "My hands are shaking, Arjun… take my medic kit. You have to keep them alive on Point 5140."),
     ("Sepoy Arjun Singh", "I will bring you down first, Naik sahib. I promise."),
     ("Havildar Thapa", "Dawn is breaking over Dras. Get him on the litter — 5140 is next."),
+
+    # Chapter 4 — Point 5140 (June 1999, Rope Climbing, Squad Orders, Medic Duty)
+    ("Lt. Sameer Rao", "Tololing is ours, Havildar… but I have never led a peak assault without a senior officer beside me."),
+    ("Havildar Thapa", "Trust your men, sahib. We climb the East rock face on ropes — hit them from the side they never watched."),
+    ("Imran (Radio)", "[STATIC] Joseph is stable at Dras aid post. Arjun, you are carrying the medic kit now — press H if you take hits."),
+    ("Havildar Thapa", "First rope anchor ahead! Latch on with E and climb straight up to the ledge."),
+    ("Lt. Sameer Rao", "Second pitch takes us behind their guns. Ready the squad — issue orders when we crest."),
+    ("Havildar Thapa", "We are behind them! Use V to follow, X to hold cover, and N to send us flanking!"),
+    ("Lt. Sameer Rao", "I am hit — leg is pinned! Arjun, bring Joseph's kit!"),
+    ("Sepoy Arjun Singh", "Got you, sahib! Holding pressure — you are getting up!"),
+    ("Lt. Sameer Rao", "Thank you, Arjun… Take the final bunker together!"),
+    ("Imran (Radio)", "[STATIC] Battalion HQ, this is Rao — Point 5140 is secured! Flag is going up at dawn!"),
+    ("Havildar Thapa", "Well led, sahib. Joseph would be proud."),
+    ("Lt. Sameer Rao", "Look north into the storm. Tiger Hill is waiting."),
 ]
 
 
