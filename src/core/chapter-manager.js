@@ -51,6 +51,7 @@ export class ChapterManager {
       onToggleDifficulty: () => this.toggleDifficulty(),
       onSpeak: (speaker, text) => this.voice.speak(speaker, text),
       onStopVoice: () => this.voice.stop(),
+      isSpeaking: () => this.voice.isSpeaking(),
       onPause: () => this.pause(),
       onResume: () => this.resume(),
       onRestartCheckpoint: () => this.restartCheckpoint(),
@@ -68,6 +69,9 @@ export class ChapterManager {
     this.compass = new CompassBar(hudRoot);
     this.compass.setVisible(false);
     this.cutscene = new CutscenePlayer(this.engine.camera, this.hud, this.player, this.input);
+    const origPlay = this.cutscene.play.bind(this.cutscene);
+    this.cutscene.play = (shots, opts = {}) =>
+      origPlay(shots, { ...opts, isSpeakingFn: () => this.voice.isSpeaking() });
 
     this.hud.setQualityLabel(this.engine.quality);
     this.hud.setMuteLabel(this.audio.muted);

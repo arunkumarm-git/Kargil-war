@@ -17,6 +17,9 @@ export class VoiceSystem {
     this.muted = false;
     this.voices = [];
     this.unlocked = false;
+    this.speaking = false;
+    this._onEndCb = null;
+    this._safetyTimer = null;
 
     if (this.supported) {
       this._refreshVoices = () => {
@@ -54,10 +57,18 @@ export class VoiceSystem {
     return candidates[hash % candidates.length];
   }
 
-  speak(speaker = '', text = '') {
-    if (!this.supported || this.muted || !text) return;
+  speak(speaker = '', text = '', onEnd = null) {
+    if (!this.supported || this.muted || !text) {
+      this.speaking = false;
+      if (onEnd) onEnd();
+      return;
+    }
     const clean = text.replace(/\[STATIC\]/gi, '').trim();
-    if (!clean) return;
+    if (!clean) {
+      this.speaking = false;
+      if (onEnd) onEnd();
+      return;
+    }
 
     this.stop();
     const key = speaker.trim().toLowerCase();
@@ -71,13 +82,45 @@ export class VoiceSystem {
       utter.pitch = profile.pitch;
       utter.rate = profile.rate;
       utter.volume = key.includes('radio') ? 0.85 : 0.95;
+
+      this.speaking = true;
+      this._onEndCb = onEnd;
+      const finish = () => {
+        if (this._safetyTimer) {
+          clearTimeout(this._safetyTimer);
+          this._safetyTimer = null;
+        }
+        if (!this.speaking) return;
+        this.speaking = false;
+        const cb = this._onEndCb;
+        this._onEndCb = null;
+        if (cb) cb();
+      };
+      utter.onend = finish;
+      utter.onerror = finish;
+      // Safety timeout (~160ms per char + 2.5s buffer) so no browser ever hangs a cutscene forever
+      const estMaxMs = Math.max(4000, Math.min(18000, clean.length * 145 + 2500));
+      this._safetyTimer = setTimeout(finish, estMaxMs);
+
       window.speechSynthesis.speak(utter);
     } catch {
-      /* Gracefully ignore blocked speech synthesis */
+      this.speaking = false;
+      if (onEnd) onEnd();
     }
   }
 
+  isSpeaking() {
+    if (!this.supported) return false;
+    return this.speaking || !!window.speechSynthesis.speaking;
+  }
+
   stop() {
+    if (this._safetyTimer) {
+      clearTimeout(this._safetyTimer);
+      this._safetyTimer = null;
+    }
+    this.speaking = false;
+    this._onEndCb = null;
     if (!this.supported) return;
     try {
       window.speechSynthesis.cancel();

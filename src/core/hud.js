@@ -63,6 +63,7 @@ export class HudSystem {
             <span id="badge-crouch" class="hidden">CROUCH</span>
             <span id="badge-reload" class="hidden">RELOADING</span>
             <span id="badge-supp" class="hidden">SUPPRESSED</span>
+            <span id="badge-smoke" class="hidden">IN SMOKE</span>
           </div>
         </div>
 
@@ -211,6 +212,7 @@ export class HudSystem {
       badgeCrouch: q('badge-crouch'),
       badgeReload: q('badge-reload'),
       badgeSupp: q('badge-supp'),
+      badgeSmoke: q('badge-smoke'),
       grenadeCount: q('grenade-count'),
       smokeCount: q('smoke-count'),
       weaponIcon: q('weapon-icon'),
@@ -270,6 +272,7 @@ export class HudSystem {
   clearFeatureContainer() {
     this.els.featureHud.innerHTML = '';
     this.els.aiTagsLayer.innerHTML = '';
+    this.setSmokeConcealed(false);
   }
 
   setCutsceneMode(active) {
@@ -359,6 +362,10 @@ export class HudSystem {
   setObjective(objective, counter = '') {
     this.els.objective.textContent = objective;
     this.els.counter.textContent = counter;
+  }
+
+  setSmokeConcealed(flag) {
+    if (this.els.badgeSmoke) this.els.badgeSmoke.classList.toggle('hidden', !flag);
   }
 
   setPrompt(text = '') {
@@ -487,7 +494,8 @@ export class HudSystem {
     }
     if (this.activeSubtitle) {
       this.subtitleTimer -= dt;
-      if (this.subtitleTimer <= 0) {
+      const voiceBusy = this.cb.isSpeaking && this.cb.isSpeaking() && this.subtitleTimer > -12;
+      if (this.subtitleTimer <= 0 && !voiceBusy) {
         this.activeSubtitle = null;
         this.els.subWrap.classList.add('hidden');
       }

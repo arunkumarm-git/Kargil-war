@@ -15,6 +15,9 @@ export class CutscenePlayer {
     this.shotIdx = 0;
     this.shotTime = 0;
     this.totalTime = 0;
+    this.postSpeechGrace = 0;
+    this.hasWaitedSpeech = false;
+    this.isSpeakingFn = null;
     this.onComplete = null;
     this.onUpdateShot = null;
 
@@ -27,7 +30,7 @@ export class CutscenePlayer {
   }
 
   /* shot: { duration, fromPos, toPos, fromLook, toLook, fov?, speaker?, text?, onStart?, onUpdate?(t, localT) } */
-  play(shots, { onComplete = null, hidePlayer = false } = {}) {
+  play(shots, { onComplete = null, hidePlayer = false, isSpeakingFn = null } = {}) {
     if (!shots || shots.length === 0) {
       if (onComplete) onComplete();
       return;
@@ -37,6 +40,9 @@ export class CutscenePlayer {
     this.shotIdx = 0;
     this.shotTime = 0;
     this.totalTime = 0;
+    this.postSpeechGrace = 0;
+    this.hasWaitedSpeech = false;
+    this.isSpeakingFn = isSpeakingFn;
     this.onComplete = onComplete;
 
     this.player.cameraLock = true;
@@ -61,8 +67,10 @@ export class CutscenePlayer {
       this.camera.updateProjectionMatrix();
     }
     if (s.text) {
-      this.hud.setImmediateSubtitle(s.speaker || '', s.text, s.duration + 0.25);
+      // Pass long display timeout; cutscene controller clears/advances cleanly after voice finishes!
+      this.hud.setImmediateSubtitle(s.speaker || '', s.text, 22);
     }
+    this.postSpeechGrace = 0;
     if (typeof s.onStart === 'function') s.onStart();
   }
 
@@ -122,14 +130,29 @@ export class CutscenePlayer {
       s.onUpdate(this.totalTime, this.shotTime, u);
     }
 
+    // Wait until BOTH minimum shot duration AND character speech finish (+0.45s breath pause!)
+    const voiceBusy =
+      s.text &&
+      this.isSpeakingFn &&
+      this.isSpeakingFn() &&
+      this.shotTime < 18.0; // hard safety cap
+
     if (this.shotTime >= s.duration) {
-      this.shotIdx += 1;
-      this.shotTime = 0;
-      if (this.shotIdx >= this.shots.length) {
-        this.stop(true);
-        return true;
+      if (voiceBusy) {
+        this.postSpeechGrace = 0;
+      } else {
+        this.postSpeechGrace += dt;
+        if (this.postSpeechGrace >= 0.42) {
+          this.shotIdx += 1;
+          this.shotTime = 0;
+          this.postSpeechGrace = 0;
+          if (this.shotIdx >= this.shots.length) {
+            this.stop(true);
+            return true;
+          }
+          this._enterShot(this.shotIdx);
+        }
       }
-      this._enterShot(this.shotIdx);
     }
     return true;
   }

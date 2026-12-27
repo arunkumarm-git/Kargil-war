@@ -386,7 +386,9 @@ export default {
       reserve: 40, // +20 picked up during Outpost Prep!
       grenades: 1, // +1 picked up during Outpost Prep!
     });
+    player.smokeGrenades = 3; // Essential for breaking plunging ridge fire!
     player.reset({ x: 0, z: 112.8, yaw: 0.08 });
+    player.smokeGrenades = 3;
 
     // Configure Tactical AI + Flank Intercepts + Ambient Ridge Tells (Smoke & Glint!)
     const coverNodes = combat.autoCoverFromObstacles(obstacles, 1);
@@ -478,6 +480,7 @@ export default {
     this.phase = 'intro'; // intro | prep | climb | spot | ambush | retreat | ending | done
     this.prepDone = { radio: false, kit: false };
     this.bridgeAmmoUsed = false;
+    this.smokeDeployedOnEscape = false;
     this.allowEnemyFire = false;
     this.time = 0;
     this.pebbleTimer = 2.8;
@@ -604,9 +607,11 @@ export default {
         onComplete: () => {
           this.phase = 'retreat';
           this.allowEnemyFire = true;
+          this.smokeDeployedOnEscape = false;
+          combat.blackboard.exposedDeadlyFire = true; // Deadly accurate ridge fire until you pop SMOKE [T]!
           this.mortarTimer = 2.4;
-          hud.showToast('AMBUSH! Break contact back to the Valley Outpost!', 3.6);
-          hud.queueSubtitle('Havildar Thapa', 'Flankers moving for the stream bridge! Move rock to rock — Rao will cover the gate!', 4.5);
+          hud.showToast('EXPOSED! Press [T] to throw SMOKE or die on the ridge!', 4.5);
+          hud.queueSubtitle('Havildar Thapa', 'Heavy plunging fire! Throw smoke with T NOW to break their sightline and run!', 4.8);
           ctx.input.requestPointerLock();
         },
       }
@@ -818,8 +823,32 @@ export default {
 
     // === ACT V: PLUNGING FIRE, MORTAR WARNINGS, FLANK AMBUSH & FRIENDLY COVERING FIRE ===
     if (this.phase === 'retreat') {
+      // Check active smoke concealment breaking deadly exposed ridge fire!
+      const clouds = physics.getActiveSmokeClouds ? physics.getActiveSmokeClouds() : [];
+      const inSmokeCover = clouds.some(
+        (sc) => Math.hypot(sc.x - player.position.x, sc.z - player.position.z) < sc.radius + 9.5
+      );
+      hud.setSmokeConcealed(inSmokeCover);
+
+      if (inSmokeCover) {
+        if (!this.smokeDeployedOnEscape) {
+          this.smokeDeployedOnEscape = true;
+          hud.showToast('Smoke cover active! Sprint downhill to the bridge!', 3.0);
+          hud.queueSubtitle('Havildar Thapa', 'Good smoke! They lost visual — MOVE, down to the bridge now!', 3.8);
+        }
+        combat.blackboard.exposedDeadlyFire = false;
+      } else if (!this.smokeDeployedOnEscape && player.position.z < 18) {
+        // Standing exposed on the upper ridge WITHOUT smoke = deadly accurate plunging fire!
+        combat.blackboard.exposedDeadlyFire = true;
+      } else {
+        combat.blackboard.exposedDeadlyFire = false;
+      }
+
       // Fallback ammo crate at Jubbar Stream Bridge
       let prompt = '';
+      if (!this.smokeDeployedOnEscape && player.position.z < 10) {
+        prompt = '[T] THROW SMOKE COVER — Ridge fire is lethal in the open!';
+      }
       if (!this.bridgeAmmoUsed && Math.hypot(player.position.x - this._bridgeAmmoPos.x, player.position.z - this._bridgeAmmoPos.z) < 3.4) {
         prompt = '[E] Emergency Ammo Cache (+40 rounds, +1 frag, +1 smoke)';
         if (input.consumeJustPressed('KeyE')) {
@@ -864,12 +893,15 @@ export default {
 
       const distOutpost = Math.max(0, Math.round(player.position.z < 103 ? 103 - player.position.z : 0));
       hud.setObjective(
-        player.position.z > 56
+        !this.smokeDeployedOnEscape && player.position.z < 14
+          ? 'EXPOSED! Press [T] to deploy SMOKE cover, then break contact downhill!'
+          : player.position.z > 56
           ? 'Almost there! Rao & Imran are laying covering fire — dive behind the outpost wall!'
           : 'FALL BACK under plunging fire to the Jubbar Bridge & Valley Outpost!',
         `OUTPOST: ${distOutpost}m · HOSTILES: ${combat.aliveCount()}`
       );
       if (player.position.z >= 102.5) {
+        hud.setSmokeConcealed(false);
         this._playEndingScene(ctx);
       }
     }

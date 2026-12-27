@@ -1208,3 +1208,9 @@ kbd {
   font-weight: 700;
   color: #a8e2f8;
 }
+
+#badge-smoke {
+  background: rgba(110, 200, 240, 0.24) !important;
+  color: #b7ecff !important;
+  border-color: rgba(130, 215, 250, 0.65) !important;
+}

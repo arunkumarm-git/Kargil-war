@@ -39,6 +39,7 @@ export class CombatSystem {
       reinforcementCooldown: 6,
       reinforcementActiveId: null,
       grenadeThrowCooldown: 9,
+      exposedDeadlyFire: false, // True when Arjun is spotted without smoke cover!
     };
 
     this.onReinforcementEvent = null; // (type, info) => void
@@ -694,10 +695,12 @@ export class CombatSystem {
 
   _fireEnemyRound(e, pPos) {
     const diff = this.getDifficultyScale();
+    const deadlyMult = this.blackboard.exposedDeadlyFire ? 1.85 : 1.0;
+    const spreadMult = this.blackboard.exposedDeadlyFire ? 0.52 : 1.0;
     e.ammo -= 1;
     e.muzzleTimer = 0.075;
     e.mesh.userData.muzzlePoint.getWorldPosition(this._v2);
-    const spread = (e.role === 'gunner' ? 0.082 : 0.062) * diff.spread;
+    const spread = (e.role === 'gunner' ? 0.082 : 0.062) * diff.spread * spreadMult;
     const dir = pPos
       .clone()
       .sub(this._v2)
@@ -712,10 +715,10 @@ export class CombatSystem {
       visualOrigin: this._v2.clone(),
       direction: dir,
       speed: 175,
-      damage: Math.round(e.damage * diff.dmg),
+      damage: Math.round(e.damage * diff.dmg * deadlyMult),
       gravityScale: 0.28,
       owner: 'enemy',
-      color: 0xff8552,
+      color: this.blackboard.exposedDeadlyFire ? 0xff4c38 : 0xff8552,
       maxDist: 165,
     });
     this.enemyMuzzleLight.position.copy(this._v2);
@@ -956,7 +959,7 @@ export class CombatSystem {
             e.burstCooldown -= dt;
             if (e.burstLeft > 0 && e.burstCooldown <= 0 && e.ammo > 0) {
               e.burstLeft -= 1;
-              e.burstCooldown = e.role === 'gunner' ? 0.18 : 0.24;
+              e.burstCooldown = (e.role === 'gunner' ? 0.18 : 0.24) * (this.blackboard.exposedDeadlyFire ? 0.62 : 1);
               this._fireEnemyRound(e, los ? pPos : this.blackboard.lastKnownPlayerPos);
             }
             // Occasional tactical enemy grenade flush if player holds position!
