@@ -165,6 +165,7 @@ export class HelicopterFeature {
     this.crashVel = new THREE.Vector3();
     this.onDestroyed = null;
     this.onFirstHit = null;
+    this.onRocketImpact = null; // (pos, radius, dmg) => void for Howitzers & ground splash!
     this._hitOnce = false;
     this._t = 0;
 
@@ -326,9 +327,10 @@ export class HelicopterFeature {
       }
       const gy = this.heightAt(r.mesh.position.x, r.mesh.position.z);
       if (r.mesh.position.y <= gy || r.age >= r.life) {
-        this._spawnPuff(r.mesh.position, 0xffaa44, 4.0, 0.45);
-        this._spawnPuff(r.mesh.position, 0x45413d, 3.2, 1.8);
+        this._spawnPuff(r.mesh.position, 0xffaa44, 5.2, 0.55);
+        this._spawnPuff(r.mesh.position, 0x45413d, 4.0, 2.2);
         if (this.audio) this.audio.play('grenadeBoom');
+        if (this.onRocketImpact) this.onRocketImpact(r.mesh.position.clone(), 10.5, r.damage);
         this.worldGroup.remove(r.mesh);
         this.rockets.splice(i, 1);
       }

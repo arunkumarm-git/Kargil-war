@@ -21,6 +21,65 @@ function roadSlopeY(z) {
 
 const CULVERT_ZS = [88, 36, -16, -68];
 const LEDGE_ZS = [50, -14];
+const BATTERY_ZS = [-79, -91];
+
+function createHowitzerGun() {
+  const g = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x3b4036, roughness: 0.72, metalness: 0.45 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e2022, roughness: 0.65, metalness: 0.55 });
+  const shieldMat = new THREE.MeshStandardMaterial({ color: 0x4b5142, roughness: 0.82, metalness: 0.3 });
+
+  // Split-trail steel carriage + 2 heavy rubber wheels
+  [-0.78, 0.78].forEach((side) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 2.3), steelMat);
+    leg.position.set(side * 0.8, 0.34, -0.9);
+    leg.rotation.y = side * 0.36;
+    leg.castShadow = true;
+    g.add(leg);
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.28, 12).rotateZ(Math.PI / 2), darkMat);
+    wheel.position.set(side * 1.15, 0.58, 0.2);
+    wheel.castShadow = true;
+    g.add(wheel);
+  });
+
+  // Angled armored gun shield
+  const shield = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.35, 0.14), shieldMat);
+  shield.position.set(0, 1.18, 0.65);
+  shield.rotation.x = -0.25;
+  shield.castShadow = true;
+  g.add(shield);
+
+  // Elevating breech + long heavy steel barrel (+Z pointing East down onto highway!)
+  const barrelPivot = new THREE.Group();
+  barrelPivot.position.set(0, 1.12, 0.35);
+  barrelPivot.rotation.x = -0.24; // Elevated firing angle!
+  const breech = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.46, 0.95), darkMat);
+  breech.position.set(0, 0, -0.25);
+  const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.145, 3.85, 10).rotateX(Math.PI / 2), steelMat);
+  tube.position.set(0, 0, 1.85);
+  tube.castShadow = true;
+  const brake = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.28, 0.36), darkMat);
+  brake.position.set(0, 0, 3.78);
+  barrelPivot.add(breech, tube, brake);
+  g.add(barrelPivot);
+
+  const flash = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: KargilGraphics.starFlareTexture(),
+      color: 0xffaa38,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  flash.position.set(0, 1.95, 4.15);
+  flash.scale.setScalar(4.6);
+  g.add(flash);
+
+  g.userData = { barrelPivot, flash };
+  return g;
+}
 
 function createHighwayHeightFn() {
   return (x, z) => {
@@ -41,6 +100,14 @@ function createHighwayHeightFn() {
         if (dz < 7.8 && dist < 8.5) {
           return ry;
         }
+      }
+
+      // Broad flat West Battery Terrace at z=-79..-91 for the 2 enemy howitzers + walkable ramp!
+      if (z <= -72 && z >= -98 && dist >= 7.5 && dist <= 20.5) {
+        return ry + 3.6;
+      }
+      if (z <= -72 && z >= -98 && dist < 7.5) {
+        return ry + (dist / 7.5) * 3.6;
       }
 
       // Broad flat rocky terraces for visible roadside ambushers & spotter sangars
@@ -669,11 +736,11 @@ export default {
     world.add(driver);
     this._driver = driver;
 
-    // Player & Squad AI
+    // Player & Squad AI (widened west bound so Arjun can climb up onto the Howitzer Battery Terrace!)
     player.configureWorld({
       heightAt: H,
       obstacles,
-      bounds: { minX: -22, maxX: 18, minZ: -130, maxZ: 144 },
+      bounds: { minX: -32, maxX: 18, minZ: -130, maxZ: 144 },
       maxHealth: 100,
       magSize: 20,
       reserve: 80,
@@ -684,9 +751,38 @@ export default {
     player.reset({ x: roadCenterX(136) + 3.8, z: 136, yaw: 0.08 });
     player.smokeGrenades = 3;
 
-    // Wire RL-1 Rocket Launcher firing hook straight into HelicopterFeature!
+    // 2 Sculpted Enemy Field Howitzers overlooking NH-1D on West Battery Terrace!
+    this._howitzers = BATTERY_ZS.map((bz, idx) => {
+      const hx = roadCenterX(bz) - 18.0;
+      const hy = H(hx, bz);
+      const mesh = createHowitzerGun();
+      mesh.position.set(hx, hy, bz);
+      mesh.rotation.y = Math.PI * 0.44; // Aimed east-southeast across NH-1D highway!
+      world.add(mesh);
+      world.add(placeOnTerrain(createAsset('sandbagWall', 5, 2), H, hx + 2.4, bz, Math.PI * 0.5));
+      world.add(placeOnTerrain(createAsset('crate'), H, hx - 1.6, bz + 1.8, 0.3));
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(1.9, 2.35, 28),
+        new THREE.MeshBasicMaterial({ color: 0xff5a36, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(hx, hy + 0.16, bz);
+      world.add(ring);
+      return {
+        id: `howitzer-${idx}`,
+        mesh,
+        ring,
+        pos: new THREE.Vector3(hx, hy, bz),
+        alive: true,
+        fireCd: 2.2 + idx * 2.1,
+        flashTimer: 0,
+        chargeProg: 0,
+      };
+    });
+
+    // Wire RL-1 Rocket Launcher firing & ground-splash damage (hits Gunship AND Howitzers!)
     player.onRocketFire = (origin, dir, wep) => {
-      if (this.heli) this.heli.spawnRocket(origin, dir, wep.damage || 115);
+      if (this.heli) this.heli.spawnRocket(origin, dir, wep.damage || 160);
     };
 
     const coverNodes = combat.autoCoverFromObstacles(obstacles, 1);
@@ -706,7 +802,10 @@ export default {
     physics.configure({
       heightAt: H,
       obstacles,
-      onExplosion: (pos, radius, dmg) => combat.applyExplosionDamage(pos, radius, dmg, player),
+      onExplosion: (pos, radius, dmg) => {
+        combat.applyExplosionDamage(pos, radius, dmg, player);
+        this._checkHowitzerSplash(pos, radius + 2.5, ctx);
+      },
     });
 
     combat.configure({
@@ -751,6 +850,10 @@ export default {
     this.carry = new CarryFeature(world, player, input, hud, audio);
     this.briefingMap = new BriefingMap(featureHud, input, audio);
     this.heli = new HelicopterFeature(featureHud, world, player, audio, ballistics);
+    this.heli.onRocketImpact = (pos, radius) => {
+      this._checkHowitzerSplash(pos, radius, ctx);
+      combat.applyExplosionDamage(pos, radius * 0.85, 110, player);
+    };
 
     // Checkpoints
     checkpoints.add({ id: 'cp-convoy-start', label: 'NH-1D Staging Post', x: roadCenterX(128), z: 128, heightAt: H, isStart: true });
@@ -765,6 +868,8 @@ export default {
     this.rlPickedUp = false;
     this.heliSpawned = false;
     this.heliDestroyed = false;
+    this.artyRevealed = false;
+    this.artyCleared = false;
     this.bandageShoutPlayed = false;
     this.barrageTimer = 7.0;
     this.coverShoutCd = 0;
@@ -932,6 +1037,94 @@ export default {
     );
   },
 
+  _checkHowitzerSplash(pos, radius, ctx) {
+    if (!this._howitzers) return;
+    for (const hz of this._howitzers) {
+      if (!hz.alive) continue;
+      if (Math.hypot(hz.pos.x - pos.x, hz.pos.z - pos.z) <= radius) {
+        this._destroyHowitzer(hz, ctx);
+      }
+    }
+  },
+
+  _destroyHowitzer(hz, ctx) {
+    if (!hz.alive) return;
+    hz.alive = false;
+    hz.ring.visible = false;
+    hz.mesh.userData.barrelPivot.rotation.x = 0.55; // Broken drooping barrel!
+    hz.mesh.rotation.z = 0.24;
+    ctx.audio.play('heliCrash');
+    ctx.combat.spawnExplosion(hz.pos.x, hz.pos.y + 1.1, hz.pos.z);
+    ctx.combat.addSmokeWisp(new THREE.Vector3(hz.pos.x, hz.pos.y + 1.8, hz.pos.z));
+    if (ctx.decals) ctx.decals.stampCrater(hz.pos.x, hz.pos.z, 2.2);
+    ctx.player.screenShake = Math.max(ctx.player.screenShake || 0, 0.7);
+    if (ctx.stats) ctx.stats.kills += 1;
+
+    const left = this._howitzers.filter((h) => h.alive).length;
+    if (left > 0) {
+      ctx.hud.showToast(`Howitzer destroyed! ${left} remaining on the West Ridge!`, 3.0);
+    } else if (!this.artyCleared) {
+      this.artyCleared = true;
+      this.artillery.clearShells();
+      this.phase = 'push';
+      ctx.audio.play('checkpoint');
+      ctx.hud.queueSubtitle(
+        'Imran (Radio)',
+        '[STATIC] Both howitzers neutralized! No more shells on the highway — push into Dras Camp!',
+        4.2
+      );
+      ctx.hud.showToast('BATTERY SILENCED! Escort the convoy safely into Dras Camp!', 4.2);
+    }
+  },
+
+  _playArtyRevealCutscene(ctx) {
+    if (this.artyRevealed || this.artyCleared) {
+      this.phase = 'push';
+      return;
+    }
+    this.artyRevealed = true;
+    const h0 = this._howitzers[0];
+    const h1 = this._howitzers[1];
+    ctx.cutscene.play(
+      [
+        {
+          duration: 4.4,
+          fov: 44,
+          fromPos: new THREE.Vector3(roadCenterX(-78) + 8.5, h0.pos.y + 2.8, -74),
+          toPos: new THREE.Vector3(roadCenterX(-84) + 5.2, h0.pos.y + 2.4, -82),
+          fromLook: new THREE.Vector3(h0.pos.x, h0.pos.y + 1.5, h0.pos.z),
+          toLook: new THREE.Vector3(h1.pos.x, h1.pos.y + 1.4, h1.pos.z),
+          speaker: 'Havildar Thapa',
+          text: 'Look above Culvert Four! Those are the two howitzers shelling our highway! Silence them before we roll into Dras!',
+          onStart: () => {
+            ctx.audio.play('explosion');
+            if (h0.alive) h0.flashTimer = 0.25;
+          },
+          onUpdate: () => {
+            if (h0.mesh.userData.flash) h0.mesh.userData.flash.material.opacity = Math.max(0, h0.flashTimer * 3.5);
+          },
+        },
+        {
+          duration: 3.8,
+          fov: 48,
+          fromPos: new THREE.Vector3(roadCenterX(-76) + 7.0, h0.pos.y + 3.2, -72),
+          toPos: new THREE.Vector3(roadCenterX(-84) + 9.0, h0.pos.y + 4.4, -86),
+          fromLook: new THREE.Vector3(h0.pos.x, h0.pos.y + 1.2, -85),
+          toLook: new THREE.Vector3(h1.pos.x, h1.pos.y + 1.2, h1.pos.z),
+          speaker: 'Lt. Sameer Rao',
+          text: 'Blast both guns with the RL-1 launcher — or push up the rock ramp and blow them with charges!',
+        },
+      ],
+      {
+        onComplete: () => {
+          this.phase = 'arty';
+          ctx.hud.showToast('Destroy both Howitzers [RL-1 / Grenade / hold E charge]!', 4.2);
+          ctx.input.requestPointerLock();
+        },
+      }
+    );
+  },
+
   _spawnEnemyGunship(ctx) {
     if (this.heliSpawned || !this.heli) return;
     this.heliSpawned = true;
@@ -949,11 +1142,10 @@ export default {
       },
       onDestroyed: () => {
         this.heliDestroyed = true;
-        this.phase = 'push';
         ctx.audio.play('checkpoint');
         ctx.hud.queueSubtitle('Imran (Radio)', '[STATIC] Gunship is going down! Clear the east rail — move, move!', 3.2);
         ctx.hud.queueSubtitle('Havildar Thapa', 'Nice shot, Arjun! Sky is clear — get the trucks into Dras!', 4.0);
-        ctx.hud.showToast('GUNSHIP DESTROYED! Escort the convoy to Dras Camp!', 4.2);
+        this._playArtyRevealCutscene(ctx);
       },
     });
   },
@@ -1150,8 +1342,8 @@ export default {
       this.heli.update(dt, { isSheltered: sh.hard, inSmoke });
     }
 
-    // Rolling whistling artillery barrages
-    if (this.phase === 'escort' || this.phase === 'rescue' || this.phase === 'push') {
+    // Rolling whistling artillery barrages (STOP completely once both howitzers are neutralized!)
+    if (!this.artyCleared && (this.phase === 'escort' || this.phase === 'rescue' || this.phase === 'arty')) {
       this.barrageTimer -= dt;
       this.coverShoutCd = Math.max(0, this.coverShoutCd - dt);
       if (this.barrageTimer <= 0 && player.position.z < 112 && player.position.z > -108) {
@@ -1175,7 +1367,47 @@ export default {
       }
     }
 
+    // Update live Enemy Howitzers (firing flashes, pulsing rings, recoil)
+    if (this._howitzers) {
+      for (const hz of this._howitzers) {
+        if (!hz.alive) continue;
+        hz.ring.scale.setScalar(1 + Math.sin(this.time * 4.5) * 0.08);
+        if (hz.flashTimer > 0) {
+          hz.flashTimer -= dt;
+          hz.mesh.userData.flash.material.opacity = Math.max(0, hz.flashTimer * 4.5);
+          hz.mesh.userData.barrelPivot.position.z = 0.35 - Math.max(0, hz.flashTimer) * 1.4;
+        } else {
+          hz.mesh.userData.flash.material.opacity = 0;
+          hz.mesh.userData.barrelPivot.position.z = 0.35;
+        }
+        hz.fireCd -= dt;
+        if (!this.artyCleared && hz.fireCd <= 0 && !cutscene.active && player.position.z < 110) {
+          hz.fireCd = 5.2 + Math.random() * 2.5;
+          hz.flashTimer = 0.22;
+          if (Math.abs(player.position.z - hz.pos.z) < 95) ctx.audio.play('explosion');
+        }
+      }
+    }
+
     let prompt = '';
+    // Hold [E] satchel charge directly beside either Howitzer!
+    if (this._howitzers && !prompt) {
+      for (const hz of this._howitzers) {
+        if (!hz.alive) continue;
+        if (Math.hypot(player.position.x - hz.pos.x, player.position.z - hz.pos.z) < 4.2) {
+          if (input.isDown('KeyE')) {
+            hz.chargeProg = Math.min(1, hz.chargeProg + dt / 1.5);
+            prompt = `Planting charge on Howitzer… ${Math.round(hz.chargeProg * 100)}% (Hold [E])`;
+            if (hz.chargeProg >= 1) this._destroyHowitzer(hz, ctx);
+          } else {
+            hz.chargeProg = Math.max(0, hz.chargeProg - dt * 0.3);
+            prompt = '[E] Hold (1.5s) to blow Howitzer (or blast with RL-1 [4] / Grenade!)';
+          }
+          break;
+        }
+      }
+    }
+
     // RL-1 Rocket Launcher pickup / refill crates inside Culvert 3 & 4!
     for (const cr of this._rlCrates) {
       if (Math.hypot(player.position.x - cr.pos.x, player.position.z - cr.pos.z) < 3.2) {
@@ -1267,6 +1499,15 @@ export default {
           : 'Grab the RL-1 Rocket Launcher [E] inside Culvert 3 to shoot down the Gunship!',
         this.heli ? `GUNSHIP: ${Math.max(0, Math.round((this.heli.hp / this.heli.maxHp) * 100))}%` : ''
       );
+    } else if (this.phase === 'arty') {
+      const aliveHz = this._howitzers ? this._howitzers.filter((h) => h.alive) : [];
+      if (aliveHz.length > 0) {
+        compass.setObjective({ label: 'HOWITZER', x: aliveHz[0].pos.x, z: aliveHz[0].pos.z });
+      }
+      hud.setObjective(
+        'Neutralize BOTH enemy howitzers above Culvert 4 (RL-1 [4], Grenades, or hold [E] charge)!',
+        `HOWITZERS: ${aliveHz.length} / 2`
+      );
     } else if (this.phase === 'push') {
       compass.setObjective({ label: 'DRAS CAMP GATE', x: roadCenterX(-118), z: -118 });
       const distGoal = Math.max(0, Math.round(player.position.z - -118));
@@ -1294,6 +1535,8 @@ export default {
       rlPickedUp: this.rlPickedUp,
       heliSpawned: this.heliSpawned,
       heliDestroyed: this.heliDestroyed,
+      artyRevealed: this.artyRevealed,
+      artyCleared: this.artyCleared,
       convoyIntegrity: this._convoyIntegrity,
       truckZs: this._trucks ? this._trucks.map((t) => t.z) : null,
     };
@@ -1308,6 +1551,8 @@ export default {
     this.rlPickedUp = !!data.rlPickedUp;
     this.heliSpawned = !!data.heliSpawned;
     this.heliDestroyed = !!data.heliDestroyed;
+    this.artyRevealed = !!data.artyRevealed;
+    this.artyCleared = !!data.artyCleared;
     this._convoyIntegrity = data.convoyIntegrity ?? 100;
     if (Array.isArray(data.truckZs) && this._trucks) {
       this._trucks.forEach((t, i) => {
@@ -1353,6 +1598,7 @@ export default {
     this._trucks = [];
     this._culverts = [];
     this._rlCrates = [];
+    this._howitzers = [];
     this._snow = null;
     this._joseph = null;
     this._rao = null;

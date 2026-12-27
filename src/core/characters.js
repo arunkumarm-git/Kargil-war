@@ -226,12 +226,18 @@ export function createTacticalSoldier(who = 'arjun', weaponId = 'insas') {
   if (isDriver) rifle.visible = false;
   torso.add(rifle);
 
-  // Shoulder-fired RL-1 rocket launcher tube (shown when equipped / pose === 'shoulderLauncher')
-  const launcher = grp(torso, 0.24, 0.56, 0.14);
-  cyl(launcher, 0.058, 1.18, smat(0x3b4432, 0.65, 0.35), 0, 0, 0, 0.058, 10).rotation.x = Math.PI / 2;
-  cyl(launcher, 0.072, 0.18, smat(0x222520, 0.5, 0.6), 0, 0, 0.56, 0.058, 10).rotation.x = Math.PI / 2; // warhead cone collar
-  cyl(launcher, 0.078, 0.14, smat(0x1f221f, 0.5, 0.6), 0, 0, -0.58, 0.062, 10).rotation.x = Math.PI / 2; // rear venturi
-  box(launcher, 0.05, 0.14, 0.08, 0x1a1c1a, 0, -0.1, 0.15); // grip
+  // Shoulder-fired RL-1 rocket launcher tube (large, unmistakable, bright warhead cone + optic!)
+  const launcher = grp(torso, 0.24, 0.56, 0.18);
+  cyl(launcher, 0.072, 1.38, smat(0x47523a, 0.62, 0.32), 0, 0, 0.05, 0.072, 10).rotation.x = Math.PI / 2;
+  cyl(launcher, 0.088, 0.22, smat(0x1f221f, 0.5, 0.65), 0, 0, 0.64, 0.072, 10).rotation.x = Math.PI / 2; // front collar
+  // Iconic protruding anti-armor warhead cone in matte rust-orange so it pops clearly on shoulder!
+  cyl(launcher, 0.082, 0.28, smat(0xc95a2a, 0.48, 0.22), 0, 0, 0.86, 0.022, 10).rotation.x = Math.PI / 2;
+  cyl(launcher, 0.092, 0.18, smat(0x1d201d, 0.5, 0.6), 0, 0, -0.66, 0.074, 10).rotation.x = Math.PI / 2; // rear venturi flare
+  box(launcher, 0.055, 0.16, 0.09, 0x1a1c1a, 0, -0.11, 0.18); // pistol grip
+  box(launcher, 0.06, 0.11, 0.22, 0x222628, -0.09, 0.08, 0.2); // side optical sight
+  const launcherMuzzle = new THREE.Object3D();
+  launcherMuzzle.position.set(0, 0, 1.0);
+  launcher.add(launcherMuzzle);
   launcher.visible = false;
   const muzzlePoint = rifle.userData.muzzlePoint;
 
@@ -242,7 +248,7 @@ export function createTacticalSoldier(who = 'arjun', weaponId = 'insas') {
     handset.visible = false;
   }
 
-  root.userData.parts = { hip, torso, head, helmet, armL, armR, legL, legR, rifle, launcher, pack, radioBeacon, handset };
+  root.userData.parts = { hip, torso, head, helmet, armL, armR, legL, legR, rifle, launcher, launcherMuzzle, pack, radioBeacon, handset };
   root.userData.muzzlePoint = muzzlePoint;
   root.userData.helmetColor = helmetCol;
   root.userData.isEnemy = isEnemy;

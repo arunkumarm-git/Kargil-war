@@ -648,8 +648,9 @@ export class PlayerController {
     this.mesh.rotation.set(0, this.bodyYaw, 0);
 
     if (this.throwAnimTimer > 0) this.throwAnimTimer -= dt;
+    const isRocket = !!this.getActiveWeapon().isRocket;
     let pose = 'idle';
-    if (this.getActiveWeapon().isRocket && !this.prone && !this.throwAnimTimer) pose = 'shoulderLauncher';
+    if (isRocket && !this.prone) pose = 'shoulderLauncher';
     else if (this.throwAnimTimer > 0) pose = 'throw';
     else if (this.reloading) pose = 'reload';
     else if (this.prone) pose = isMoving ? 'proneCrawl' : 'prone';
@@ -675,6 +676,12 @@ export class PlayerController {
       this.stepTimer = 0.1;
     }
     this.mesh.userData.setPose(pose, this.walkCycle, dt);
+    // Hard-enforce weapon visibility every frame so RL-1 Launcher ALWAYS replaces rifle on shoulder!
+    const parts = this.mesh.userData.parts;
+    if (parts?.launcher) {
+      parts.launcher.visible = isRocket;
+      if (parts.rifle) parts.rifle.visible = !isRocket;
+    }
 
     const targetNoise = !isMoving ? 0.05 : this.prone ? 0.09 : this.crouching ? 0.18 : this.sprinting ? 0.92 : 0.48;
     this.noiseLevel += (targetNoise - this.noiseLevel) * Math.min(1, dt * 6);
@@ -773,7 +780,8 @@ export class PlayerController {
 
     if (wep.isRocket) {
       const ray = this.getAimRay();
-      this.mesh.userData.muzzlePoint.getWorldPosition(this._muzzleWorld);
+      const originNode = this.mesh.userData.parts?.launcherMuzzle || this.mesh.userData.muzzlePoint;
+      originNode.getWorldPosition(this._muzzleWorld);
       if (this.onRocketFire) this.onRocketFire(this._muzzleWorld.clone(), ray.direction.clone(), wep);
       return;
     }

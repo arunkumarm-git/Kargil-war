@@ -141,6 +141,11 @@ LINES = [
     ("Lt. Sameer Rao", "Rocket away — direct hit! Keep tracking it!"),
     ("Imran (Radio)", "[STATIC] Gunship is going down! Clear the east rail — move, move!"),
     ("Havildar Thapa", "Nice shot, Arjun! Sky is clear — get the trucks into Dras!"),
+
+    # Chapter 2 — Neutralize the Enemy Howitzer Artillery Battery
+    ("Havildar Thapa", "Look above Culvert Four! Those are the two howitzers shelling our highway! Silence them before we roll into Dras!"),
+    ("Lt. Sameer Rao", "Blast both guns with the RL-1 launcher — or push up the rock ramp and blow them with charges!"),
+    ("Imran (Radio)", "[STATIC] Both howitzers neutralized! No more shells on the highway — push into Dras Camp!"),
 ]
 
 
