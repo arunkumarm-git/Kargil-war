@@ -401,6 +401,23 @@ export class AudioSystem {
         this._tone(1180, 220, 0.12, 0.1, 'square');
         this._noise(1.9, 1800, 0.12, 0.4, 'bandpass');
         break;
+      case 'waveHorn':
+        // Distant low brass counterattack alert horn across the saddle
+        this._tone(110, 92, 0.85, 0.2, 'sawtooth');
+        this._tone(164, 138, 0.72, 0.11, 'triangle', 0.08);
+        break;
+      case 'penWrite':
+        // Soft ink-nib scratch across ruled paper
+        this._noise(0.11, 3100, 0.055, 2.8, 'bandpass');
+        this._noise(0.14, 2450, 0.045, 2.4, 'bandpass');
+        break;
+      case 'memorialChord':
+        // Warm, slow, quiet tribute chord (D-A-D-F# gentle sine pad)
+        this._tone(146.83, 146.83, 3.6, 0.065, 'sine', 0.0);
+        this._tone(220.0, 220.0, 3.4, 0.05, 'sine', 0.12);
+        this._tone(293.66, 293.66, 3.2, 0.042, 'sine', 0.28);
+        this._tone(369.99, 369.99, 2.9, 0.032, 'sine', 0.45);
+        break;
       default:
         break;
     }

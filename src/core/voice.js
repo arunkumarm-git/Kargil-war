@@ -11,6 +11,7 @@ const SPEAKER_PROFILES = {
   'sepoy arjun singh': { pitch: 0.94, rate: 1.0, preferMale: true, lang: 'en-US' },
   'naik joseph': { pitch: 0.9, rate: 0.96, preferMale: true, lang: 'en-AU' },
   'convoy driver': { pitch: 0.92, rate: 1.02, preferMale: true, lang: 'en-IE' },
+  'priya (note)': { pitch: 1.02, rate: 0.94, preferMale: false, lang: 'en-US' },
 };
 
 const FEMALE_VOICE_RE =

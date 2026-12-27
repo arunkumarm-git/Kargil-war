@@ -295,6 +295,16 @@ export class HudSystem {
     if (active) this.els.aiTagsLayer.innerHTML = '';
   }
 
+  setPeacefulMode(flag) {
+    this.els.gameplayHud.classList.toggle('is-peaceful', !!flag);
+    if (flag) {
+      this.els.aiTagsLayer.innerHTML = '';
+      this.els.crosshair.classList.add('hidden');
+    } else {
+      this.els.crosshair.classList.remove('hidden');
+    }
+  }
+
   setCrosshairVisible(visible) {
     this.els.crosshair.classList.toggle('hidden', !visible);
   }

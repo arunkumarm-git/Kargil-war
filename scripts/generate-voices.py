@@ -66,6 +66,13 @@ VOICE_CAST = {
         "pitch": "-2Hz",
         "fallback_voice": "en-IE-ConnorNeural",
     },
+    # Female voice ONLY for Arjun's sister Priya reading her note in the Epilogue
+    "priya (note)": {
+        "voice": "en-US-AriaNeural",
+        "rate": "-6%",
+        "pitch": "+0Hz",
+        "fallback_voice": "en-US-JennyNeural",
+    },
 }
 
 # Exact dialogue lines (speaker, text) across Ch 0, Ch 1, chapter-manager, and squad-ai.
@@ -190,6 +197,24 @@ LINES = [
     ("Lt. Sameer Rao", "Imran? Copy, Imran! You are breaking up — respond!"),
     ("Havildar Thapa", "Try the lower relay… Imran?"),
     ("Sepoy Arjun Singh", "…Only static."),
+
+    # Chapter 6 — Point 4875 (July 1999, Wave Defence, Limited Supplies, Thapa's Notebook)
+    ("Lt. Sameer Rao", "We are short three men and running on fumes. Battalion needs Point 4875 before dawn."),
+    ("Havildar Thapa", "Three supply crates on the ridge — no more coming up. Count every round, Arjun."),
+    ("Havildar Thapa", "First wave climbing the saddle! Hold the sandbag line!"),
+    ("Havildar Thapa", "Breathe. Ten seconds — grab what you need from the crates."),
+    ("Lt. Sameer Rao", "Heavy push from the north! Drop the radio caller before he flares!"),
+    ("Havildar Thapa", "Final wave — everything we have left!"),
+    ("Havildar Thapa", "More coming up the lower trail. You and Rao take the crest — I will hold the gun here."),
+    ("Sepoy Arjun Singh", "Havildar sahib — come with us!"),
+    ("Havildar Thapa", "Go. Somebody has to keep this saddle shut."),
+    ("Lt. Sameer Rao", "Point 4875 is ours! Watch our backs on the descent!"),
+    ("Havildar Thapa", "Here, Arjun… my notebook of names. Keep it going. Don't let any of them become just a number."),
+
+    # Epilogue — 26 July 1999 (Home, Plate of Sweets, Thapa's Notebook, Memorial)
+    ("Priya (Note)", "Welcome home, Arjun. The wedding finished two days ago — I saved you a plate of sweets on the veranda."),
+    ("Sepoy Arjun Singh", "I promised I would be home for the wedding. At least I brought their names back."),
+    ("Sepoy Arjun Singh", "Rest easy, Imran. Rest easy, Havildar sahib."),
 ]
 
 

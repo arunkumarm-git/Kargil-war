@@ -1,0 +1,319 @@
+/* Reusable Wave Defence & Limited Supplies Feature (Ch 6: Point 4875).
+   - Spawns escalating counterattack waves via combat.spawnEnemy() and alerts them to the holdout line.
+   - Places finite single-use supply crates ([E]) with NO infinite respawns.
+   - Tracks inter-wave breather countdown, perimeter warning, and checkpoint snapshots. */
+import { THREE } from '../core/three-global.js';
+import { createAsset, placeOnTerrain } from '../core/model-loader.js';
+
+export class WaveDefenseFeature {
+  constructor(mountEl, world, player, combat, input, hud, audio) {
+    this.mountEl = mountEl;
+    this.world = world;
+    this.player = player;
+    this.combat = combat;
+    this.input = input;
+    this.hud = hud;
+    this.audio = audio;
+
+    this.waves = [];
+    this.crates = [];
+    this.heightAt = () => 0;
+    this.perimeter = null; // { x, z, radius }
+    this.onWaveStart = null;
+    this.onWaveClear = null;
+    this.onAllWavesClear = null;
+    this.onCrateUsed = null;
+
+    this.enabled = false;
+    this.waveIndex = -1; // -1 not started, 0..N-1 active/breather, N finished
+    this.waveActive = false;
+    this.allDone = false;
+    this.breatherTimer = 0;
+    this.activeEnemies = [];
+    this._waveTotal = 0;
+    this._crateObjs = [];
+    this._time = 0;
+    this._warnCooldown = 0;
+
+    this._buildDom();
+  }
+
+  _buildDom() {
+    this.el = document.createElement('div');
+    this.el.id = 'wave-hud';
+    this.el.className = 'hidden';
+    this.el.innerHTML = `
+      <div class="wave-row">
+        <span id="wave-lbl">WAVE 1 / 3</span>
+        <span id="wave-state">HOLD</span>
+      </div>
+      <div class="wave-bar"><div id="wave-fill"></div></div>
+      <div class="wave-sub">
+        <span id="wave-rem">HOSTILES: 0</span>
+        <span id="wave-crates">CRATES: 0</span>
+      </div>
+    `;
+    this.mountEl.appendChild(this.el);
+    this.lblEl = this.el.querySelector('#wave-lbl');
+    this.stateEl = this.el.querySelector('#wave-state');
+    this.fillEl = this.el.querySelector('#wave-fill');
+    this.remEl = this.el.querySelector('#wave-rem');
+    this.cratesEl = this.el.querySelector('#wave-crates');
+  }
+
+  configure({
+    waves = [],
+    crates = [],
+    heightAt = () => 0,
+    perimeter = null,
+    onWaveStart = null,
+    onWaveClear = null,
+    onAllWavesClear = null,
+    onCrateUsed = null,
+  }) {
+    this.waves = waves;
+    this.crates = crates.map((c, idx) => ({ ...c, id: c.id || `crate-${idx}`, used: false }));
+    this.heightAt = heightAt;
+    this.perimeter = perimeter;
+    this.onWaveStart = onWaveStart;
+    this.onWaveClear = onWaveClear;
+    this.onAllWavesClear = onAllWavesClear;
+    this.onCrateUsed = onCrateUsed;
+
+    this._clearCrateMeshes();
+    for (const c of this.crates) {
+      const y = this.heightAt(c.x, c.z);
+      const mesh = placeOnTerrain(createAsset('crate'), this.heightAt, c.x, c.z, c.ry || 0);
+      this.world.add(mesh);
+
+      const bandMat = new THREE.MeshBasicMaterial({
+        color: c.medic ? 0xdc4a40 : c.frag ? 0xf59d38 : 0x7bc2e8,
+        side: THREE.DoubleSide,
+      });
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.95), bandMat);
+      band.position.set(c.x, y + 0.56, c.z);
+      this.world.add(band);
+
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(1.15, 1.38, 24).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({
+          color: c.medic ? 0xff6b62 : c.frag ? 0xffb84d : 0x85d3ff,
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      ring.position.set(c.x, y + 0.12, c.z);
+      this.world.add(ring);
+
+      this._crateObjs.push({ id: c.id, mesh, band, ring });
+    }
+    this._refreshCrateVisuals();
+  }
+
+  _clearCrateMeshes() {
+    for (const obj of this._crateObjs) {
+      this.world.remove(obj.mesh, obj.band, obj.ring);
+      obj.band.geometry.dispose();
+      obj.band.material.dispose();
+      obj.ring.geometry.dispose();
+      obj.ring.material.dispose();
+    }
+    this._crateObjs = [];
+  }
+
+  _refreshCrateVisuals() {
+    for (const c of this.crates) {
+      const obj = this._crateObjs.find((o) => o.id === c.id);
+      if (!obj) continue;
+      obj.ring.visible = !c.used;
+      obj.band.material.color.setHex(
+        c.used ? 0x3b3834 : c.medic ? 0xdc4a40 : c.frag ? 0xf59d38 : 0x7bc2e8
+      );
+    }
+  }
+
+  setEnabled(flag) {
+    this.enabled = !!flag;
+    this.el.classList.toggle('hidden', !this.enabled);
+  }
+
+  start() {
+    this.waveIndex = -1;
+    this.waveActive = false;
+    this.allDone = false;
+    this.breatherTimer = 0;
+    this.activeEnemies = [];
+    this.setEnabled(true);
+    this._launchNextWave();
+  }
+
+  _launchNextWave() {
+    this.waveIndex += 1;
+    if (this.waveIndex >= this.waves.length) {
+      this.waveActive = false;
+      this.allDone = true;
+      this.lblEl.textContent = 'SADDLE HELD';
+      this.stateEl.textContent = 'PUSH';
+      this.fillEl.style.width = '100%';
+      this.remEl.textContent = 'HOSTILES: 0';
+      if (this.onAllWavesClear) this.onAllWavesClear();
+      return;
+    }
+
+    const w = this.waves[this.waveIndex];
+    this.waveActive = true;
+    this.activeEnemies = [];
+    this._waveTotal = w.enemies.length;
+    if (this.audio) this.audio.play('waveHorn');
+
+    w.enemies.forEach((spec, idx) => {
+      const e = this.combat.spawnEnemy({
+        id: `w${this.waveIndex + 1}-e${idx + 1}`,
+        role: spec.role || 'rifleman',
+        x: spec.x,
+        z: spec.z,
+        range: spec.range || 115,
+      });
+      this.activeEnemies.push(e);
+    });
+
+    // Alert newly spawned hostiles straight toward Arjun's defensive line
+    this.combat.alertInRadius(this.player.position, 180, this.player.position);
+    if (this.onWaveStart) this.onWaveStart(this.waveIndex, w);
+  }
+
+  remainingCrates() {
+    return this.crates.filter((c) => !c.used).length;
+  }
+
+  _updateCrates() {
+    let prompt = '';
+    const px = this.player.position.x;
+    const pz = this.player.position.z;
+    for (const c of this.crates) {
+      const obj = this._crateObjs.find((o) => o.id === c.id);
+      if (obj && !c.used) {
+        const pulse = 1 + Math.sin(this._time * 3.8 + c.x) * 0.06;
+        obj.ring.scale.set(pulse, pulse, 1);
+      }
+      if (c.used) continue;
+      if (Math.hypot(px - c.x, pz - c.z) <= 3.1) {
+        prompt = `[E] Open Supply Crate — ${c.label || 'Supplies'} (single use)`;
+        if (this.input.consumeJustPressed('KeyE')) {
+          c.used = true;
+          this._refreshCrateVisuals();
+          if (c.ammo) this.player.addAmmo(c.ammo);
+          if (c.frag) this.player.grenades = Math.min(this.player.maxGrenades + 2, this.player.grenades + c.frag);
+          if (c.smoke) this.player.smokeGrenades = Math.min(this.player.maxSmokeGrenades + 2, this.player.smokeGrenades + c.smoke);
+          if (this.audio) this.audio.play('pickup');
+          this.hud.showToast(`Restocked: ${c.label} (${this.remainingCrates()} crates left)`, 2.8);
+          if (this.onCrateUsed) this.onCrateUsed(c);
+          prompt = '';
+        }
+        break;
+      }
+    }
+    return prompt;
+  }
+
+  update(dt) {
+    this._time += dt;
+    if (!this.enabled) return '';
+
+    const cratePrompt = this._updateCrates();
+    this.cratesEl.textContent = `CRATES: ${this.remainingCrates()}`;
+
+    if (this.allDone) return cratePrompt;
+
+    // Gentle perimeter reminder if player drifts far off the saddle during active wave
+    if (this.waveActive && this.perimeter) {
+      this._warnCooldown = Math.max(0, this._warnCooldown - dt);
+      const dist = Math.hypot(this.player.position.x - this.perimeter.x, this.player.position.z - this.perimeter.z);
+      if (dist > this.perimeter.radius && this._warnCooldown <= 0) {
+        this._warnCooldown = 4.5;
+        this.hud.showToast('Hold the sandbag line on the saddle!', 2.2);
+      }
+    }
+
+    if (this.waveActive) {
+      const alive = this.activeEnemies.filter((e) => e.alive).length;
+      const w = this.waves[this.waveIndex];
+      this.lblEl.textContent = `WAVE ${this.waveIndex + 1} / ${this.waves.length}`;
+      this.stateEl.textContent = w?.label || 'HOLD';
+      this.remEl.textContent = `HOSTILES: ${alive}`;
+      const pct = this._waveTotal > 0 ? Math.max(0, Math.min(100, (alive / this._waveTotal) * 100)) : 0;
+      this.fillEl.style.width = `${pct}%`;
+      this.fillEl.style.background = '#e99a4d';
+
+      if (alive === 0) {
+        this.waveActive = false;
+        const clearedIdx = this.waveIndex;
+        if (clearedIdx >= this.waves.length - 1) {
+          this.allDone = true;
+          this.lblEl.textContent = 'SADDLE HELD';
+          this.stateEl.textContent = 'CLEAR';
+          this.fillEl.style.width = '100%';
+          this.remEl.textContent = 'HOSTILES: 0';
+          if (this.onWaveClear) this.onWaveClear(clearedIdx, true);
+          if (this.onAllWavesClear) this.onAllWavesClear();
+        } else {
+          this.breatherTimer = w?.breather ?? 10;
+          if (this.onWaveClear) this.onWaveClear(clearedIdx, false);
+        }
+      }
+    } else if (this.breatherTimer > 0) {
+      this.breatherTimer = Math.max(0, this.breatherTimer - dt);
+      const sec = Math.ceil(this.breatherTimer);
+      this.lblEl.textContent = `NEXT WAVE: ${sec}s`;
+      this.stateEl.textContent = 'RESUPPLY';
+      this.remEl.textContent = 'OPEN CRATES [E]';
+      this.fillEl.style.width = `${Math.min(100, (this.breatherTimer / 10) * 100)}%`;
+      this.fillEl.style.background = '#87cc8d';
+      if (this.breatherTimer <= 0) {
+        this._launchNextWave();
+      }
+    }
+
+    return cratePrompt;
+  }
+
+  getCheckpointData() {
+    return {
+      waveIndex: this.waveIndex,
+      waveActive: this.waveActive,
+      allDone: this.allDone,
+      usedCrates: this.crates.filter((c) => c.used).map((c) => c.id),
+    };
+  }
+
+  restoreCheckpointData(data) {
+    if (!data) return;
+    const usedSet = new Set(data.usedCrates || []);
+    for (const c of this.crates) c.used = usedSet.has(c.id);
+    this._refreshCrateVisuals();
+    this.allDone = !!data.allDone;
+    this.activeEnemies = [];
+    this.waveActive = false;
+    if (this.allDone) {
+      this.breatherTimer = 0;
+      this.waveIndex = this.waves.length;
+      this.lblEl.textContent = 'SADDLE HELD';
+      this.stateEl.textContent = 'PUSH';
+      this.fillEl.style.width = '100%';
+    } else {
+      // If snapshot was saved right after clearing wave N (waveActive:false), advance to N+1;
+      // if saved mid-wave or at start, replay that wave cleanly.
+      const savedIdx = data.waveIndex ?? -1;
+      this.waveIndex = data.waveActive ? Math.max(-1, savedIdx - 1) : savedIdx;
+      this.breatherTimer = 3.5;
+    }
+  }
+
+  dispose() {
+    this._clearCrateMeshes();
+    if (this.el && this.el.parentNode) this.el.parentNode.removeChild(this.el);
+    this.activeEnemies = [];
+  }
+}

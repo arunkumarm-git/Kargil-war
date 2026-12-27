@@ -230,6 +230,9 @@ export class ChapterManager {
     this.hud.clearSubtitles();
     this.hud.setPrompt('');
     this.hud.setCrosshairVisible(true);
+    this.hud.setPeacefulMode(false);
+    this.player.overrideHideMesh = false;
+    this.player.canShoot = true;
   }
 
   _createContext() {
@@ -255,6 +258,9 @@ export class ChapterManager {
       featureHud: this.hud.getFeatureContainer(),
       quality: this.engine.quality,
       completeChapter: (endingLine, historicalNote = '') => this.completeChapter(endingLine, historicalNote),
+      markChapterCompleted: (id) => this.markChapterCompleted(id),
+      openMenu: () => this.openMenu(),
+      restartChapter: () => this.restartChapter(),
       difficulty: this.progress.difficulty,
     };
   }
@@ -306,6 +312,7 @@ export class ChapterManager {
 
       chapter.init(this._createContext());
       this.decals.configure({ heightAt: this.player.heightAt });
+      this.hud.setPeacefulMode(!!chapter.isPeaceful);
 
       this.mode = 'playing';
       this.input.setEnabled(true);
@@ -373,6 +380,14 @@ export class ChapterManager {
     this.hud.showScreen('playing');
     if (this.cutscene.active) this.hud.setCutsceneMode(true);
     else this.input.requestPointerLock();
+  }
+
+  markChapterCompleted(id) {
+    if (!id) return;
+    if (!this.progress.completed.includes(id)) {
+      this.progress.completed.push(id);
+      saveProgress(this.progress);
+    }
   }
 
   completeChapter(endingLine, historicalNote = '') {
@@ -476,17 +491,26 @@ export class ChapterManager {
       this.engine.camera.lookAt(0, cy + 0.5, Z);
       this.engine.atmosphere.followTarget(new THREE.Vector3(0, cy, Z));
     } else if (this.mode === 'playing' && this.activeChapter) {
-      document.body.classList.toggle('aim-active', !this.cutscene.active);
+      const peaceful = !!this.activeChapter.isPeaceful;
+      document.body.classList.toggle('aim-active', !this.cutscene.active && !peaceful);
       this.ballistics.windX = this.engine.atmosphere.currentWindX * 0.14;
-      this.physics.step(dt);
+      if (!peaceful) this.physics.step(dt);
 
       if (this.cutscene.active) {
         this.compass.setVisible(false);
         this.cutscene.update(dt);
-        this.combat.updateEffectsOnly(dt);
+        if (!peaceful) this.combat.updateEffectsOnly(dt);
         this.hud.update(dt, this.player, this.engine.fps, false);
         this.engine.atmosphere.followTarget(this.engine.camera.position);
         this.activeChapter.update(dt, this._createContext());
+      } else if (peaceful) {
+        this.compass.setVisible(false);
+        this.hud.setCrosshairVisible(false);
+        this.player.canShoot = false;
+        if (!this.activeChapter.lockPlayer) this.player.update(dt);
+        this.engine.atmosphere.followTarget(this.player.position);
+        this.activeChapter.update(dt, this._createContext());
+        this.hud.update(dt, this.player, this.engine.fps, false);
       } else {
         this.compass.setVisible(!this.player.firstPersonEye);
         this.stats.tick(dt);

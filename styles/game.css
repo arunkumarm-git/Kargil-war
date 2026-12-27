@@ -1701,3 +1701,271 @@ kbd {
   pointer-events: none;
   z-index: 12;
 }
+
+/* Chapter 6: Wave Defence & Limited Supply HUD */
+#wave-hud {
+  position: fixed;
+  top: 170px;
+  left: 20px;
+  width: 222px;
+  padding: 8px 10px;
+  background: rgba(20, 15, 13, 0.82);
+  border: 1px solid rgba(235, 176, 98, 0.42);
+  border-radius: 6px;
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+  z-index: 12;
+}
+.wave-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #ffd898;
+}
+.wave-sub {
+  margin-top: 4px;
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: #d8d0c4;
+}
+.wave-bar {
+  margin-top: 6px;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+  overflow: hidden;
+}
+#wave-fill {
+  height: 100%;
+  width: 100%;
+  background: #e99a4d;
+  transition: width 0.16s ease;
+}
+
+/* Epilogue Peaceful Mode: hide combat chrome while keeping prompt & subtitles */
+#gameplay-hud.is-peaceful #hud-bottom-left,
+#gameplay-hud.is-peaceful #hud-bottom-right,
+#gameplay-hud.is-peaceful #crosshair,
+#gameplay-hud.is-peaceful #hit-marker,
+#gameplay-hud.is-peaceful #hit-arcs,
+#gameplay-hud.is-peaceful #lock-hint,
+#gameplay-hud.is-peaceful #damage-vignette,
+#gameplay-hud.is-peaceful #suppression-vignette,
+#gameplay-hud.is-peaceful #dizzy-vignette,
+#gameplay-hud.is-peaceful #frost-vignette {
+  display: none !important;
+}
+
+/* Epilogue: Thapa's Notebook Overlay */
+#notebook-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(16, 11, 8, 0.72);
+  backdrop-filter: blur(5px);
+  z-index: 40;
+  padding: 20px;
+}
+.nb-book {
+  width: min(560px, 92vw);
+  background: linear-gradient(175deg, #f3e6ca 0%, #e7d5af 100%);
+  color: #2b2117;
+  border: 2px solid #6e5232;
+  border-left: 16px solid #4e3722;
+  border-radius: 6px 12px 12px 6px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65), inset 0 0 28px rgba(120, 86, 46, 0.18);
+  padding: 26px 30px 24px;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+.nb-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: #7c5e3a;
+  text-transform: uppercase;
+}
+.nb-title {
+  margin: 4px 0 14px;
+  font-size: 24px;
+  font-weight: 700;
+  color: #2c2015;
+  border-bottom: 1px solid rgba(90, 62, 34, 0.35);
+  padding-bottom: 8px;
+}
+.nb-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.nb-line {
+  padding: 8px 6px;
+  border-bottom: 1px solid rgba(92, 128, 152, 0.28);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  min-height: 36px;
+  font-size: 15px;
+}
+.nb-line.is-existing {
+  color: #4f4134;
+  font-style: italic;
+}
+.nb-line.is-new {
+  color: #16182a;
+  font-weight: 700;
+  animation: nbInkIn 0.9s ease both;
+}
+.nb-line.is-blank {
+  color: rgba(80, 64, 48, 0.45);
+  font-style: italic;
+  font-size: 13px;
+}
+.nb-line .nb-note {
+  font-size: 12px;
+  color: #6b533b;
+  font-weight: 400;
+  font-style: italic;
+  text-align: right;
+}
+@keyframes nbInkIn {
+  from { opacity: 0; transform: translateY(3px); letter-spacing: 0.04em; }
+  to { opacity: 1; transform: translateY(0); letter-spacing: 0; }
+}
+.nb-actions {
+  margin-top: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.nb-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #6c5236;
+}
+.nb-btn {
+  padding: 9px 18px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #f8efd9;
+  background: #4e3722;
+  border: 1px solid #2e1e10;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.nb-btn:hover {
+  background: #63462c;
+}
+
+/* Epilogue: Quiet Memorial Screen */
+#memorial-screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 32px 24px;
+  background: radial-gradient(circle at 50% 44%, rgba(56, 36, 18, 0.86) 0%, rgba(12, 10, 9, 0.96) 72%);
+  color: #f5ead6;
+  z-index: 45;
+  overflow: hidden;
+  animation: memFadeIn 1.8s ease both;
+}
+@keyframes memFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.mem-diya {
+  width: 24px;
+  height: 36px;
+  margin-bottom: 18px;
+  border-radius: 50% 50% 50% 50% / 68% 68% 32% 32%;
+  background: radial-gradient(circle at 50% 62%, #fff8d4 0%, #ffb74a 45%, rgba(255, 118, 22, 0.15) 75%, transparent 100%);
+  box-shadow: 0 0 38px 14px rgba(255, 166, 62, 0.45);
+  animation: diyaFlicker 2.4s ease-in-out infinite alternate;
+}
+@keyframes diyaFlicker {
+  from { transform: scaleY(0.95) scaleX(0.98); opacity: 0.88; }
+  to { transform: scaleY(1.06) scaleX(1.02); opacity: 1; }
+}
+.mem-date {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.24em;
+  color: #e6ba74;
+  text-transform: uppercase;
+}
+.mem-title {
+  margin: 10px 0 14px;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: clamp(32px, 5vw, 52px);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: #fff6e6;
+}
+.mem-names {
+  margin: 12px 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 17px;
+  color: #e9d9bd;
+}
+.mem-quote {
+  max-width: 560px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: rgba(235, 224, 204, 0.8);
+  margin: 0 auto 16px;
+}
+.mem-tribute {
+  max-width: 600px;
+  padding: 12px 16px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: rgba(226, 208, 178, 0.72);
+  border-top: 1px solid rgba(230, 186, 116, 0.28);
+  border-bottom: 1px solid rgba(230, 186, 116, 0.28);
+  margin-bottom: 24px;
+}
+.mem-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.mem-motes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.mem-mote {
+  position: absolute;
+  bottom: -12px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 212, 130, 0.55);
+  animation: moteFloat linear infinite;
+}
+@keyframes moteFloat {
+  from { transform: translateY(0) translateX(0); opacity: 0; }
+  18% { opacity: 0.75; }
+  85% { opacity: 0.45; }
+  to { transform: translateY(-108vh) translateX(26px); opacity: 0; }
+}
