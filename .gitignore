@@ -1,14 +1,28 @@
 # OS / editor
 .DS_Store
 Thumbs.db
+desktop.ini
 *.log
+*.tmp
+*.bak
+*.swp
 .vscode/
 .idea/
 
-# Optional local caches
+# Environment / secrets
+.env
+.env.*
+
+# Node / web caches
 node_modules/
+dist/
+.cache/
+
+# Python (scripts/)
 __pycache__/
-*.pyc
+*.py[cod]
+.venv/
+venv/
 
 # Raw downloaded Quaternius source packs (runtime GLB/GLTF/FBX are copied into models/<category>/)
 models/Survival Pack*/
