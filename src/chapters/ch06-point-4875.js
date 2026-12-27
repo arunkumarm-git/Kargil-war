@@ -34,10 +34,14 @@ function createPoint4875HeightFn() {
       h = 26.5; // Point 4875 Crest (~16,000 ft)
     }
 
-    const onSaddle = Math.abs(x) < 20 && z > 14 && z < 44;
+    const onSaddle = Math.abs(x) < 20 && z > 16 && z < 44;
     const onRope = Math.abs(x - 12) < 5 && z > -15 && z < 17;
     const onCrest = Math.hypot(x + 11, z + 24) < 9 || Math.hypot(x - 7, z + 30) < 9 || Math.hypot(x, z + 34) < 7;
     if (!onSaddle && !onRope && !onCrest) h += Math.sin(x * 0.11 + z * 0.09) * 0.9;
+    // Rising West & East rocky flank shoulders so counterattacks crest over high ridges & draws!
+    if (Math.abs(x) > 19 && z < 36) {
+      h += Math.min(11.5, (Math.abs(x) - 19) * 0.42);
+    }
     if (z < -48) h -= (-48 - z) * 0.8;
     if (z > 76) h -= (z - 76) * 0.8;
     return h;
@@ -160,6 +164,21 @@ export default {
     // Field radio mast for atmosphere
     world.add(placeOnTerrain(createAsset('radio'), H, 3.6, 36.8, -0.4));
 
+    // Hillside boulders framing the upper approach draws (enemies descend from behind these!)
+    const ridgeRocks = [
+      [-15, 14.5, 1.8],
+      [-5.5, 13.5, 1.5],
+      [4.5, 13.0, 1.6],
+      [15.5, 14.5, 1.8],
+      [-21, 20.5, 2.0],
+      [21, 20.5, 2.0],
+    ];
+    for (const [rx, rz, rr] of ridgeRocks) {
+      const rock = placeOnTerrain(createAsset('rock', rr * 0.9), H, rx, rz, rx * 0.37);
+      world.add(rock);
+      obstacles.push({ x: rx, z: rz, r: rr * 0.9, h: rr * 1.15, y: H(rx, rz), blocksLOS: true, material: 'rock' });
+    }
+
     // 2 Final Crest Sealed Bunkers (Point 4875 Push)
     this._bunkers = [
       addSealedBunker(world, obstacles, H, -11, -24, 0.22, 'West Crest Sangar'),
@@ -206,13 +225,16 @@ export default {
     });
     combat.setDifficulty(ctx.difficulty || 'kargil');
 
-    // Crest defenders (already dug in up on Point 4875, alerted during Act IV Final Push!)
-    const c1 = combat.spawnEnemy({ id: 'p4875-c1', role: 'rifleman', x: -11, z: -21.5, range: 72 });
-    const c2 = combat.spawnEnemy({ id: 'p4875-c2', role: 'flanker', x: -8.0, z: -25.2, range: 70 });
-    const c3 = combat.spawnEnemy({ id: 'p4875-c3', role: 'gunner', x: 7, z: -27.5, range: 78 });
-    const c4 = combat.spawnEnemy({ id: 'p4875-c4', role: 'caller', x: 4.5, z: -31.8, range: 74 });
-    const c5 = combat.spawnEnemy({ id: 'p4875-c5', role: 'rifleman', x: 10.2, z: -31.5, range: 72 });
+    // Crest defenders (ignoreGlobalAlert keeps them holding Point 4875 until Act IV Final Push!)
+    const c1 = combat.spawnEnemy({ id: 'p4875-c1', role: 'rifleman', x: -11, z: -21.5, range: 50 });
+    const c2 = combat.spawnEnemy({ id: 'p4875-c2', role: 'flanker', x: -8.0, z: -25.2, range: 50 });
+    const c3 = combat.spawnEnemy({ id: 'p4875-c3', role: 'gunner', x: 7, z: -27.5, range: 52 });
+    const c4 = combat.spawnEnemy({ id: 'p4875-c4', role: 'caller', x: 4.5, z: -31.8, range: 50 });
+    const c5 = combat.spawnEnemy({ id: 'p4875-c5', role: 'rifleman', x: 10.2, z: -31.5, range: 50 });
     this._crestGroups = [[c1, c2], [c3, c4, c5]];
+    for (const grp of this._crestGroups) {
+      for (const e of grp) e.ignoreGlobalAlert = true;
+    }
 
     // Reused systems
     this.cold = new ColdMeterFeature(featureHud, player, hud, audio);
@@ -264,36 +286,38 @@ export default {
           label: 'SCOUT PROBE',
           breather: 10,
           enemies: [
-            { role: 'rifleman', x: -17, z: 20 },
-            { role: 'rifleman', x: -6, z: 18 },
-            { role: 'flanker', x: 5, z: 18.5 },
-            { role: 'rifleman', x: 16, z: 20 },
-            { role: 'rifleman', x: 0, z: 17 },
+            // First point scouts descend the upper Point 4875 slope (36-46m uphill!)
+            { role: 'rifleman', x: -6, z: -7, delay: 0, approach: { x: -7, z: 16.5 } },
+            { role: 'rifleman', x: 4, z: -9, delay: 0.4, approach: { x: 3.5, z: 16.0 } },
+            { role: 'rifleman', x: -16, z: -3, delay: 1.6, approach: { x: -14, z: 17.5 } },
+            // Staggered flankers cresting West & East high shoulders!
+            { role: 'flanker', x: -29, z: 6, delay: 2.8, approach: { x: -18, z: 22.0 } },
+            { role: 'rifleman', x: 28, z: 5, delay: 3.6, approach: { x: 17, z: 21.0 } },
           ],
         },
         {
           label: 'HEAVY PUSH',
           breather: 10,
           enemies: [
-            { role: 'gunner', x: -18, z: 19 },
-            { role: 'caller', x: 0, z: 17.5 },
-            { role: 'rifleman', x: -9, z: 18 },
-            { role: 'rifleman', x: 9, z: 18 },
-            { role: 'flanker', x: 18, z: 20 },
-            { role: 'rifleman', x: 12, z: 22 },
+            { role: 'gunner', x: -8, z: -10, delay: 0, approach: { x: -10, z: 15.5 } },
+            { role: 'caller', x: 2, z: -11, delay: 0.6, approach: { x: 2, z: 14.5 } },
+            { role: 'rifleman', x: -19, z: -1, delay: 1.8, approach: { x: -14, z: 17.5 } },
+            { role: 'rifleman', x: 17, z: -2, delay: 2.4, approach: { x: 13, z: 16.5 } },
+            { role: 'flanker', x: 31, z: 7, delay: 3.8, approach: { x: 19, z: 22.5 } },
+            { role: 'rifleman', x: -30, z: 7, delay: 4.5, approach: { x: -18, z: 22.5 } },
           ],
         },
         {
           label: 'FINAL SURGE',
           breather: 0,
           enemies: [
-            { role: 'flanker', x: -20, z: 21 },
-            { role: 'gunner', x: -10, z: 17.5 },
-            { role: 'caller', x: 3, z: 17 },
-            { role: 'rifleman', x: -3, z: 18 },
-            { role: 'gunner', x: 11, z: 18 },
-            { role: 'flanker', x: 20, z: 21 },
-            { role: 'rifleman', x: 14, z: 23 },
+            { role: 'gunner', x: -11, z: -10, delay: 0, approach: { x: -11, z: 15.5 } },
+            { role: 'caller', x: 3, z: -11, delay: 0.4, approach: { x: 4, z: 14.5 } },
+            { role: 'rifleman', x: -2, z: -8, delay: 1.2, approach: { x: -2, z: 16.0 } },
+            { role: 'gunner', x: 14, z: -7, delay: 2.0, approach: { x: 11, z: 16.0 } },
+            { role: 'flanker', x: -32, z: 6, delay: 3.2, approach: { x: -19, z: 23.0 } },
+            { role: 'flanker', x: 32, z: 6, delay: 3.8, approach: { x: 19, z: 23.0 } },
+            { role: 'rifleman', x: 22, z: -1, delay: 5.0, approach: { x: 15, z: 19.0 } },
           ],
         },
       ],
@@ -303,7 +327,7 @@ export default {
         }
       },
       onWaveStart: (idx) => {
-        if (idx === 0) hud.queueSubtitle('Havildar Thapa', 'First wave climbing the saddle! Hold the sandbag line!', 3.8);
+        if (idx === 0) hud.queueSubtitle('Havildar Thapa', 'First wave coming down from the upper ridge! Watch the crest and both shoulders!', 4.2);
         else if (idx === 1) hud.queueSubtitle('Lt. Sameer Rao', 'Heavy push from the north! Drop the radio caller before he flares!', 4.0);
         else if (idx === 2) hud.queueSubtitle('Havildar Thapa', 'Final wave — everything we have left!', 3.4);
       },
@@ -471,6 +495,13 @@ export default {
       {
         onComplete: () => {
           this.phase = 'push';
+          // Wake Point 4875 crest defenders now that the Final Push begins!
+          for (const grp of this._crestGroups) {
+            for (const e of grp) {
+              e.ignoreGlobalAlert = false;
+              e.range = 78;
+            }
+          }
           hud.showToast('Final Push! Take Point 4875 with Rao (scree path or East Rope [E+W]).', 3.4);
           checkpoints.captureSnapshot('cp-4875-push', player, combat, this.getCheckpointData());
           ctx.input.requestPointerLock();
@@ -634,6 +665,14 @@ export default {
       this._thapaAlly.active = false;
       this._thapaAlly.mesh.position.set(0.8, this._H(0.8, 32.8), 32.8);
       this._thapaAlly.mesh.rotation.y = 0;
+    }
+    if (this.phase === 'push') {
+      for (const grp of this._crestGroups) {
+        for (const e of grp) {
+          e.ignoreGlobalAlert = false;
+          e.range = 78;
+        }
+      }
     }
     if (this.orders) this.orders.setEnabled(this.phase === 'waves' || this.phase === 'push');
   },

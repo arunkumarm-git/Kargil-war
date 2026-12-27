@@ -30,6 +30,7 @@ export class WaveDefenseFeature {
     this.allDone = false;
     this.breatherTimer = 0;
     this.activeEnemies = [];
+    this._pendingSpawns = [];
     this._waveTotal = 0;
     this._crateObjs = [];
     this._time = 0;
@@ -165,23 +166,91 @@ export class WaveDefenseFeature {
     const w = this.waves[this.waveIndex];
     this.waveActive = true;
     this.activeEnemies = [];
+    this._pendingSpawns = w.enemies.map((spec, idx) => ({
+      spec,
+      id: `w${this.waveIndex + 1}-e${idx + 1}`,
+      delay: Math.max(0, spec.delay || 0),
+    }));
     this._waveTotal = w.enemies.length;
     if (this.audio) this.audio.play('waveHorn');
 
-    w.enemies.forEach((spec, idx) => {
-      const e = this.combat.spawnEnemy({
-        id: `w${this.waveIndex + 1}-e${idx + 1}`,
-        role: spec.role || 'rifleman',
-        x: spec.x,
-        z: spec.z,
-        range: spec.range || 115,
-      });
-      this.activeEnemies.push(e);
-    });
-
-    // Alert newly spawned hostiles straight toward Arjun's defensive line
-    this.combat.alertInRadius(this.player.position, 180, this.player.position);
+    // Spawn immediate (delay === 0) enemies right away; staggered squads crest the ridges shortly after
+    this._flushPendingSpawns(0);
     if (this.onWaveStart) this.onWaveStart(this.waveIndex, w);
+  }
+
+  _spawnWaveEnemy(item) {
+    const { spec, id } = item;
+    const e = this.combat.spawnEnemy({
+      id,
+      role: spec.role || 'rifleman',
+      x: spec.x,
+      z: spec.z,
+      range: spec.range || 120,
+      alerted: false,
+    });
+    // Face downhill toward the player's defensive line
+    e.mesh.rotation.y = Math.atan2(
+      this.player.position.x - spec.x,
+      this.player.position.z - spec.z
+    );
+    if (spec.approach) {
+      // Hold off combat state switching until this attacker descends past the crest approach waypoint
+      e._waveApproach = {
+        x: spec.approach.x,
+        z: spec.approach.z,
+        speed: spec.speed || (spec.role === 'flanker' ? 5.6 : spec.role === 'gunner' ? 4.1 : 4.7),
+      };
+      e.state = 'waveAdvance';
+      e.alerted = false;
+    } else {
+      e.alerted = true;
+      e.state = 'seekCover';
+      this.combat.blackboard.lastKnownPlayerPos = this.player.position.clone();
+    }
+    this.activeEnemies.push(e);
+  }
+
+  _flushPendingSpawns(dt) {
+    for (let i = this._pendingSpawns.length - 1; i >= 0; i--) {
+      const item = this._pendingSpawns[i];
+      item.delay -= dt;
+      if (item.delay <= 0) {
+        this._pendingSpawns.splice(i, 1);
+        this._spawnWaveEnemy(item);
+      }
+    }
+  }
+
+  _stepWaveApproaches(dt) {
+    for (const e of this.activeEnemies) {
+      if (!e.alive || !e._waveApproach) continue;
+      // If the player fires at / damages them mid-descent, snap immediately into combat!
+      if (e.alerted || e.hp < e.maxHp) {
+        e._waveApproach = null;
+        e.alerted = true;
+        e.state = 'seekCover';
+        this.combat.blackboard.lastKnownPlayerPos = this.player.position.clone();
+        continue;
+      }
+      const ap = e._waveApproach;
+      const dx = ap.x - e.mesh.position.x;
+      const dz = ap.z - e.mesh.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d <= 2.2) {
+        e._waveApproach = null;
+        e.alerted = true;
+        e.state = 'seekCover';
+        this.combat.blackboard.lastKnownPlayerPos = this.player.position.clone();
+        continue;
+      }
+      const nx = e.mesh.position.x + (dx / d) * ap.speed * dt;
+      const nz = e.mesh.position.z + (dz / d) * ap.speed * dt;
+      e.mesh.position.set(nx, this.heightAt(nx, nz), nz);
+      e.mesh.rotation.y = Math.atan2(dx, dz);
+      e.walkCycle = (e.walkCycle || 0) + dt * 1.25;
+      e.mesh.userData.setPose?.('sprint', e.walkCycle, dt);
+    }
   }
 
   remainingCrates() {
@@ -238,7 +307,10 @@ export class WaveDefenseFeature {
     }
 
     if (this.waveActive) {
-      const alive = this.activeEnemies.filter((e) => e.alive).length;
+      this._flushPendingSpawns(dt);
+      this._stepWaveApproaches(dt);
+      const aliveSpawned = this.activeEnemies.filter((e) => e.alive).length;
+      const alive = aliveSpawned + this._pendingSpawns.length;
       const w = this.waves[this.waveIndex];
       this.lblEl.textContent = `WAVE ${this.waveIndex + 1} / ${this.waves.length}`;
       this.stateEl.textContent = w?.label || 'HOLD';
@@ -295,6 +367,7 @@ export class WaveDefenseFeature {
     this._refreshCrateVisuals();
     this.allDone = !!data.allDone;
     this.activeEnemies = [];
+    this._pendingSpawns = [];
     this.waveActive = false;
     if (this.allDone) {
       this.breatherTimer = 0;
@@ -315,5 +388,6 @@ export class WaveDefenseFeature {
     this._clearCrateMeshes();
     if (this.el && this.el.parentNode) this.el.parentNode.removeChild(this.el);
     this.activeEnemies = [];
+    this._pendingSpawns = [];
   }
 }

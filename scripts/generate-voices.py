@@ -201,7 +201,7 @@ LINES = [
     # Chapter 6 — Point 4875 (July 1999, Wave Defence, Limited Supplies, Thapa's Notebook)
     ("Lt. Sameer Rao", "We are short three men and running on fumes. Battalion needs Point 4875 before dawn."),
     ("Havildar Thapa", "Three supply crates on the ridge — no more coming up. Count every round, Arjun."),
-    ("Havildar Thapa", "First wave climbing the saddle! Hold the sandbag line!"),
+    ("Havildar Thapa", "First wave coming down from the upper ridge! Watch the crest and both shoulders!"),
     ("Havildar Thapa", "Breathe. Ten seconds — grab what you need from the crates."),
     ("Lt. Sameer Rao", "Heavy push from the north! Drop the radio caller before he flares!"),
     ("Havildar Thapa", "Final wave — everything we have left!"),

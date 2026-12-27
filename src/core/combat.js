@@ -617,7 +617,7 @@ export class CombatSystem {
     this.blackboard.lastKnownPlayerPos = playerPos.clone();
     let alertedAny = false;
     for (const e of this.enemies) {
-      if (!e.alive || e.alerted) continue;
+      if (!e.alive || e.alerted || e.ignoreGlobalAlert) continue;
       if (e.mesh.position.distanceTo(pos) <= radius) {
         e.alerted = true;
         e.awareness = 1;
@@ -633,7 +633,7 @@ export class CombatSystem {
     this.blackboard.squadAlerted = true;
     this.blackboard.lastKnownPlayerPos = playerPos.clone();
     for (const e of this.enemies) {
-      if (!e.alive) continue;
+      if (!e.alive || e.ignoreGlobalAlert || e._waveApproach) continue;
       e.alerted = true;
       e.awareness = 1;
       if (e.state === 'patrol' || e.state === 'guard') {
@@ -834,7 +834,7 @@ export class CombatSystem {
 
       if (los) {
         this.blackboard.lastKnownPlayerPos = pPos.clone();
-        if (!e.alerted && distToPlayer < e.range * 0.78 && allowEnemyFire) {
+        if (!e.alerted && !e.ignoreGlobalAlert && !e._waveApproach && distToPlayer < e.range * 0.78 && allowEnemyFire) {
           this.alertAll(pPos);
         }
       }
@@ -863,6 +863,10 @@ export class CombatSystem {
 
       // State Machine
       switch (e.state) {
+        case 'waveAdvance': {
+          pose = 'sprint';
+          break;
+        }
         case 'guard': {
           pose = e.role === 'gunner' ? 'crouchAim' : 'idle';
           targetCrouch = e.role === 'gunner' ? 1 : 0;
