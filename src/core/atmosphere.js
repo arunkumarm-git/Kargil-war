@@ -42,7 +42,8 @@ export const ATMOSPHERE_PRESETS = {
     fogDensity: 0.0058,
     exposure: 0.72,
     mistCount: 38,
-    snowCount: 360,
+    snowCount: 1650,
+    streakCount: 34,
     stars: false,
     useSky: true,
     useHdri: true,
@@ -64,7 +65,8 @@ export const ATMOSPHERE_PRESETS = {
     fogDensity: 0.0064,
     exposure: 0.66,
     mistCount: 44,
-    snowCount: 220,
+    snowCount: 1900,
+    streakCount: 40,
     stars: false,
     useSky: true,
     useHdri: true,
@@ -86,7 +88,8 @@ export const ATMOSPHERE_PRESETS = {
     fogDensity: 0.0072,
     exposure: 0.68,
     mistCount: 42,
-    snowCount: 180,
+    snowCount: 1350,
+    streakCount: 30,
     stars: true,
     useSky: true,
     useHdri: false,
@@ -107,7 +110,8 @@ export const ATMOSPHERE_PRESETS = {
     fogDensity: 0.011,
     exposure: 0.88,
     mistCount: 28,
-    snowCount: 260,
+    snowCount: 1200,
+    streakCount: 26,
     stars: true,
     useSky: false,
     useHdri: false,
@@ -128,7 +132,8 @@ export const ATMOSPHERE_PRESETS = {
     fogDensity: 0.017,
     exposure: 0.7,
     mistCount: 60,
-    snowCount: 1600,
+    snowCount: 3600,
+    streakCount: 64,
     stars: false,
     useSky: false,
     useHdri: false,
@@ -199,9 +204,14 @@ export class AtmosphereSystem {
     this.hemiLight = null;
     this.mist = null;
     this.snow = null;
+    this.windStreaks = null;
     this.clouds = null;
     this.envRT = null;
     this.currentPreset = 'sunset';
+    this.gustTime = 0;
+    this.currentGust = 0.65;
+    this.currentWindX = 5.5;
+    this.currentWindZ = 1.6;
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.pmrem.compileEquirectangularShader();
     this._applyToken = 0;
@@ -317,12 +327,18 @@ export class AtmosphereSystem {
     }
 
     const rawSnow = snowOverride !== null ? snowOverride : p.snowCount;
-    const snowMult = quality === 'low' ? 0.35 : quality === 'medium' ? 0.65 : 1;
+    const snowMult = quality === 'low' ? 0.42 : quality === 'medium' ? 0.78 : 1;
     const snowCount = Math.round(rawSnow * snowMult);
     if (snowCount > 0) {
-      const A = getKargilAssets();
-      this.snow = A.snowfall(snowCount, 58);
+      this.snow = KargilGraphics.snowfallHeavy(snowCount, 72);
       this.group.add(this.snow);
+    }
+
+    const rawStreaks = p.streakCount || 20;
+    const streakCount = Math.round(rawStreaks * (quality === 'low' ? 0.45 : quality === 'medium' ? 0.8 : 1));
+    if (streakCount > 0) {
+      this.windStreaks = KargilGraphics.windStreaks(streakCount, 74);
+      this.group.add(this.windStreaks);
     }
   }
 
@@ -336,13 +352,31 @@ export class AtmosphereSystem {
       this.sunLight.target.position.copy(targetPos);
     }
     if (this.snow) {
-      this.snow.position.set(targetPos.x, targetPos.y - 2, targetPos.z);
+      this.snow.position.set(targetPos.x, targetPos.y - 4, targetPos.z);
+    }
+    if (this.windStreaks) {
+      this.windStreaks.position.set(targetPos.x, targetPos.y - 2, targetPos.z);
     }
   }
 
   update(dt) {
-    if (this.mist) this.mist.userData.update(dt);
-    if (this.snow) this.snow.userData.update(dt);
+    this.gustTime += dt;
+    const rawGust =
+      0.52 +
+      0.34 * Math.sin(this.gustTime * 0.42) +
+      0.28 * Math.sin(this.gustTime * 1.13) * Math.sin(this.gustTime * 0.27);
+    this.currentGust = Math.max(0.18, Math.min(1.35, rawGust));
+    this.currentWindX = 3.2 + this.currentGust * 8.4;
+    this.currentWindZ = 0.8 + this.currentGust * 2.6;
+    KargilGraphics.wind.value = 0.7 + this.currentGust * 1.4;
+
+    if (this.mist) {
+      this.mist.userData.update(dt * (0.8 + this.currentGust * 1.6));
+    }
+    if (this.snow) this.snow.userData.update(dt, this.currentWindX, this.currentWindZ);
+    if (this.windStreaks) {
+      this.windStreaks.userData.update(dt, this.currentWindX, this.currentWindZ, this.currentGust);
+    }
   }
 
   clear() {

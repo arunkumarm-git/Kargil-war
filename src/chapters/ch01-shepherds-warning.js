@@ -110,9 +110,9 @@ export default {
   title: "The Shepherd's Warning",
   date: 'May 1999',
   atmosphere: 'dawn',
-  fogDensityOverride: 0.0038,
-  windLevel: 0.055,
-  windFreq: 350,
+  fogDensityOverride: 0.0044,
+  windLevel: 0.085,
+  windFreq: 420,
   allowEnemyFire: false,
   endingLine: 'Havildar Thapa: "Those bunkers were not built in a day."',
   historicalNote:
@@ -123,7 +123,7 @@ export default {
 
     const segs = quality === 'low' ? 112 : quality === 'high' ? 184 : 148;
     const land = KargilGraphics.terrain(340, 62, segs, {
-      snowLine: 26,
+      snowLine: 15.5,
       erosionSteps: quality === 'low' ? 6 : 14,
       heightFn: createRealScaleHeightFn(),
       usePbr: quality !== 'low',
@@ -285,7 +285,7 @@ export default {
     });
 
     // Cover boulders lining the switchback & gorge spur
-    const rockMat = KargilGraphics.rockMaterial(26, quality !== 'low');
+    const rockMat = KargilGraphics.rockMaterial(15.5, quality !== 'low');
     const coverLayout = [
       { x: trailCenterX(84) + 3.2, z: 84, r: 1.8 },
       { x: trailCenterX(60) - 4.4, z: 60, r: 2.0 },

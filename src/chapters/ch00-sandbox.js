@@ -25,8 +25,8 @@ export default {
   title: 'Shared Base Range',
   date: 'Tactical Verification Range',
   atmosphere: 'sunset',
-  windLevel: 0.045,
-  windFreq: 310,
+  windLevel: 0.075,
+  windFreq: 380,
   allowEnemyFire: true,
   endingLine: 'Tactical AI, cover, ragdolls, destructible crates, grenades, and reinforcements verified.',
 
@@ -34,7 +34,7 @@ export default {
     const { world, player, combat, physics, checkpoints, hud, atmosphere, quality } = ctx;
     const segs = quality === 'low' ? 96 : quality === 'high' ? 160 : 128;
     const land = KargilGraphics.terrain(150, 26, segs, {
-      snowLine: 15.5,
+      snowLine: 11.0,
       erosionSteps: quality === 'low' ? 8 : 18,
       heightFn: createHeightFn(),
       usePbr: quality !== 'low',
@@ -81,7 +81,7 @@ export default {
       addObstacle(s.x, s.z, 1.35, 1.0, true, 'dirt');
     }
 
-    const rockMat = KargilGraphics.rockMaterial(15.5, quality !== 'low');
+    const rockMat = KargilGraphics.rockMaterial(11.0, quality !== 'low');
     const boulders = [
       { x: 8.6, z: 9, r: 1.55 },
       { x: -9.5, z: 6, r: 1.8 },

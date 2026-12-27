@@ -1,5 +1,8 @@
-/* Keyboard + mouse input manager.
-   Supports Pointer Lock during play AND drag-to-look fallback if Pointer Lock is unavailable. */
+/* Unified keyboard + mouse input manager.
+   Fixes duplicate cursor vs crosshair:
+   - During active gameplay, OS cursor is hidden (body.aim-active) so only the game crosshair exists.
+   - Uses Pointer Lock when granted; if Pointer Lock isn't active yet, plain mouse movement
+     drives camera aim seamlessly (no drag required) AND edge turn helps if unlocked! */
 export class InputSystem {
   constructor(domElement) {
     this.dom = domElement;
@@ -12,9 +15,12 @@ export class InputSystem {
     this.lookDY = 0;
     this.wheelDelta = 0;
     this.shotQueued = false;
-    this.isDragging = false;
+    this.hasPointerPos = false;
     this.lastX = 0;
     this.lastY = 0;
+    this.edgeTurnX = 0;
+    this.lockAttemptedOnce = false;
+    this.lockDenied = false;
     this.onAnyGesture = null;
 
     this._bindEvents();
@@ -40,7 +46,14 @@ export class InputSystem {
 
     this._onPointerLockChange = () => {
       this.pointerLocked = document.pointerLockElement === this.dom;
-      if (!this.pointerLocked) this.mouseDown.delete(0);
+      if (!this.pointerLocked) {
+        this.mouseDown.delete(0);
+        this.hasPointerPos = false;
+      }
+    };
+
+    this._onPointerLockError = () => {
+      this.lockDenied = true;
     };
 
     this._onMouseDown = (e) => {
@@ -48,10 +61,11 @@ export class InputSystem {
       if (!this.enabled) return;
       this.mouseDown.add(e.button);
       if (e.button === 0) {
-        this.isDragging = true;
-        this.lastX = e.clientX;
-        this.lastY = e.clientY;
-        if (this.pointerLocked) {
+        if (this.pointerLocked || this.lockDenied) {
+          this.shotQueued = true;
+        } else {
+          // Try locking smoothly on first click; still allow immediate shot after
+          this.requestPointerLock();
           this.shotQueued = true;
         }
       }
@@ -59,14 +73,6 @@ export class InputSystem {
 
     this._onMouseUp = (e) => {
       this.mouseDown.delete(e.button);
-      if (e.button === 0) {
-        // Click without significant drag also fires when not pointer-locked
-        if (!this.pointerLocked && this.enabled && this.isDragging && this._dragDist < 6) {
-          this.shotQueued = true;
-        }
-        this.isDragging = false;
-        this._dragDist = 0;
-      }
     };
 
     this._onMouseMove = (e) => {
@@ -74,15 +80,37 @@ export class InputSystem {
       if (this.pointerLocked) {
         this.lookDX += e.movementX || 0;
         this.lookDY += e.movementY || 0;
-      } else if (this.isDragging || (e.buttons & 1) || (e.buttons & 2)) {
-        const dx = e.movementX || e.clientX - this.lastX;
-        const dy = e.movementY || e.clientY - this.lastY;
-        this._dragDist = (this._dragDist || 0) + Math.hypot(dx, dy);
-        this.lookDX += dx * 1.15;
-        this.lookDY += dy * 1.15;
+        this.edgeTurnX = 0;
+      } else {
+        // Unlocked seamless mouse-look so mouse ALWAYS controls the crosshair directly!
+        if (!this.hasPointerPos) {
+          this.lastX = e.clientX;
+          this.lastY = e.clientY;
+          this.hasPointerPos = true;
+          return;
+        }
+        const dx = Math.abs(e.movementX) > 0 && Math.abs(e.movementX) < 120
+          ? e.movementX
+          : e.clientX - this.lastX;
+        const dy = Math.abs(e.movementY) > 0 && Math.abs(e.movementY) < 120
+          ? e.movementY
+          : e.clientY - this.lastY;
+        this.lookDX += Math.max(-90, Math.min(90, dx));
+        this.lookDY += Math.max(-90, Math.min(90, dy));
         this.lastX = e.clientX;
         this.lastY = e.clientY;
+
+        // Subtle continuous turn near screen edges if browser doesn't grant pointer lock
+        const w = window.innerWidth || 1280;
+        if (e.clientX < 28) this.edgeTurnX = -1;
+        else if (e.clientX > w - 28) this.edgeTurnX = 1;
+        else this.edgeTurnX = 0;
       }
+    };
+
+    this._onMouseLeave = () => {
+      this.hasPointerPos = false;
+      this.edgeTurnX = 0;
     };
 
     this._onWheel = (e) => {
@@ -101,9 +129,11 @@ export class InputSystem {
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
     document.addEventListener('pointerlockchange', this._onPointerLockChange);
+    document.addEventListener('pointerlockerror', this._onPointerLockError);
     this.dom.addEventListener('mousedown', this._onMouseDown);
     window.addEventListener('mouseup', this._onMouseUp);
     window.addEventListener('mousemove', this._onMouseMove);
+    this.dom.addEventListener('mouseleave', this._onMouseLeave);
     this.dom.addEventListener('wheel', this._onWheel, { passive: true });
     this.dom.addEventListener('contextmenu', this._onContextMenu);
     window.addEventListener('blur', this._onBlur);
@@ -111,11 +141,16 @@ export class InputSystem {
 
   requestPointerLock() {
     if (document.pointerLockElement !== this.dom && this.dom.requestPointerLock) {
+      this.lockAttemptedOnce = true;
       try {
         const result = this.dom.requestPointerLock();
-        if (result && typeof result.catch === 'function') result.catch(() => {});
+        if (result && typeof result.catch === 'function') {
+          result.catch(() => {
+            this.lockDenied = true;
+          });
+        }
       } catch {
-        /* Fallback drag-to-look remains active */
+        this.lockDenied = true;
       }
     }
   }
@@ -145,8 +180,8 @@ export class InputSystem {
     this.lookDY = 0;
     this.wheelDelta = 0;
     this.shotQueued = false;
-    this.isDragging = false;
-    this._dragDist = 0;
+    this.hasPointerPos = false;
+    this.edgeTurnX = 0;
   }
 
   isDown(code) {
@@ -174,7 +209,7 @@ export class InputSystem {
   }
 
   isFiringHeld() {
-    return this.enabled && this.pointerLocked && this.mouseDown.has(0);
+    return this.enabled && this.mouseDown.has(0);
   }
 
   consumeShot() {
@@ -187,7 +222,11 @@ export class InputSystem {
   }
 
   consumeLook() {
-    const out = { dx: this.lookDX, dy: this.lookDY, wheel: this.wheelDelta };
+    const out = {
+      dx: this.lookDX + (this.pointerLocked ? 0 : this.edgeTurnX * 14),
+      dy: this.lookDY,
+      wheel: this.wheelDelta,
+    };
     this.lookDX = 0;
     this.lookDY = 0;
     this.wheelDelta = 0;
@@ -218,9 +257,11 @@ export class InputSystem {
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
     document.removeEventListener('pointerlockchange', this._onPointerLockChange);
+    document.removeEventListener('pointerlockerror', this._onPointerLockError);
     this.dom.removeEventListener('mousedown', this._onMouseDown);
     window.removeEventListener('mouseup', this._onMouseUp);
     window.removeEventListener('mousemove', this._onMouseMove);
+    this.dom.removeEventListener('mouseleave', this._onMouseLeave);
     this.dom.removeEventListener('wheel', this._onWheel);
     this.dom.removeEventListener('contextmenu', this._onContextMenu);
     window.removeEventListener('blur', this._onBlur);

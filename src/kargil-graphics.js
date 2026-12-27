@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const T = THREE;
-const G = { time: { value: 0 } };
+const G = { time: { value: 0 }, wind: { value: 1.0 } };
 let fogPatched = false;
 
 const texLoader = new T.TextureLoader();
@@ -97,6 +97,134 @@ G.softSmokeTexture = () => {
   tex.userData.shared = true;
   sharedTexCache.set(key, tex);
   return tex;
+};
+
+/* Crisp soft round snowflake texture for realistic layered snowfall. */
+G.snowflakeTexture = () => {
+  const key = '__snowflake__';
+  if (sharedTexCache.has(key)) return sharedTexCache.get(key);
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 30);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.45, 'rgba(240,248,255,0.85)');
+  g.addColorStop(1, 'rgba(220,235,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new T.CanvasTexture(c);
+  tex.colorSpace = T.SRGBColorSpace;
+  tex.userData.shared = true;
+  sharedTexCache.set(key, tex);
+  return tex;
+};
+
+/* Two-layer procedural snowfall whipped dynamically by wind gusts. */
+G.snowfallHeavy = (n = 1800, area = 68) => {
+  const group = new T.Group();
+  const tex = G.snowflakeTexture();
+  const height = 28;
+
+  const makeLayer = (count, size, fallSpeed, driftMult, opacity) => {
+    const pos = new Float32Array(count * 3);
+    const seed = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * area;
+      pos[i * 3 + 1] = Math.random() * height;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * area;
+      seed[i] = Math.random() * Math.PI * 2;
+    }
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.BufferAttribute(pos, 3));
+    const mat = new T.PointsMaterial({
+      map: tex,
+      color: 0xf4f8ff,
+      size,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+    });
+    const pts = new T.Points(geo, mat);
+    pts.frustumCulled = false;
+    group.add(pts);
+    return { pos, seed, geo, count, fallSpeed, driftMult };
+  };
+
+  const nearCount = Math.round(n * 0.42);
+  const farCount = Math.max(100, n - nearCount);
+  const near = makeLayer(nearCount, 0.22, 3.2, 1.0, 0.9);
+  const spindrift = makeLayer(farCount, 0.11, 1.9, 1.85, 0.62);
+  const half = area * 0.5;
+  let elapsed = 0;
+
+  group.userData.update = (dt, windX = 5.5, windZ = 1.8) => {
+    elapsed += dt;
+    for (const L of [near, spindrift]) {
+      const a = L.pos;
+      for (let i = 0; i < L.count; i++) {
+        const s = L.seed[i];
+        const swirl = Math.sin(elapsed * 2.1 + s) * 1.1;
+        a[i * 3] += (windX * L.driftMult + swirl) * dt;
+        a[i * 3 + 1] -= (L.fallSpeed + Math.sin(elapsed * 1.5 + s) * 0.5) * dt;
+        a[i * 3 + 2] += (windZ * L.driftMult + Math.cos(elapsed * 1.7 + s) * 0.6) * dt;
+
+        if (a[i * 3 + 1] < -2) a[i * 3 + 1] = height;
+        if (a[i * 3] > half) a[i * 3] -= area;
+        else if (a[i * 3] < -half) a[i * 3] += area;
+        if (a[i * 3 + 2] > half) a[i * 3 + 2] -= area;
+        else if (a[i * 3 + 2] < -half) a[i * 3 + 2] += area;
+      }
+      L.geo.attributes.position.needsUpdate = true;
+    }
+  };
+  return group;
+};
+
+/* Procedural sweeping translucent air / wind ribbons across the mountains. */
+G.windStreaks = (n = 36, area = 72) => {
+  const group = new T.Group();
+  const matBase = new T.MeshBasicMaterial({
+    color: 0xe8f2fa,
+    transparent: true,
+    opacity: 0.16,
+    depthWrite: false,
+    side: T.DoubleSide,
+  });
+  const streaks = [];
+  const half = area * 0.5;
+  for (let i = 0; i < n; i++) {
+    const len = 5.5 + Math.random() * 8.5;
+    const h = 0.08 + Math.random() * 0.16;
+    const geo = new T.PlaneGeometry(len, h);
+    const mat = matBase.clone();
+    const m = new T.Mesh(geo, mat);
+    m.position.set(
+      (Math.random() - 0.5) * area,
+      1.0 + Math.random() * 14,
+      (Math.random() - 0.5) * area
+    );
+    m.rotation.y = -0.25 + (Math.random() - 0.5) * 0.25;
+    group.add(m);
+    streaks.push({
+      mesh: m,
+      speedMult: 0.75 + Math.random() * 0.7,
+      phase: Math.random() * Math.PI * 2,
+      baseY: m.position.y,
+    });
+  }
+  let t = 0;
+  group.userData.update = (dt, windX = 7.0, windZ = 2.0, gust = 1.0) => {
+    t += dt;
+    for (const st of streaks) {
+      st.mesh.position.x += windX * 2.1 * st.speedMult * dt;
+      st.mesh.position.z += windZ * 2.1 * st.speedMult * dt;
+      st.mesh.position.y = st.baseY + Math.sin(t * 2.2 + st.phase) * 0.55;
+      st.mesh.material.opacity = Math.min(0.32, (0.08 + 0.16 * gust) * (0.65 + 0.35 * Math.sin(t * 3 + st.phase)));
+      if (st.mesh.position.x > half) st.mesh.position.x -= area;
+      if (st.mesh.position.z > half) st.mesh.position.z -= area;
+    }
+  };
+  return group;
 };
 
 /* Shared glowing 4-point star flare texture (for glints & muzzle flashes). */
@@ -478,11 +606,12 @@ function windy(color) {
   const m = new T.MeshStandardMaterial({ color, roughness: 1, side: T.DoubleSide });
   m.onBeforeCompile = (s) => {
     s.uniforms.uTime = G.time;
+    s.uniforms.uWind = G.wind;
     s.vertexShader =
-      'uniform float uTime;\n' +
+      'uniform float uTime;\nuniform float uWind;\n' +
       s.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\ntransformed.x+=sin(uTime*2.+instanceMatrix[3][0]+instanceMatrix[3][2])*position.y*position.y*.12;'
+        '#include <begin_vertex>\nfloat wAmt=(sin(uTime*2.8+instanceMatrix[3][0]*.7+instanceMatrix[3][2]*.5)+.55)*uWind;\ntransformed.x+=wAmt*position.y*position.y*.22;'
       );
   };
   return m;

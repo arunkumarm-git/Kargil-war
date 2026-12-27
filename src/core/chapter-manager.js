@@ -361,9 +361,10 @@ export class ChapterManager {
     }
 
     if (this.mode === 'menu' && this.menuBackdrop) {
+      document.body.classList.remove('aim-active');
       this.menuAngle += dt * 0.08;
       const { H, Z, flag } = this.menuBackdrop;
-      flag.userData.wave(now / 1000);
+      flag.userData.wave(now / 1000 * (0.9 + this.engine.atmosphere.currentGust * 0.7));
       const cy = H(0, Z) + 1.9;
       const dist = 13.5;
       const camX = Math.sin(this.menuAngle) * dist;
@@ -373,6 +374,8 @@ export class ChapterManager {
       this.engine.camera.lookAt(0, cy + 0.5, Z);
       this.engine.atmosphere.followTarget(new THREE.Vector3(0, cy, Z));
     } else if (this.mode === 'playing' && this.activeChapter) {
+      document.body.classList.toggle('aim-active', !this.cutscene.active);
+      this.ballistics.windX = this.engine.atmosphere.currentWindX * 0.14;
       this.physics.step(dt);
 
       if (this.cutscene.active) {
@@ -401,10 +404,12 @@ export class ChapterManager {
       (this.mode === 'death' || this.mode === 'complete' || this.mode === 'pause') &&
       this.activeChapter
     ) {
+      document.body.classList.remove('aim-active');
       this.physics.step(dt);
       this.hud.update(dt, this.player, this.engine.fps, false);
     }
 
+    this.audio.updateGust(this.engine.atmosphere.currentGust);
     this.engine.render(dt);
     this.input.endFrame();
   }

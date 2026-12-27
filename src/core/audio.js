@@ -5,7 +5,9 @@ export class AudioSystem {
     this.muted = false;
     this.windGain = null;
     this.windFilter = null;
-    this.windTarget = 0.04;
+    this.howlGain = null;
+    this.howlFilter = null;
+    this.windTarget = 0.055;
     this.unlocked = false;
     this.onChange = null;
   }
@@ -54,6 +56,36 @@ export class AudioSystem {
     src.start();
     this.windFilter = filter;
     this.windGain = gain;
+
+    // Secondary high-altitude whistling howl driven dynamically by wind gusts
+    const hSrc = this.ctx.createBufferSource();
+    hSrc.buffer = buffer;
+    hSrc.loop = true;
+    const hFilter = this.ctx.createBiquadFilter();
+    hFilter.type = 'bandpass';
+    hFilter.frequency.value = 820;
+    hFilter.Q.value = 7.5;
+    const hGain = this.ctx.createGain();
+    hGain.gain.value = 0;
+    hSrc.connect(hFilter).connect(hGain).connect(this.ctx.destination);
+    hSrc.start();
+    this.howlFilter = hFilter;
+    this.howlGain = hGain;
+  }
+
+  updateGust(gust = 0.5) {
+    if (!this.ctx || !this.windGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const vol = this.windTarget * (0.65 + gust * 1.15);
+    this.windGain.gain.setTargetAtTime(vol, now, 0.25);
+    if (this.windFilter) {
+      this.windFilter.frequency.setTargetAtTime(240 + gust * 460, now, 0.25);
+    }
+    if (this.howlGain && this.howlFilter) {
+      const howl = Math.max(0, gust - 0.52) * this.windTarget * 0.9;
+      this.howlGain.gain.setTargetAtTime(howl, now, 0.22);
+      this.howlFilter.frequency.setTargetAtTime(640 + gust * 540, now, 0.28);
+    }
   }
 
   setWind(level = 0.04, freq = 320) {
@@ -68,6 +100,9 @@ export class AudioSystem {
     this.muted = !!flag;
     if (this.windGain && this.ctx) {
       this.windGain.gain.setTargetAtTime(this.muted ? 0 : this.windTarget, this.ctx.currentTime, 0.1);
+    }
+    if (this.howlGain && this.ctx && this.muted) {
+      this.howlGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
     }
     if (this.onChange) this.onChange(this.muted);
     return this.muted;
