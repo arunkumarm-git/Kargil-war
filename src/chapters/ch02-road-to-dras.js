@@ -791,7 +791,22 @@ export default {
           toLook: new THREE.Vector3(rx, sy + 1.8, 122),
           speaker: 'Battalion HQ (Radio)',
           text: '[STATIC] Supply convoy cleared for the Dras highway. Enemy guns on Tololing are bracketing the road. Deliver ammo and rations before nightfall.',
-          onStart: () => audio.play('radioCall'),
+          onStart: () => {
+            audio.play('radioCall');
+            if (this.briefingMap) {
+              this.briefingMap.showCutsceneOverlay({
+                kicker: 'NH-1D CONVOY BRIEFING · MAY 1999',
+                title: 'THE ROAD TO DRAS — MISSION PLAN',
+                svgInner: CH2_MAP_SVG,
+                steps: [
+                  'Escort 3 supply trucks north along NH-1D highway.',
+                  'When shells whistle, dive into concrete <strong>Culverts 1–4</strong>.',
+                  'Clear radio spotters on the west rock terraces.',
+                  'Rescue wounded driver → grab <strong>RL-1 [4]</strong> → shoot down Gunship!',
+                ],
+              });
+            }
+          },
         },
         {
           duration: 4.5,
@@ -816,6 +831,7 @@ export default {
       ],
       {
         onComplete: () => {
+          if (this.briefingMap) this.briefingMap.hideCutsceneOverlay();
           this.phase = 'escort';
           this.artillery.setEnabled(true);
           this.artillery.setConvoyIntegrity(this._convoyIntegrity);

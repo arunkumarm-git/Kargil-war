@@ -126,6 +126,36 @@ export class BriefingMap {
     this._defaultNotes = this.notesEl.innerHTML;
     this.closeBtn = this.el.querySelector('#bmap-close-btn');
     this.closeBtn.onclick = () => this.hide();
+
+    // Non-blocking Call of Duty-style animated mission map shown DURING opening cutscenes!
+    this.csCard = document.createElement('div');
+    this.csCard.id = 'cutscene-map-card';
+    this.csCard.className = 'hidden';
+    this.csCard.innerHTML = `
+      <div class="csmap-kicker" id="csmap-kicker"></div>
+      <div class="csmap-title" id="csmap-title"></div>
+      <svg id="csmap-svg" viewBox="0 0 680 390"></svg>
+      <div class="csmap-steps" id="csmap-steps"></div>
+    `;
+    this.mountEl.appendChild(this.csCard);
+    this.csKickerEl = this.csCard.querySelector('#csmap-kicker');
+    this.csTitleEl = this.csCard.querySelector('#csmap-title');
+    this.csSvgEl = this.csCard.querySelector('#csmap-svg');
+    this.csStepsEl = this.csCard.querySelector('#csmap-steps');
+  }
+
+  showCutsceneOverlay({ kicker = null, title = null, svgInner = null, steps = [] } = {}) {
+    this.csKickerEl.textContent = kicker || this._defaultKicker;
+    this.csTitleEl.textContent = title || this._defaultTitle;
+    this.csSvgEl.innerHTML = svgInner || this._defaultSvg;
+    this.csStepsEl.innerHTML = (steps || [])
+      .map((st, idx) => `<div class="csmap-step"><span>${idx + 1}</span>${st}</div>`)
+      .join('');
+    this.csCard.classList.remove('hidden');
+  }
+
+  hideCutsceneOverlay() {
+    if (this.csCard) this.csCard.classList.add('hidden');
   }
 
   show({ onClose = null, kicker = null, title = null, svgInner = null, notesHtml = null } = {}) {
@@ -168,6 +198,8 @@ export class BriefingMap {
 
   dispose() {
     this.open = false;
+    this.hideCutsceneOverlay();
+    if (this.csCard && this.csCard.parentNode) this.csCard.parentNode.removeChild(this.csCard);
     if (this.el && this.el.parentNode) this.el.parentNode.removeChild(this.el);
   }
 }

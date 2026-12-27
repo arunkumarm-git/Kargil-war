@@ -685,14 +685,24 @@ export class CombatSystem {
   }
 
   _stepMoveToward(e, tx, tz, speed, dt) {
-    const dx = tx - e.mesh.position.x;
-    const dz = tz - e.mesh.position.z;
+    const prevX = e.mesh.position.x;
+    const prevZ = e.mesh.position.z;
+    const dx = tx - prevX;
+    const dz = tz - prevZ;
     const d = Math.hypot(dx, dz);
-    if (d < 0.35) return true;
-    e.mesh.position.x += (dx / d) * speed * dt;
-    e.mesh.position.z += (dz / d) * speed * dt;
+    if (d < 0.35) {
+      e.stuckTimer = 0;
+      return true;
+    }
+    const nx = dx / d;
+    const nz = dz / d;
+    e.mesh.position.x += nx * speed * dt;
+    e.mesh.position.z += nz * speed * dt;
+
     // Physically push enemies OUT of solid barriers, trucks, sandbags & culvert walls!
+    // Plus smooth tangent slide steering so enemies steer around cover instead of running forever!
     const eRad = 0.44;
+    let blockedObs = null;
     for (let i = 0; i < this.obstacles.length; i++) {
       const o = this.obstacles[i];
       const base = o.y ?? this.heightAt(o.x, o.z);
@@ -705,10 +715,34 @@ export class CombatSystem {
         const dd = Math.sqrt(dSq);
         e.mesh.position.x = o.x + (ox / dd) * minD;
         e.mesh.position.z = o.z + (oz / dd) * minD;
+        blockedObs = { ox: ox / dd, oz: oz / dd };
       }
     }
+
+    const moved = Math.hypot(e.mesh.position.x - prevX, e.mesh.position.z - prevZ);
+    if (blockedObs && moved < speed * dt * 0.45) {
+      // Slide cleanly left/right along barrier tangent toward the goal
+      const t1x = -blockedObs.oz;
+      const t1z = blockedObs.ox;
+      const side = t1x * nx + t1z * nz >= 0 ? 1 : -1;
+      e.mesh.position.x += t1x * side * speed * dt * 0.85;
+      e.mesh.position.z += t1z * side * speed * dt * 0.85;
+      e.stuckTimer = (e.stuckTimer || 0) + dt;
+      if (e.stuckTimer > 1.05) {
+        // Break out of infinite run: dig into cover/peek & engage instead of running in place!
+        e.stuckTimer = 0;
+        e.state = 'inCover';
+        e.stateTimer = 1.6;
+        e.mesh.position.y = this.heightAt(e.mesh.position.x, e.mesh.position.z);
+        e.mesh.rotation.y = Math.atan2(dx, dz);
+        return true;
+      }
+    } else {
+      e.stuckTimer = Math.max(0, (e.stuckTimer || 0) - dt * 1.8);
+    }
+
     e.mesh.position.y = this.heightAt(e.mesh.position.x, e.mesh.position.z);
-    e.mesh.rotation.y = Math.atan2(dx, dz);
+    e.mesh.rotation.y = Math.atan2(e.mesh.position.x - prevX || dx, e.mesh.position.z - prevZ || dz);
     return false;
   }
 

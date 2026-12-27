@@ -651,6 +651,18 @@ export default {
             audio.play('radioCall');
             imran.userData.setPose('radio', 0, 0.1);
             rao.rotation.y = -1.2;
+            if (this.briefingMap) {
+              this.briefingMap.showCutsceneOverlay({
+                kicker: 'BATALIK SECTOR · 3 MAY 1999',
+                title: 'RECON PATROL — MISSION PLAN',
+                steps: [
+                  'Inspect Radio Map & pick up Recon Kit at OP-1.',
+                  'Climb switchbacks past Jubbar Bridge (2 clues).',
+                  'Crouch/Prone at spur & spot <strong>4 bunkers [B]</strong>.',
+                  'Pop <strong>Smoke [T]</strong> under fire & rescue wounded Thapa!',
+                ],
+              });
+            }
           },
         },
         {
@@ -670,6 +682,7 @@ export default {
       ],
       {
         onComplete: () => {
+          if (this.briefingMap) this.briefingMap.hideCutsceneOverlay();
           this.phase = 'prep';
           this.shepherdPose = 'idle';
           hud.showIntro('CH 1', "The Shepherd's Warning", '3 May 1999 · Batalik Sector');
