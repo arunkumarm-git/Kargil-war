@@ -431,11 +431,11 @@ export class PlayerController {
       return;
     }
 
-    // Look input
+    // Look input (widened vertical range so Arjun can look all the way up at towering Kargil peaks!)
     const look = this.input.consumeLook();
     const sens = (this.aiming ? 0.0017 : 0.0029) * this.lookSensScale;
     this.yaw -= look.dx * sens;
-    this.pitch = THREE.MathUtils.clamp(this.pitch + look.dy * sens, -0.42, 0.92);
+    this.pitch = THREE.MathUtils.clamp(this.pitch + look.dy * sens, -0.78, 1.05);
     if (look.wheel && this.overrideFov === null) {
       this.camDist = THREE.MathUtils.clamp(this.camDist + look.wheel * 0.55, 2.7, 9.0);
     }

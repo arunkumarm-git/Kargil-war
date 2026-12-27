@@ -1,8 +1,9 @@
-/* Unified keyboard + mouse input manager.
-   Fixes:
-   - Clamps Chromium Pointer Lock movementX/Y spikes so camera NEVER jumps wildly!
-   - Removes unwanted continuous edge-spinning.
-   - Seamless cursor hiding via body.aim-active so only the HUD crosshair exists. */
+/* Bulletproof 360° keyboard + mouse input manager:
+   - Skips only the first 2 Chromium Pointer Lock transition frames (where warp spikes occur)
+     instead of dropping fast flicks!
+   - Allows smooth fast turns (up to ±140 per event / ±220 per frame).
+   - Gentle controlled edge-look fallback ONLY in the outer 18px strip if unlocked,
+     so you are never stuck against your monitor edge! */
 export class InputSystem {
   constructor(domElement) {
     this.dom = domElement;
@@ -18,7 +19,9 @@ export class InputSystem {
     this.hasPointerPos = false;
     this.lastX = 0;
     this.lastY = 0;
+    this.edgeTurnX = 0;
     this.lockDenied = false;
+    this._ignoreLockEvents = 0;
     this.onAnyGesture = null;
 
     this._bindEvents();
@@ -45,8 +48,11 @@ export class InputSystem {
     this._onPointerLockChange = () => {
       this.pointerLocked = document.pointerLockElement === this.dom;
       this.hasPointerPos = false;
+      this.edgeTurnX = 0;
       this.lookDX = 0;
       this.lookDY = 0;
+      // Ignore first 2 mousemove events right after lock transition (where Chrome fires warp spikes)
+      this._ignoreLockEvents = 2;
       if (!this.pointerLocked) {
         this.mouseDown.delete(0);
       }
@@ -74,13 +80,21 @@ export class InputSystem {
 
     this._onMouseMove = (e) => {
       if (!this.enabled) return;
+      if (this._ignoreLockEvents > 0) {
+        this._ignoreLockEvents -= 1;
+        this.lastX = e.clientX;
+        this.lastY = e.clientY;
+        return;
+      }
+
       if (this.pointerLocked) {
         const mx = e.movementX || 0;
         const my = e.movementY || 0;
-        // Reject Chromium Pointer Lock warp spikes (> 180px in a single event)
-        if (Math.abs(mx) > 180 || Math.abs(my) > 180) return;
-        this.lookDX += Math.max(-45, Math.min(45, mx));
-        this.lookDY += Math.max(-45, Math.min(45, my));
+        // Clamp only extreme >400px driver glitches; keep real fast flicks silky smooth!
+        if (Math.abs(mx) > 400 || Math.abs(my) > 400) return;
+        this.lookDX += Math.max(-140, Math.min(140, mx));
+        this.lookDY += Math.max(-140, Math.min(140, my));
+        this.edgeTurnX = 0;
       } else {
         if (!this.hasPointerPos) {
           this.lastX = e.clientX;
@@ -92,14 +106,22 @@ export class InputSystem {
         const dy = e.clientY - this.lastY;
         this.lastX = e.clientX;
         this.lastY = e.clientY;
-        if (Math.abs(dx) > 180 || Math.abs(dy) > 180) return;
-        this.lookDX += Math.max(-40, Math.min(40, dx));
-        this.lookDY += Math.max(-40, Math.min(40, dy));
+        if (Math.abs(dx) <= 280 && Math.abs(dy) <= 280) {
+          this.lookDX += Math.max(-110, Math.min(110, dx));
+          this.lookDY += Math.max(-110, Math.min(110, dy));
+        }
+
+        // Gentle controlled edge-turn ONLY in outer 18px strip when browser isn't pointer-locked
+        const w = window.innerWidth || 1280;
+        if (e.clientX < 18) this.edgeTurnX = -1;
+        else if (e.clientX > w - 18) this.edgeTurnX = 1;
+        else this.edgeTurnX = 0;
       }
     };
 
     this._onMouseLeave = () => {
       this.hasPointerPos = false;
+      this.edgeTurnX = 0;
     };
 
     this._onWheel = (e) => {
@@ -167,6 +189,7 @@ export class InputSystem {
     this.wheelDelta = 0;
     this.shotQueued = false;
     this.hasPointerPos = false;
+    this.edgeTurnX = 0;
   }
 
   isDown(code) {
@@ -207,9 +230,10 @@ export class InputSystem {
   }
 
   consumeLook() {
+    const edge = this.pointerLocked ? 0 : this.edgeTurnX * 7.5;
     const out = {
-      dx: Math.max(-65, Math.min(65, this.lookDX)),
-      dy: Math.max(-65, Math.min(65, this.lookDY)),
+      dx: Math.max(-220, Math.min(220, this.lookDX + edge)),
+      dy: Math.max(-220, Math.min(220, this.lookDY)),
       wheel: this.wheelDelta,
     };
     this.lookDX = 0;
@@ -247,7 +271,7 @@ export class InputSystem {
     window.removeEventListener('mouseup', this._onMouseUp);
     window.removeEventListener('mousemove', this._onMouseMove);
     this.dom.removeEventListener('mouseleave', this._onMouseLeave);
-    this.dom.removeEventListener('wheel', this._onWheel);
+    this.dom.removeEventListener('wheel', this._onWheel, { passive: true });
     this.dom.removeEventListener('contextmenu', this._onContextMenu);
     window.removeEventListener('blur', this._onBlur);
   }

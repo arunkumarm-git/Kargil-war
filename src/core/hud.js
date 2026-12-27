@@ -480,8 +480,8 @@ export class HudSystem {
     this.els.suppressionVignette.style.opacity = String(player.suppression * 0.62);
 
     this.els.lockHint.textContent = pointerLocked
-      ? 'Crosshair locked · LMB fire · RMB aim · Esc pause'
-      : 'Move mouse to aim · LMB fire · RMB aim · Esc pause';
+      ? '360° look locked · LMB fire · RMB aim · Esc pause'
+      : 'Click canvas to lock 360° mouse look · Esc pause';
 
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
