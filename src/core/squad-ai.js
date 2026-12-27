@@ -14,6 +14,7 @@ export class SquadAISystem {
     this.heightAt = () => 0;
     this.obstacles = [];
     this.coverNodes = [];
+    this.stealthMode = false; // When true, allies strictly HOLD FIRE & mirror Arjun's crouch/prone!
     this.onFootstep = null;
     this.onAutoSmoke = null; // ({ origin, velocity, fuse, kind:'smoke' }) => void
     this._tmp = new THREE.Vector3();
@@ -53,6 +54,10 @@ export class SquadAISystem {
     };
     this.allies.push(ally);
     return ally;
+  }
+
+  setStealthMode(flag) {
+    this.stealthMode = !!flag;
   }
 
   resetAutoSmoke() {
@@ -99,6 +104,7 @@ export class SquadAISystem {
       // Veteran rescue: Thapa automatically pops covering smoke ONCE if Arjun drops < 30 HP without smoke!
       if (
         engaged &&
+        !this.stealthMode &&
         a.role === 'thapa' &&
         !a.autoSmokeUsed &&
         !player.dead &&
@@ -128,7 +134,7 @@ export class SquadAISystem {
         }
       }
 
-      const targetEnemy = engaged ? this._findTarget(a, combat) : null;
+      const targetEnemy = engaged && !this.stealthMode ? this._findTarget(a, combat) : null;
       let pose = 'idle';
       let moving = false;
 
@@ -136,19 +142,36 @@ export class SquadAISystem {
         const arrived = this._stepToward(a, a.holdTarget.x, a.holdTarget.z, 5.2, dt);
         moving = !arrived;
         if (moving) {
-          pose = 'sprint';
-          a.walkCycle += dt * 1.3;
+          pose = this.stealthMode ? 'crouch' : 'sprint';
+          a.walkCycle += dt * (this.stealthMode ? 0.8 : 1.3);
         }
       } else if (a.mode === 'follow') {
         const tx = player.position.x + a.followOffset.x;
         const tz = player.position.z + a.followOffset.z;
         const dist = Math.hypot(tx - a.mesh.position.x, tz - a.mesh.position.z);
         if (dist > 3.2) {
-          const spd = dist > 9 ? 6.4 : 4.6;
+          let spd = dist > 9 ? 6.4 : 4.6;
+          if (player.prone) {
+            spd = dist > 12 ? 3.4 : 1.85;
+            pose = 'proneCrawl';
+          } else if (player.crouching || this.stealthMode) {
+            spd = dist > 10 ? 4.4 : 2.95;
+            pose = 'crouch';
+          } else {
+            pose = dist > 9 ? 'sprint' : 'walk';
+          }
           this._stepToward(a, tx, tz, spd, dt);
-          pose = dist > 9 ? 'sprint' : 'walk';
           moving = true;
-          a.walkCycle += dt * (dist > 9 ? 1.3 : 1.0);
+          a.walkCycle += dt * (player.prone ? 0.55 : pose === 'sprint' ? 1.3 : pose === 'crouch' ? 0.72 : 1.0);
+        }
+      }
+
+      // Mirror Arjun's stance when stationary (crouch/prone in stealth or under fire!)
+      if (!moving && !targetEnemy) {
+        if (player.prone) {
+          pose = 'prone';
+        } else if (player.crouching || this.stealthMode || (engaged && player.suppression > 0.25)) {
+          pose = 'crouch';
         }
       }
 

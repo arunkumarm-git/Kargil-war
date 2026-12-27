@@ -52,9 +52,9 @@ function createSearchlightCone(world, x, y, z, baseYaw, range = 34, sweepAmp = 0
   const halfAngle = 0.22;
   const rEnd = Math.tan(halfAngle) * range;
   const geo = new THREE.ConeGeometry(rEnd, range, 18, 1, true);
-  // Orient cone pointing horizontally out along +Z with gentle downward tilt
+  // Orient cone pointing OUT along +Z and tilted cleanly DOWN onto the snowy switchback trail!
   geo.translate(0, -range * 0.5, 0);
-  geo.rotateX(-Math.PI * 0.5 + 0.12);
+  geo.rotateX(Math.PI * 0.5 - 0.24);
   const mat = new THREE.MeshBasicMaterial({
     color: 0xffd584,
     transparent: true,
@@ -175,7 +175,7 @@ export default {
   fogDensityOverride: 0.0068,
   windLevel: 0.072,
   windFreq: 400,
-  allowEnemyFire: true,
+  allowEnemyFire: false, // Holds all distant fire until player breaks stealth or gets spotted!
   endingLine: 'Naik Joseph: "Take my medic kit, Arjun… keep them alive on Point 5140."',
   historicalNote:
     'Historical Context: After costly daylight failures, Indian infantry assaulted the towering Tololing ridge overlooking NH-1D under cover of darkness in mid-June 1999, clearing fortified bunkers rock by rock. Its recapture reopened the Dras highway and marked the turning point of Operation Vijay. The squad shown here is fictional.',
@@ -323,6 +323,10 @@ export default {
     player.reset({ x: 0, z: 116, yaw: 0.0 });
     player.smokeGrenades = 2;
 
+    // Keep Thapa & Joseph strictly silent & crouched/prone behind Arjun until stealth breaks!
+    squad.setStealthMode(true);
+    this.allowEnemyFire = false;
+
     const coverNodes = combat.autoCoverFromObstacles(obstacles, 1);
     squad.configure({ heightAt: H, obstacles, coverNodes });
     const thapaAlly = squad.spawnAlly({ id: 'thapa', role: 'thapa', x: 1.8, z: 113, ry: Math.PI, followOffset: { x: 2.0, z: -3.0 } });
@@ -380,12 +384,25 @@ export default {
     this._bunkerCleared = [false, false, false];
     void s1; void s2;
 
+    // Chain enemy gunshot noise spikes onto StealthFeature while keeping compass blips intact!
+    this._origOnEnemyShot = combat.onEnemyShot;
+    combat.onEnemyShot = (pos) => {
+      if (this._origOnEnemyShot) this._origOnEnemyShot(pos);
+      if (this.stealth) {
+        const d = Math.hypot(player.position.x - pos.x, player.position.z - pos.z);
+        const spike = Math.max(0.28, Math.min(0.95, 1.0 - d / 145));
+        this.stealth.addNoiseSpike(spike, 1.1);
+      }
+    };
+
     // Features: Stealth & Noise Meter + Altitude Breath + BriefingMap!
     this.stealth = new StealthFeature(featureHud, player, input, hud, audio);
     this.stealth.configure({
       searchlights: this._searchlights,
       screeZones,
       onSpotted: () => {
+        this.allowEnemyFire = true;
+        squad.setStealthMode(false);
         this._launchIlluminationFlare(ctx);
         combat.alertAll(player.position);
         hud.queueSubtitle('Imran (Radio)', '[STATIC] Illumination flare up! They have seen the squad — go loud! Smoke and grenades!', 4.0);
@@ -619,6 +636,17 @@ export default {
 
     let prompt = this.stealth.update(dt, combat.enemies, inSmoke);
 
+    // If Arjun fires loudly or alerts any bunker enemy, immediately transition comrades & bunkers to combat!
+    if (!this.stealth.compromised && (player.muzzleTimer > 0 || combat.blackboard.squadAlerted)) {
+      this.stealth.compromised = true;
+      this.stealth.awareness = 100;
+      this.allowEnemyFire = true;
+      ctx.squad.setStealthMode(false);
+      this._launchIlluminationFlare(ctx);
+      combat.alertAll(player.position);
+      hud.queueSubtitle('Imran (Radio)', '[STATIC] Illumination flare up! They have seen the squad — go loud! Smoke and grenades!', 4.0);
+    }
+
     // Early silent takedown tutorial cue
     if (!this.takedownHintShown && player.position.z < 76) {
       this.takedownHintShown = true;
@@ -707,11 +735,19 @@ export default {
     if (this.stealth) {
       this.stealth.restoreState(data.stealth);
       this.stealth.setEnabled(this.phase !== 'intro' && this.phase !== 'ending');
+      this.allowEnemyFire = !!this.stealth.compromised;
+      if (this._lastCtx?.squad) this._lastCtx.squad.setStealthMode(!this.stealth.compromised);
     }
     if (this.altitude) this.altitude.reset();
   },
 
   dispose() {
+    if (this._lastCtx?.combat && this._origOnEnemyShot !== undefined) {
+      this._lastCtx.combat.onEnemyShot = this._origOnEnemyShot;
+    }
+    if (this._lastCtx?.squad) {
+      this._lastCtx.squad.setStealthMode(false);
+    }
     if (this.stealth) {
       this.stealth.dispose();
       this.stealth = null;

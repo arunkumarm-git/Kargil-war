@@ -17,6 +17,8 @@ export class StealthFeature {
     this.compromised = false; // True once spotted / loud alarm triggered
     this.awareness = 0; // 0..100
     this.noiseDisplay = 0;
+    this._noisePeak = 0;
+    this._noiseHold = 0;
     this.inLight = false;
     this.onScree = false;
 
@@ -66,10 +68,17 @@ export class StealthFeature {
     this.el.classList.toggle('hidden', !this.enabled);
   }
 
+  addNoiseSpike(level = 0.95, holdSec = 1.25) {
+    this._noisePeak = Math.max(this._noisePeak, Math.min(1.0, level));
+    this._noiseHold = Math.max(this._noiseHold, holdSec);
+  }
+
   reset() {
     this.compromised = false;
     this.awareness = 0;
     this.noiseDisplay = 0;
+    this._noisePeak = 0;
+    this._noiseHold = 0;
     this.inLight = false;
     this.onScree = false;
   }
@@ -120,10 +129,20 @@ export class StealthFeature {
     this.onScree = this._checkOnScree();
     this.inLight = !inSmoke && this._checkInSearchlight();
 
+    // Real gunshot noise spikes! Firing a rifle rockets noise to 100% immediately!
+    if (this.player.muzzleTimer > 0) {
+      this.addNoiseSpike(1.0, 1.5);
+    }
+    if (this._noiseHold > 0) {
+      this._noiseHold -= dt;
+    } else {
+      this._noisePeak = Math.max(0, this._noisePeak - dt * 0.65);
+    }
+
     const baseNoise = this.player.noiseLevel || 0.08;
     const screeMult = this.onScree && !this.player.prone ? (this.player.crouching ? 1.3 : 1.75) : 1.0;
-    const effNoise = Math.min(1.0, baseNoise * screeMult);
-    this.noiseDisplay += (effNoise - this.noiseDisplay) * Math.min(1, dt * 8);
+    const effNoise = Math.max(this._noisePeak, Math.min(1.0, baseNoise * screeMult));
+    this.noiseDisplay += (effNoise - this.noiseDisplay) * Math.min(1, dt * (effNoise > this.noiseDisplay ? 18 : 6));
 
     // Check silent close-range takedown behind unaware enemy!
     let prompt = '';
