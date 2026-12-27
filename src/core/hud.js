@@ -9,6 +9,7 @@ export class HudSystem {
     this.subtitleTimer = 0;
     this.toastTimer = 0;
     this.introTimer = 0;
+    this.hitArcList = []; // { angleDeg, age, life }
 
     this._buildDom();
   }
@@ -49,6 +50,7 @@ export class HudSystem {
           <span class="ch-line ch-r"></span>
           <span class="ch-dot"></span>
           <span id="hit-marker"></span>
+          <div id="hit-arcs"></div>
         </div>
 
         <div id="hud-prompt" class="hidden"></div>
@@ -76,6 +78,7 @@ export class HudSystem {
           <div class="ammo-row">
             <div id="ammo-display"><span id="ammo-mag">20</span><span class="ammo-sep">/</span><span id="ammo-res">80</span></div>
             <div id="grenade-count">G: 3</div>
+            <div id="smoke-count">T: 2</div>
           </div>
           <div id="lock-hint">Move mouse to aim · LMB fire · RMB aim · Esc pause</div>
         </div>
@@ -126,9 +129,8 @@ export class HudSystem {
             <span><kbd>C</kbd> Crouch (Toggle)</span>
             <span><kbd>Space</kbd> Jump/Vault</span>
             <span><kbd>1-3</kbd> Guns</span>
-            <span><kbd>LMB</kbd> Fire</span>
-            <span><kbd>RMB/V</kbd> Aim</span>
-            <span><kbd>G</kbd> Grenade</span>
+            <span><kbd>G</kbd> Frag</span>
+            <span><kbd>T</kbd> Smoke</span>
             <span><kbd>B</kbd> Binoculars</span>
             <span><kbd>R</kbd> Reload</span>
           </footer>
@@ -199,6 +201,7 @@ export class HudSystem {
       fps: q('hud-fps'),
       crosshair: q('crosshair'),
       hitMarker: q('hit-marker'),
+      hitArcs: q('hit-arcs'),
       prompt: q('hud-prompt'),
       toast: q('hud-toast'),
       subWrap: q('hud-subtitles'),
@@ -209,6 +212,7 @@ export class HudSystem {
       badgeReload: q('badge-reload'),
       badgeSupp: q('badge-supp'),
       grenadeCount: q('grenade-count'),
+      smokeCount: q('smoke-count'),
       weaponIcon: q('weapon-icon'),
       weaponName: q('weapon-name'),
       weaponMeta: q('weapon-meta'),
@@ -410,6 +414,11 @@ export class HudSystem {
     this.showScreen('complete');
   }
 
+  triggerHitArc(angleDeg = 0) {
+    this.hitArcList.push({ angleDeg, age: 0, life: 1.15 });
+    if (this.hitArcList.length > 4) this.hitArcList.shift();
+  }
+
   update(dt, player, fps, pointerLocked) {
     const pct = Math.max(0, Math.min(100, (player.health / player.maxHealth) * 100));
     this.els.hpFill.style.width = `${pct}%`;
@@ -418,6 +427,25 @@ export class HudSystem {
     this.els.ammoMag.textContent = String(player.ammo);
     this.els.ammoRes.textContent = String(player.reserve);
     this.els.grenadeCount.textContent = `G: ${player.grenades}`;
+    if (this.els.smokeCount) this.els.smokeCount.textContent = `T: ${player.smokeGrenades ?? 0}`;
+
+    // Update curved directional red hit arcs around crosshair
+    if (this.els.hitArcs) {
+      let arcHtml = '';
+      for (let i = this.hitArcList.length - 1; i >= 0; i--) {
+        const a = this.hitArcList[i];
+        a.age += dt;
+        if (a.age >= a.life) {
+          this.hitArcList.splice(i, 1);
+          continue;
+        }
+        const op = Math.max(0, 1 - a.age / a.life).toFixed(2);
+        arcHtml += `<svg class="hit-arc" viewBox="0 0 120 120" style="transform:translate(-50%,-50%) rotate(${a.angleDeg.toFixed(1)}deg);opacity:${op}">
+          <path d="M 38 16 A 48 48 0 0 1 82 16" fill="none" stroke="#ff3d2e" stroke-width="5" stroke-linecap="round"/>
+        </svg>`;
+      }
+      this.els.hitArcs.innerHTML = arcHtml;
+    }
     const activeWep = player.getActiveWeapon ? player.getActiveWeapon() : null;
     if (activeWep) {
       this.els.weaponName.textContent = activeWep.name;

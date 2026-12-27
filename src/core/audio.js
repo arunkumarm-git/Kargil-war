@@ -10,6 +10,8 @@ export class AudioSystem {
     this.windTarget = 0.055;
     this.unlocked = false;
     this.onChange = null;
+    this.samples = new Map(); // name -> AudioBuffer (optional CC0 files in assets/audio/)
+    this._samplesProbed = false;
   }
 
   unlock() {
@@ -24,8 +26,57 @@ export class AudioSystem {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       this._startWindLoop();
       this.unlocked = true;
+      this._probeSamples();
     } catch {
       /* Audio blocked or unavailable */
+    }
+  }
+
+  async _probeSamples() {
+    if (this._samplesProbed || !this.ctx) return;
+    this._samplesProbed = true;
+    // Optional drop-in CC0 sound files (e.g., Kenney Impact Sounds / OpenGameArt CC0 shots)
+    const manifest = {
+      shot: ['assets/audio/shot_insas.ogg', 'assets/audio/shot_insas.wav'],
+      enemyShot: ['assets/audio/shot_enemy.ogg', 'assets/audio/shot_enemy.wav'],
+      impactRock: ['assets/audio/impact_rock.ogg', 'assets/audio/impact_rock.wav'],
+      impactWood: ['assets/audio/impact_wood.ogg', 'assets/audio/impact_wood.wav'],
+      impactMetal: ['assets/audio/impact_metal.ogg', 'assets/audio/impact_metal.wav'],
+      impactDirt: ['assets/audio/impact_dirt.ogg', 'assets/audio/impact_dirt.wav'],
+      step: ['assets/audio/step_snow.ogg', 'assets/audio/step_rock.ogg'],
+      explosion: ['assets/audio/explosion.ogg', 'assets/audio/explosion.wav'],
+      reload: ['assets/audio/reload.ogg', 'assets/audio/reload.wav'],
+    };
+    for (const [key, urls] of Object.entries(manifest)) {
+      for (const url of urls) {
+        try {
+          const head = await fetch(url, { method: 'HEAD' });
+          if (!head.ok) continue;
+          const res = await fetch(url);
+          const buf = await res.arrayBuffer();
+          const decoded = await this.ctx.decodeAudioData(buf);
+          this.samples.set(key, decoded);
+          break;
+        } catch {
+          /* Silently stay on procedural synth fallback */
+        }
+      }
+    }
+  }
+
+  _playSample(name, vol = 0.85) {
+    if (!this.ctx || !this.samples.has(name) || this.muted) return false;
+    try {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.samples.get(name);
+      src.playbackRate.value = 0.94 + Math.random() * 0.12;
+      const g = this.ctx.createGain();
+      g.gain.value = vol;
+      src.connect(g).connect(this.ctx.destination);
+      src.start();
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -147,6 +198,7 @@ export class AudioSystem {
   play(name) {
     if (this.muted) return;
     this.unlock();
+    if (this._playSample(name)) return;
     switch (name) {
       case 'shot':
         // Crisp 5.56 rifle crack + punch + faint mountain tail
@@ -261,6 +313,13 @@ export class AudioSystem {
         break;
       case 'mortarWhistle':
         this._tone(1950, 360, 1.55, 0.13, 'sine');
+        break;
+      case 'smokeHiss':
+        this._noise(2.2, 2400, 0.16, 1.1, 'bandpass');
+        break;
+      case 'pickup':
+        this._tone(580, 880, 0.09, 0.09, 'triangle');
+        this._tone(880, 1180, 0.1, 0.08, 'triangle', 0.07);
         break;
       default:
         break;

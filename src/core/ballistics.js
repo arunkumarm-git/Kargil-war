@@ -59,6 +59,7 @@ export class BallisticsSystem {
 
     this.projectiles.push({
       pos: origin.clone(),
+      originPos: origin.clone(),
       tail: visualOrigin.clone(),
       vel,
       damage,
@@ -230,7 +231,7 @@ export class BallisticsSystem {
         const dSq = this._distToSegmentSq(pCenter, this._prev, pr.pos);
         if (dSq < hitRadius * hitRadius) {
           this.spawnImpact(pr.pos, 'flesh');
-          if (onPlayerHit) onPlayerHit(pr.damage, pr.vel.clone().normalize());
+          if (onPlayerHit) onPlayerHit(pr.damage, pr.vel.clone().normalize(), pr.originPos);
           dead = true;
         } else if (!pr.suppressedPlayer && dSq < 2.3 * 2.3) {
           pr.suppressedPlayer = true;

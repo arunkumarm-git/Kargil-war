@@ -1,1 +1,15 @@
-[]
+﻿[
+    "models/characters/soldier_ual.glb",
+    "models/weapons/carbine.fbx",
+    "models/weapons/insas.fbx",
+    "models/weapons/slr.fbx",
+    "models/equipment/flaregun.fbx",
+    "models/equipment/medkit.fbx",
+    "models/equipment/radio.fbx",
+    "models/props/bonfire.fbx",
+    "models/props/goat.gltf",
+    "models/props/ration_can.fbx",
+    "models/props/shovel.fbx",
+    "models/props/yak.gltf",
+    "models/structures/tent.fbx"
+]

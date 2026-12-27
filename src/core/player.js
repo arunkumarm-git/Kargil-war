@@ -3,7 +3,7 @@
    cooked frag grenades (G) with arc preview, low-cover vaulting, suppression flinch,
    and clean checkpoint reset. */
 import { THREE } from './three-global.js';
-import { createTacticalSoldier } from './characters.js';
+import { createSoldier } from './model-loader.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { WEAPON_LIST } from './weapons.js';
 
@@ -16,7 +16,7 @@ export class PlayerController {
     this.input = input;
     this.audio = audio;
 
-    this.mesh = createTacticalSoldier('arjun');
+    this.mesh = createSoldier('arjun', 'insas');
     this.mesh.name = 'player-arjun';
     this.scene.add(this.mesh);
 
@@ -82,6 +82,8 @@ export class PlayerController {
     this.reserve = this.weapons[0].reserve;
     this.grenades = 3;
     this.maxGrenades = 3;
+    this.smokeGrenades = 2;
+    this.maxSmokeGrenades = 2;
     this.reloading = false;
     this.reloadTimer = 0;
     this.fireCooldown = 0;
@@ -114,6 +116,7 @@ export class PlayerController {
     this.canShoot = true;
     this.onShot = null;
     this.onGrenadeThrow = null;
+    this.onDamageTaken = null; // (attackerPos) => void for Hit-Direction Arc!
     this.onShellEject = null;
     this.onDeath = null;
 
@@ -138,6 +141,19 @@ export class PlayerController {
     this.reserve = slot.reserve;
   }
 
+  rebuildMesh() {
+    const pos = this.mesh.position.clone();
+    const rot = this.mesh.rotation.clone();
+    this.scene.remove(this.mesh);
+    this.mesh = createSoldier('arjun', this.getActiveWeapon().id);
+    this.mesh.name = 'player-arjun';
+    this.mesh.position.copy(pos);
+    this.mesh.rotation.copy(rot);
+    this.mesh.userData.muzzlePoint.add(this.muzzle);
+    this.mesh.userData.muzzlePoint.add(this.muzzleLight);
+    this.scene.add(this.mesh);
+  }
+
   switchWeapon(index) {
     if (index < 0 || index >= this.weapons.length || index === this.weaponIndex || this.dead) return;
     this.weapons[this.weaponIndex].ammo = this.ammo;
@@ -147,6 +163,9 @@ export class PlayerController {
     this.reloadTimer = 0;
     this.fireCooldown = 0.2;
     this._syncWeaponToFields();
+    if (this.mesh.userData.swapWeaponModel) {
+      this.mesh.userData.swapWeaponModel(this.getActiveWeapon().id);
+    }
     this.audio.play('uiClick');
   }
 
@@ -172,6 +191,7 @@ export class PlayerController {
     this._syncWeaponToFields();
     this.maxGrenades = grenades;
     this.grenades = grenades;
+    this.smokeGrenades = 2;
   }
 
   setVisible(flag) {
@@ -213,6 +233,7 @@ export class PlayerController {
     });
     this._syncWeaponToFields();
     this.grenades = grenades;
+    this.smokeGrenades = 2;
     this.reloading = false;
     this.reloadTimer = 0;
     this.fireCooldown = 0;
@@ -275,7 +296,7 @@ export class PlayerController {
     }
   }
 
-  damage(amount, shake = 0.25) {
+  damage(amount, shake = 0.25, attackerPos = null) {
     if (this.dead) return;
     this.health = Math.max(0, this.health - amount);
     this.damageFlash = Math.min(1, this.damageFlash + 0.65);
@@ -283,6 +304,7 @@ export class PlayerController {
     this.screenShake = Math.min(0.9, this.screenShake + shake);
     this.regenDelay = 4.2;
     this.mesh.userData.triggerFlinch(0.8);
+    if (this.onDamageTaken && attackerPos) this.onDamageTaken(attackerPos);
     this.audio.play('hurt');
     if (this.health <= 0) {
       this.dead = true;
@@ -577,6 +599,16 @@ export class PlayerController {
 
     const targetNoise = !isMoving ? 0.05 : this.crouching ? 0.18 : this.sprinting ? 0.92 : 0.48;
     this.noiseLevel += (targetNoise - this.noiseLevel) * Math.min(1, dt * 6);
+
+    // Smoke grenade quick-toss (T)
+    if (this.input.consumeJustPressed('KeyT') && this.smokeGrenades > 0 && this.canShoot) {
+      this.smokeGrenades -= 1;
+      this.throwAnimTimer = 0.35;
+      const { origin, velocity } = this._computeGrenadeThrow();
+      if (this.onGrenadeThrow) {
+        this.onGrenadeThrow({ origin, velocity, fuse: 1.4, kind: 'smoke' });
+      }
+    }
 
     // Grenade cook & release (G)
     const gHeld = this.input.isDown('KeyG');

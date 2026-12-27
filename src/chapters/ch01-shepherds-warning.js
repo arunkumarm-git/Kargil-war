@@ -11,12 +11,8 @@
    Act V   — Plunging Fire Ambush, Flank Pincers at Stream Bridge, Mortar Warnings, Friendly Covering Fire & Ending */
 import { THREE } from '../core/three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
-import { createAsset, placeOnTerrain } from '../core/model-loader.js';
+import { createAsset, createSoldier, createYakAsset, createGoatAsset, placeOnTerrain } from '../core/model-loader.js';
 import {
-  createTacticalSoldier,
-  createShepherd,
-  createMountainGoat,
-  createYak,
   createPrayerCairn,
   createClueMarker,
 } from '../core/characters.js';
@@ -165,7 +161,7 @@ export default {
     'Historical Context: Inspired by the 3 May 1999 sighting in the Batalik/Garkhon sector by local shepherd Tashi Namgyal — who alerted an Indian Army outpost after spotting armed men building stone positions with no tracks from the Indian side — and the early May reconnaissance patrols that uncovered the fortified intrusion ahead of Operation Vijay. The squad shown here (Arjun, Thapa, Rao, Imran) is fictional.',
 
   init(ctx) {
-    const { world, player, combat, physics, checkpoints, hud, atmosphere, quality, cutscene, featureHud, camera, input, audio } = ctx;
+    const { world, player, combat, squad, compass, physics, checkpoints, hud, atmosphere, quality, cutscene, featureHud, camera, input, audio } = ctx;
 
     const segs = quality === 'low' ? 112 : quality === 'high' ? 184 : 148;
     const land = KargilGraphics.terrain(340, 62, segs, {
@@ -210,15 +206,11 @@ export default {
     world.add(placeOnTerrain(createAsset('tent'), H, -9.8, 117.5, 0.95));
     addObstacle(-9.8, 117.5, 2.0, 2.1, true, 'dirt');
 
-    // Warm flickering outpost campfire/brazier + gentle smoke wisp
+    // Warm flickering outpost campfire/brazier (Quaternius bonfire.fbx when loaded!)
     const fireX = -5.8;
     const fireZ = 115.6;
     const fireY = H(fireX, fireZ);
-    const brazier = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.45, 0.35, 0.25, 8),
-      new THREE.MeshStandardMaterial({ color: 0x3b3530, roughness: 0.9 })
-    );
-    brazier.position.set(fireX, fireY + 0.12, fireZ);
+    const brazier = placeOnTerrain(createAsset('bonfire'), H, fireX, fireZ, 0);
     world.add(brazier);
     const ember = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -258,26 +250,22 @@ export default {
     world.add(kitCrate, binoProp);
     this._kitPos = new THREE.Vector3(3.6, H(3.6, 113.4), 113.4);
 
-    // Cast at Outpost
-    const shepherd = placeOnTerrain(createShepherd(), H, -1.6, 111.5, 2.5);
+    // Cast at Outpost (Quaternius rigged GLB/FBX characters + animated Yak/Goats!)
+    const shepherd = placeOnTerrain(createSoldier('shepherd'), H, -1.6, 111.5, 2.5);
     world.add(shepherd);
     this._shepherd = shepherd;
 
-    const thapa = placeOnTerrain(createTacticalSoldier('thapa'), H, 1.5, 111.8, -1.6);
-    world.add(thapa);
-    this._thapa = thapa;
-
-    const rao = placeOnTerrain(createTacticalSoldier('rao'), H, -2.9, 113.2, -0.8);
+    const rao = placeOnTerrain(createSoldier('rao', 'insas'), H, -2.9, 113.2, -0.8);
     world.add(rao);
     this._rao = rao;
 
-    const imran = placeOnTerrain(createTacticalSoldier('imran'), H, -5.1, 113.9, 0.6);
+    const imran = placeOnTerrain(createSoldier('imran', 'insas'), H, -5.1, 113.9, 0.6);
     world.add(imran);
     this._imran = imran;
 
-    // Herd: Dark Ladakhi Yak + Mountain Goats
+    // Herd: Quaternius Bull (tinted Yak) + Alpaca (mountain goats)!
     this._animals = [];
-    const yak = placeOnTerrain(createYak(), H, -6.2, 110.2, 1.1);
+    const yak = placeOnTerrain(createYakAsset(), H, -6.2, 110.2, 1.1);
     world.add(yak);
     this._animals.push({ mesh: yak, seed: 0.4 });
     [
@@ -285,7 +273,7 @@ export default {
       { x: -7.1, z: 108.5, ry: 2.3, col: 0xb7aa98 },
       { x: -9.0, z: 109.6, ry: -0.5, col: 0xe3dcd0 },
     ].forEach((g, idx) => {
-      const goat = placeOnTerrain(createMountainGoat(g.col), H, g.x, g.z, g.ry);
+      const goat = placeOnTerrain(createGoatAsset(g.col), H, g.x, g.z, g.ry);
       world.add(goat);
       this._animals.push({ mesh: goat, seed: idx * 1.9 + 1.0 });
     });
@@ -442,6 +430,24 @@ export default {
     const flankA = combat.spawnEnemy({ id: 'ch1-f1', role: 'flanker', x: -32, z: -74, range: 105 });
     const flankB = combat.spawnEnemy({ id: 'ch1-f2', role: 'flanker', x: 32, z: -74, range: 105 });
     this._flankers = [flankA, flankB];
+
+    // Live Squad Companion AI: Havildar Thapa walks ON TOP of the bridge, takes cover, and returns fire!
+    squad.configure({ heightAt: H, obstacles, coverNodes });
+    const thapaAlly = squad.spawnAlly({
+      id: 'thapa',
+      role: 'thapa',
+      x: 1.5,
+      z: 111.8,
+      ry: -1.6,
+      followOffset: { x: 2.0, z: -3.2 },
+    });
+    thapaAlly.mode = 'hold';
+    thapaAlly.holdTarget = { x: 1.5, z: 111.8 };
+    this._thapa = thapaAlly.mesh;
+    this._thapaAlly = thapaAlly;
+    const thapa = this._thapa;
+
+    compass.setObjective({ label: 'OUTPOST', x: -4.4, z: 114.2 });
 
     // Features: Altitude Stamina + Upgraded Spotting Recon (4 hidden positions + Exposure!)
     this.altitude = new AltitudeStamina(featureHud, player, audio);
@@ -657,7 +663,7 @@ export default {
     const { player, hud, physics, combat, cutscene, input, audio } = ctx;
     this.time += dt;
 
-    if (this._shepherd) this._shepherd.userData.setPose(this.shepherdPose, this.time);
+    if (this._shepherd) this._shepherd.userData.setPose(this.shepherdPose, this.time, dt);
     for (const a of this._animals) a.mesh.userData.update(this.time, a.seed);
     for (const c of this._cairns) c.userData.update(this.time);
     if (this._fireLight) {
@@ -686,26 +692,37 @@ export default {
       });
     }
 
-    // Dynamic Thapa leading up the mountain during Act III
-    if (this._thapa && !cutscene.active && (this.phase === 'prep' || this.phase === 'climb')) {
-      const targetZ = this.phase === 'prep' ? 99 : Math.max(-16.5, player.position.z - 4.6);
-      const targetX = trailCenterX(targetZ) + 1.5;
-      const dx = targetX - this._thapa.position.x;
-      const dz = targetZ - this._thapa.position.z;
-      const d = Math.hypot(dx, dz);
-      if (d > 0.6) {
-        this._thapa.position.x += (dx / d) * 4.9 * dt;
-        this._thapa.position.z += (dz / d) * 4.9 * dt;
-        this._thapa.position.y = this._H(this._thapa.position.x, this._thapa.position.z);
-        this._thapa.rotation.y = Math.atan2(dx, dz);
-        this._thapa.userData.setPose('sprint', this.time * 1.15, dt);
-      } else {
-        this._thapa.rotation.y = Math.PI;
-        this._thapa.userData.setPose('crouchAim', this.time, dt);
+    // Let Squad AI drive Thapa during prep/climb/retreat (only keep him holding in outpost intro!)
+    if (this._thapaAlly && !cutscene.active) {
+      if (this.phase === 'prep') {
+        this._thapaAlly.mode = 'hold';
+        this._thapaAlly.holdTarget = { x: 1.5, z: 101.5 };
+      } else if (this.phase === 'climb' || this.phase === 'retreat') {
+        this._thapaAlly.mode = 'follow';
+      } else if (this.phase === 'spot') {
+        this._thapaAlly.mode = 'hold';
+        this._thapaAlly.holdTarget = { x: 2.4, z: -16.5 };
       }
     }
 
     if (cutscene.active) return;
+
+    // Update top horizontal compass objective pip for each act!
+    if (this.phase === 'prep') {
+      if (!this.prepDone.radio) ctx.compass.setObjective({ label: 'RADIO MAP', x: this._radioPos.x, z: this._radioPos.z });
+      else if (!this.prepDone.kit) ctx.compass.setObjective({ label: 'RECON KIT', x: this._kitPos.x, z: this._kitPos.z });
+      else ctx.compass.setObjective({ label: 'GATE NORTH', x: 0, z: 100 });
+    } else if (this.phase === 'climb') {
+      ctx.compass.setObjective({ label: 'RECON SPUR', x: 0, z: -14 });
+    } else if (this.phase === 'spot') {
+      ctx.compass.setObjective({ label: 'ENEMY RIDGE', x: 0, z: -91 });
+    } else if (this.phase === 'retreat') {
+      ctx.compass.setObjective(
+        player.position.z < 75
+          ? { label: 'STREAM BRIDGE', x: trailCenterX(68), z: 77 }
+          : { label: 'VALLEY OUTPOST', x: 0, z: 104 }
+      );
+    }
 
     // === ACT II: OUTPOST PREP ===
     if (this.phase === 'prep') {
@@ -800,11 +817,12 @@ export default {
       // Fallback ammo crate at Jubbar Stream Bridge
       let prompt = '';
       if (!this.bridgeAmmoUsed && Math.hypot(player.position.x - this._bridgeAmmoPos.x, player.position.z - this._bridgeAmmoPos.z) < 3.4) {
-        prompt = '[E] Emergency Ammo Cache (+40 rounds, +1 grenade)';
+        prompt = '[E] Emergency Ammo Cache (+40 rounds, +1 frag, +1 smoke)';
         if (input.consumeJustPressed('KeyE')) {
           this.bridgeAmmoUsed = true;
           player.addAmmo(40);
           player.grenades += 1;
+          player.smokeGrenades += 1;
           audio.play('reload');
           hud.showToast('Resupplied at Bridge Cache!', 2.2);
         }

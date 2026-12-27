@@ -7,8 +7,7 @@
    - Shared squad blackboard (lastKnownPlayerPos, grenade threats, reinforcement waves)
    - 2D screen-space AI callout barks & cancelable reinforcement countdown rings */
 import { THREE } from './three-global.js';
-import { createTacticalSoldier } from './characters.js';
-import { disposeObject } from './model-loader.js';
+import { createSoldier, disposeObject } from './model-loader.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 
 export class CombatSystem {
@@ -43,6 +42,7 @@ export class CombatSystem {
     };
 
     this.onReinforcementEvent = null; // (type, info) => void
+    this.onEnemyShot = null; // (pos) => void (used by Compass acoustic blips)
     this.onTagData = null; // callback optional
 
     this._v = new THREE.Vector3();
@@ -163,7 +163,8 @@ export class CombatSystem {
   }) {
     const visualWho =
       role === 'caller' ? 'caller' : role === 'flanker' ? 'flanker' : role === 'gunner' ? 'gunner' : 'enemy';
-    const mesh = createTacticalSoldier(visualWho);
+    const wepId = role === 'gunner' ? 'slr' : role === 'flanker' ? 'smg' : 'insas';
+    const mesh = createSoldier(visualWho, wepId);
     const gy = y !== null ? y : this.heightAt(x, z);
     mesh.position.set(x, gy, z);
     mesh.rotation.y = ry;
@@ -290,6 +291,18 @@ export class CombatSystem {
       if (perpSq < o.r * o.r) {
         const rayY = a.y + (b.y - a.y) * (proj / len);
         if (rayY < (o.y ?? this.heightAt(o.x, o.z)) + (o.h || 1.6)) return false;
+      }
+    }
+    // Active smoke grenade clouds genuinely break enemy line of sight!
+    if (this.physics?.getActiveSmokeClouds) {
+      const clouds = this.physics.getActiveSmokeClouds();
+      for (const sc of clouds) {
+        const sx = sc.x - a.x;
+        const sz = sc.z - a.z;
+        const proj = sx * nx + sz * nz;
+        if (proj <= 0.2 || proj >= len - 0.2) continue;
+        const perpSq = sx * sx + sz * sz - proj * proj;
+        if (perpSq < sc.radius * sc.radius) return false;
       }
     }
     return true;
@@ -523,7 +536,7 @@ export class CombatSystem {
     const pd = player.position.distanceTo(center);
     if (pd <= radius && !player.dead) {
       const f = 1 - pd / radius;
-      player.damage(Math.round(58 * f), 0.75 * f);
+      player.damage(Math.round(58 * f), 0.75 * f, center);
       const push = player.position.clone().sub(center).setY(0).normalize().multiplyScalar(11 * f);
       player.applyKnockback(push);
     } else if (pd <= radius * 2.1) {
@@ -553,7 +566,7 @@ export class CombatSystem {
         if (this.onReinforcementEvent) this.onReinforcementEvent('cancelled', { enemy });
       }
 
-      // Hide standing rig and swap to physics ragdoll + optional helmet pop!
+      // Trigger real Death01 clip on rigged GLB or ragdoll collapse!
       enemy.mesh.visible = false;
       if (this.physics) {
         const power = isBlast ? 12.5 : zone === 'head' ? 7.5 : 5.2;
@@ -572,6 +585,10 @@ export class CombatSystem {
             enemy.mesh.userData.helmetColor || 0x867e67
           );
         }
+        // Drop weapon + ammo pouch on death!
+        const dropWep = enemy.role === 'gunner' ? 'slr' : enemy.role === 'flanker' ? 'smg' : 'insas';
+        const hasBonus = enemy.role === 'caller' || enemy.role === 'gunner' || Math.random() < 0.25;
+        this.physics.spawnAmmoDrop(enemy.mesh.position, shotDir, dropWep, hasBonus);
       }
       return true;
     }
@@ -704,6 +721,7 @@ export class CombatSystem {
     this.enemyMuzzleLight.position.copy(this._v2);
     this.enemyMuzzleLight.intensity = 6.0;
     this._enemyLightTimer = 0.06;
+    if (this.onEnemyShot) this.onEnemyShot(e.mesh.position);
     this.audio.play('enemyShot');
   }
 
@@ -724,8 +742,8 @@ export class CombatSystem {
           this.damageEnemy(enemy, dmg, zone, hitPoint, shotDir, false);
           player.triggerHitMarker(zone === 'head');
         },
-        onPlayerHit: (dmg) => {
-          player.damage(dmg, 0.22);
+        onPlayerHit: (dmg, _dir, attackerPos) => {
+          player.damage(dmg, 0.22, attackerPos);
         },
         onNearPlayerMiss: () => {
           player.addSuppression(0.42);

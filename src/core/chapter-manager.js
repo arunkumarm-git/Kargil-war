@@ -10,11 +10,12 @@ import { PhysicsSystem } from './physics.js';
 import { BallisticsSystem } from './ballistics.js';
 import { PlayerController } from './player.js';
 import { CombatSystem } from './combat.js';
+import { SquadAISystem } from './squad-ai.js';
+import { CompassBar } from './compass.js';
 import { CutscenePlayer } from './cutscene.js';
 import { CheckpointSystem, loadProgress, saveProgress } from './checkpoints.js';
 import { HudSystem } from './hud.js';
-import { createAsset, loadManifest, placeOnTerrain } from './model-loader.js';
-import { createTacticalSoldier } from './characters.js';
+import { createAsset, createSoldier, preloadRuntimeModels, placeOnTerrain } from './model-loader.js';
 import { CHAPTER_REGISTRY } from '../chapters/registry.js';
 
 export class ChapterManager {
@@ -40,6 +41,7 @@ export class ChapterManager {
     this.player = new PlayerController(this.engine.scene, this.engine.camera, this.input, this.audio);
     this.combat = new CombatSystem(this.engine.worldGroup, this.audio, this.physics, this.ballistics);
     this.combat.setDifficulty(this.progress.difficulty);
+    this.squad = new SquadAISystem(this.engine.worldGroup, this.audio, this.ballistics);
     this.checkpoints = new CheckpointSystem(this.engine.worldGroup, this.audio);
 
     this.hud = new HudSystem(hudRoot, {
@@ -63,19 +65,34 @@ export class ChapterManager {
     });
 
     this.combat.attachTagsContainer(this.hud.getAiTagsContainer());
+    this.compass = new CompassBar(hudRoot);
+    this.compass.setVisible(false);
     this.cutscene = new CutscenePlayer(this.engine.camera, this.hud, this.player, this.input);
 
     this.hud.setQualityLabel(this.engine.quality);
     this.hud.setMuteLabel(this.audio.muted);
     this.hud.setDifficultyLabel(this.progress.difficulty);
 
-    // Wire combat <-> physics <-> player callbacks
+    // Wire combat <-> physics <-> player <-> compass callbacks
     this.player.onShot = (origin, dir, muzzlePos, weapon) =>
       this.combat.handlePlayerShot(origin, dir, muzzlePos, weapon);
     this.player.onShellEject = (pos, rightDir) => this.physics.spawnShellCasing(pos, rightDir);
-    this.player.onGrenadeThrow = ({ origin, velocity, fuse }) => {
-      this.physics.spawnGrenade({ origin, velocity, fuse, owner: 'player' });
-      this.combat.alertInRadius(origin, 26, this.player.position);
+    this.player.onGrenadeThrow = ({ origin, velocity, fuse, kind = 'frag' }) => {
+      this.physics.spawnGrenade({ origin, velocity, fuse, owner: 'player', kind });
+      if (kind === 'frag') this.combat.alertInRadius(origin, 26, this.player.position);
+      else this.hud.showToast('Smoke deployed — breaks enemy line of sight!', 2.0);
+    };
+    this.player.onDamageTaken = (attackerPos) => {
+      if (!attackerPos) return;
+      const fwd = new THREE.Vector3();
+      this.engine.camera.getWorldDirection(fwd);
+      const camYaw = Math.atan2(fwd.x, -fwd.z);
+      const atkYaw = Math.atan2(attackerPos.x - this.player.position.x, -(attackerPos.z - this.player.position.z));
+      const relDeg = ((atkYaw - camYaw) * 180) / Math.PI;
+      this.hud.triggerHitArc(relDeg);
+    };
+    this.combat.onEnemyShot = (pos) => {
+      if (this.compass) this.compass.addGunshotBlip(pos.x, pos.z);
     };
     this.player.onDeath = () => {
       this.cutscene.stop(false);
@@ -109,7 +126,12 @@ export class ChapterManager {
     this.lastTime = performance.now();
     this.loading = false;
 
-    loadManifest();
+    this.modelsReady = false;
+    preloadRuntimeModels().then(() => {
+      this.modelsReady = true;
+      this.player.rebuildMesh();
+      if (this.mode === 'menu') this._buildMenuBackdrop();
+    });
     this.openMenu();
     this.engine.renderer.setAnimationLoop(() => this._tick());
   }
@@ -142,7 +164,7 @@ export class ChapterManager {
     this.engine.worldGroup.add(placeOnTerrain(createAsset('tent'), H, -4.8, Z + 4.5, 1.0));
 
     ['arjun', 'thapa', 'rao', 'joseph', 'imran'].forEach((name, idx) => {
-      const s = placeOnTerrain(createTacticalSoldier(name), H, (idx - 2) * 1.25, Z + Math.abs(idx - 2) * 0.6, Math.PI);
+      const s = placeOnTerrain(createSoldier(name, idx === 1 ? 'slr' : 'insas'), H, (idx - 2) * 1.25, Z + Math.abs(idx - 2) * 0.6, Math.PI);
       s.userData.setPose(idx === 1 ? 'aim' : 'idle', idx * 0.7, 0.1);
       this.engine.worldGroup.add(s);
     });
@@ -161,6 +183,9 @@ export class ChapterManager {
     }
     this.activeChapter = null;
     this.menuBackdrop = null;
+    this.squad.clear();
+    this.compass.clear();
+    this.compass.setVisible(false);
     this.physics.clear();
     this.combat.clear();
     this.checkpoints.clear();
@@ -184,6 +209,8 @@ export class ChapterManager {
       ballistics: this.ballistics,
       player: this.player,
       combat: this.combat,
+      squad: this.squad,
+      compass: this.compass,
       cutscene: this.cutscene,
       checkpoints: this.checkpoints,
       hud: this.hud,
@@ -215,6 +242,8 @@ export class ChapterManager {
     this.audio.play('uiClick');
 
     try {
+      await preloadRuntimeModels();
+      if (!this.player.mesh.userData.isRiggedGlb) this.player.rebuildMesh();
       const mod = await meta.loader();
       const chapter = mod.default || mod.chapter;
       this._clearAll();
@@ -390,17 +419,33 @@ export class ChapterManager {
       this.physics.step(dt);
 
       if (this.cutscene.active) {
+        this.compass.setVisible(false);
         this.cutscene.update(dt);
         this.combat.updateEffectsOnly(dt);
         this.hud.update(dt, this.player, this.engine.fps, false);
         this.engine.atmosphere.followTarget(this.engine.camera.position);
         this.activeChapter.update(dt, this._createContext());
       } else {
+        this.compass.setVisible(!this.player.firstPersonEye);
         this.player.update(dt);
         this.engine.atmosphere.followTarget(this.player.position);
+        this.physics.updatePickups(this.player, (drop) => {
+          this.player.addAmmo(drop.ammo);
+          if (drop.grenade) this.player.grenades += drop.grenade;
+          if (drop.smoke) this.player.smokeGrenades += drop.smoke;
+          const extras = [
+            drop.grenade ? `+${drop.grenade} Frag` : '',
+            drop.smoke ? `+${drop.smoke} Smoke` : '',
+          ].filter(Boolean).join(' ');
+          this.hud.showToast(`Picked up +${drop.ammo} ammo ${extras}`, 1.9);
+        });
         this.combat.update(dt, this.player, this.engine.camera, {
           allowEnemyFire: this.activeChapter.allowEnemyFire !== false,
         });
+        this.squad.update(dt, this.player, this.combat, this.hud, {
+          engaged: this.activeChapter.allowEnemyFire !== false,
+        });
+        this.compass.update(dt, this.engine.camera, this.player, this.combat.enemies, this.squad.allies);
         this.checkpoints.update(dt, this.player, this.combat, {
           getChapterData: () =>
             this.activeChapter.getCheckpointData ? this.activeChapter.getCheckpointData() : null,

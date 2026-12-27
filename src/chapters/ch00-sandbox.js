@@ -4,7 +4,6 @@
    and a Radio Caller requesting flank reinforcements! */
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, placeOnTerrain } from '../core/model-loader.js';
-import { createTacticalSoldier } from '../core/characters.js';
 
 function createHeightFn() {
   return (x, z, ridged) => {
@@ -31,7 +30,7 @@ export default {
   endingLine: 'Tactical AI, cover, ragdolls, destructible crates, grenades, and reinforcements verified.',
 
   init(ctx) {
-    const { world, player, combat, physics, checkpoints, hud, atmosphere, quality } = ctx;
+    const { world, player, combat, squad, compass, physics, checkpoints, hud, atmosphere, quality } = ctx;
     const segs = quality === 'low' ? 96 : quality === 'high' ? 160 : 128;
     const land = KargilGraphics.terrain(150, 26, segs, {
       snowLine: 11.0,
@@ -62,10 +61,6 @@ export default {
     addObstacle(-6.5, 22, 1.9, 2.0, true, 'dirt');
     world.add(placeOnTerrain(createAsset('truck'), H, 7.5, 21.5, -2.55));
     addObstacle(7.5, 21.5, 2.2, 2.3, true, 'metal');
-
-    const thapa = placeOnTerrain(createTacticalSoldier('thapa'), H, -2.1, 19.2, 0.35);
-    world.add(thapa);
-    this._thapa = thapa;
 
     // Cover walls & boulders (enemies sprint & crouch behind these!)
     const sandbags = [
@@ -158,6 +153,12 @@ export default {
     combat.spawnEnemy({ id: 'rng-3', role: 'caller', x: 5.0, z: -13.0, ry: -0.2 });
     combat.spawnEnemy({ id: 'rng-4', role: 'gunner', x: 0.0, z: -21.8, ry: 0 });
 
+    // Register Havildar Thapa as a live fighting Squad Companion AI!
+    squad.configure({ heightAt: H, obstacles, coverNodes });
+    squad.spawnAlly({ id: 'thapa', role: 'thapa', x: -2.2, z: 19.5, followOffset: { x: -2.4, z: -2.0 } });
+
+    compass.setObjective({ label: 'BUNKER RIDGE', x: 4.4, z: -24.5 });
+
     checkpoints.add({ id: 'cp-start', label: 'Forward Base', x: 0, z: 22.5, heightAt: H, isStart: true });
     checkpoints.add({ id: 'cp-mid', label: 'Mid-Ridge Cover', x: -2.0, z: -1.5, radius: 3.6, heightAt: H });
     checkpoints.captureSnapshot('cp-start', player, combat, this.getCheckpointData());
@@ -184,15 +185,10 @@ export default {
   },
 
   update(dt, ctx) {
-    const { player, combat, hud } = ctx;
+    const { player, combat, hud, compass } = ctx;
     this.time += dt;
     if (this._flag) this._flag.userData.wave(this.time);
-    if (this._thapa) {
-      const dx = player.position.x - this._thapa.position.x;
-      const dz = player.position.z - this._thapa.position.z;
-      this._thapa.rotation.y = Math.atan2(dx, dz);
-      this._thapa.userData.setPose('aim', this.time, dt);
-    }
+    compass.setObjective({ label: 'SUMMIT FLAG', x: 4.4, z: -24.5 });
 
     const alive = combat.aliveCount();
     if (!this.midLinePlayed && player.position.z < 5) {

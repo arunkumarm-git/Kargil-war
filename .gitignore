@@ -9,3 +9,10 @@ Thumbs.db
 node_modules/
 __pycache__/
 *.pyc
+
+# Raw downloaded Quaternius source packs (runtime GLB/GLTF/FBX are copied into models/<category>/)
+models/Survival Pack*/
+models/Ultimate Animated Animals*/
+models/Ultimate Gun Pack*/
+models/Universal Animation Library*/
+models/Universal Base Characters*/

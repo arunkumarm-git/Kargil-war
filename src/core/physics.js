@@ -3,7 +3,8 @@
    debris, and brass casings with per-quality-tier pooling caps. */
 import * as CANNON from 'cannon-es';
 import { THREE } from './three-global.js';
-import { disposeObject } from './model-loader.js';
+import { disposeObject, createWeaponModel } from './model-loader.js';
+import { KargilGraphics } from '../kargil-graphics.js';
 
 const TIER_LIMITS = {
   low: { ragdolls: 2, debris: 12, casings: 8 },
@@ -29,7 +30,9 @@ export class PhysicsSystem {
     this.dynamicItems = []; // { body, mesh, radius, restitution, age, maxAge, bounceSfx }
     this.ragdolls = []; // { bodies, meshes, constraints, age, maxAge }
     this.crates = []; // { id, mesh, x, y, z, ry, hp, alive, maxHp }
-    this.grenades = []; // { body, mesh, ring, led, fuse, owner, age, lastBounce }
+    this.grenades = []; // { body, mesh, ring, led, fuse, owner, age, lastBounce, kind:'frag'|'smoke' }
+    this.smokeClouds = []; // { pos:Vector3, radius, age, maxAge, sprites:[] }
+    this.pickups = []; // { body, mesh, ring, ammo, grenade, smoke, age, maxAge }
     this.casings = []; // lightweight non-cannon visual shells
     this.staticBodies = [];
 
@@ -319,21 +322,26 @@ export class PhysicsSystem {
     }
   }
 
-  /* Frag grenade with bouncing physics & warning ring */
-  spawnGrenade({ origin, velocity, fuse = 2.6, owner = 'player' }) {
+  /* Frag or Smoke grenade with bouncing physics & warning ring */
+  spawnGrenade({ origin, velocity, fuse = 2.6, owner = 'player', kind = 'frag' }) {
     const mesh = new THREE.Group();
+    const isSmoke = kind === 'smoke';
     const bodyMesh = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.11, 1),
-      new THREE.MeshStandardMaterial({ color: 0x3a4a33, roughness: 0.55, metalness: 0.55 })
+      isSmoke ? new THREE.CylinderGeometry(0.08, 0.08, 0.24, 8) : new THREE.IcosahedronGeometry(0.11, 1),
+      new THREE.MeshStandardMaterial({
+        color: isSmoke ? 0xcfd6dc : 0x3a4a33,
+        roughness: 0.55,
+        metalness: 0.55,
+      })
     );
     bodyMesh.castShadow = true;
     mesh.add(bodyMesh);
 
     const led = new THREE.Mesh(
       new THREE.SphereGeometry(0.045, 6, 6),
-      new THREE.MeshBasicMaterial({ color: 0xff3b2f })
+      new THREE.MeshBasicMaterial({ color: isSmoke ? 0x6be0ff : 0xff3b2f })
     );
-    led.position.y = 0.12;
+    led.position.y = 0.14;
     mesh.add(led);
     mesh.position.copy(origin);
     this.worldGroup.add(mesh);
@@ -341,7 +349,7 @@ export class PhysicsSystem {
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.35, 0.52, 24),
       new THREE.MeshBasicMaterial({
-        color: owner === 'player' ? 0xffb84d : 0xff3b2f,
+        color: isSmoke ? 0xd9e8f5 : owner === 'player' ? 0xffb84d : 0xff3b2f,
         transparent: true,
         opacity: 0.72,
         side: THREE.DoubleSide,
@@ -363,7 +371,121 @@ export class PhysicsSystem {
     this.world.addBody(body);
 
     if (owner === 'player') this.audio.play('grenadePin');
-    this.grenades.push({ body, mesh, ring, led, fuse, age: 0, owner, lastBounce: 0 });
+    this.grenades.push({ body, mesh, ring, led, fuse, age: 0, owner, kind, lastBounce: 0 });
+  }
+
+  deploySmokeCloud(pos, radius = 6.5, maxAge = 11.0) {
+    this.audio.play('smokeHiss');
+    const tex = KargilGraphics.softSmokeTexture();
+    const sprites = [];
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2;
+      const dist = Math.random() * radius * 0.65;
+      const sp = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: tex,
+          color: 0xe6edf2,
+          transparent: true,
+          opacity: 0.0,
+          depthWrite: false,
+        })
+      );
+      sp.position.set(
+        pos.x + Math.cos(ang) * dist,
+        pos.y + 1.1 + Math.random() * 2.8,
+        pos.z + Math.sin(ang) * dist
+      );
+      sp.scale.setScalar(2.2);
+      this.worldGroup.add(sp);
+      sprites.push({ sp, baseX: sp.position.x, baseY: sp.position.y, baseZ: sp.position.z, phase: Math.random() * 6 });
+    }
+    this.smokeClouds.push({ pos: pos.clone(), radius, age: 0, maxAge, sprites });
+  }
+
+  getActiveSmokeClouds() {
+    return this.smokeClouds.map((s) => ({ x: s.pos.x, y: s.pos.y + 1.5, z: s.pos.z, radius: s.radius }));
+  }
+
+  /* Spinning dropped weapon + ammo pouch on enemy death! */
+  spawnAmmoDrop(pos, dir = new THREE.Vector3(0, 0, 1), weaponId = 'insas', bonusGrenade = false) {
+    const group = new THREE.Group();
+    const gun = createWeaponModel(weaponId);
+    if (gun) {
+      gun.rotation.y = Math.PI * 0.5;
+      gun.position.y = 0.08;
+      group.add(gun);
+    } else {
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(0.12, 0.14, 0.65),
+        new THREE.MeshStandardMaterial({ color: 0x3a3e42, roughness: 0.5, metalness: 0.6 })
+      );
+      group.add(box);
+    }
+    const pouch = new THREE.Mesh(
+      new THREE.BoxGeometry(0.26, 0.16, 0.2),
+      new THREE.MeshStandardMaterial({ color: 0x9b8248, roughness: 0.85 })
+    );
+    pouch.position.set(0.14, 0.04, 0.1);
+    group.add(pouch);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.32, 0.44, 18),
+      new THREE.MeshBasicMaterial({
+        color: bonusGrenade ? 0xffcf5c : 0xe09a4a,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    this.worldGroup.add(ring);
+    group.position.set(pos.x, pos.y + 0.9, pos.z);
+    this.worldGroup.add(group);
+
+    const body = new CANNON.Body({
+      mass: 2.5,
+      shape: new CANNON.Sphere(0.18),
+      position: new CANNON.Vec3(pos.x, pos.y + 0.9, pos.z),
+      velocity: new CANNON.Vec3(
+        dir.x * 2.5 + (Math.random() - 0.5) * 2.0,
+        3.2 + Math.random() * 1.4,
+        dir.z * 2.5 + (Math.random() - 0.5) * 2.0
+      ),
+      angularVelocity: new CANNON.Vec3(4, 6, -3),
+      linearDamping: 0.35,
+      angularDamping: 0.4,
+    });
+    this.world.addBody(body);
+
+    this.pickups.push({
+      body,
+      mesh: group,
+      ring,
+      ammo: 18 + Math.floor(Math.random() * 8),
+      grenade: bonusGrenade ? 1 : 0,
+      smoke: bonusGrenade && Math.random() > 0.45 ? 1 : 0,
+      age: 0,
+      maxAge: 42,
+    });
+  }
+
+  updatePickups(player, onCollect) {
+    if (!player || player.dead) return;
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const p = this.pickups[i];
+      const d = Math.hypot(player.position.x - p.body.position.x, player.position.z - p.body.position.z);
+      if (d < 2.5) {
+        this.audio.play('pickup');
+        if (onCollect) onCollect(p);
+        this.world.removeBody(p.body);
+        this.worldGroup.remove(p.mesh);
+        this.worldGroup.remove(p.ring);
+        disposeObject(p.mesh);
+        disposeObject(p.ring);
+        this.pickups.splice(i, 1);
+      }
+    }
   }
 
   applyRadialImpulse(center, radius, strength) {
@@ -475,15 +597,68 @@ export class PhysicsSystem {
 
       if (g.age >= g.fuse) {
         const pos = new THREE.Vector3(g.body.position.x, g.body.position.y, g.body.position.z);
+        const kind = g.kind;
+        const owner = g.owner;
         this.world.removeBody(g.body);
         this.worldGroup.remove(g.mesh);
         this.worldGroup.remove(g.ring);
         disposeObject(g.mesh);
         disposeObject(g.ring);
         this.grenades.splice(i, 1);
-        this.audio.play('grenadeBoom');
-        this.applyRadialImpulse(pos, 9.5, 13.5);
-        if (this._onExplosion) this._onExplosion(pos, 8.0, 120, g.owner);
+        if (kind === 'smoke') {
+          this.deploySmokeCloud(pos, 6.5, 11.0);
+        } else {
+          this.audio.play('grenadeBoom');
+          this.applyRadialImpulse(pos, 9.5, 13.5);
+          if (this._onExplosion) this._onExplosion(pos, 8.0, 120, owner);
+        }
+      }
+    }
+
+    // Update smoke clouds (billowing opaque LOS screen drifting gently with wind!)
+    for (let i = this.smokeClouds.length - 1; i >= 0; i--) {
+      const sc = this.smokeClouds[i];
+      sc.age += dt;
+      const fadeIn = Math.min(1, sc.age / 1.4);
+      const fadeOut = sc.age > sc.maxAge - 2.6 ? Math.max(0, (sc.maxAge - sc.age) / 2.6) : 1;
+      const alpha = fadeIn * fadeOut;
+      for (const s of sc.sprites) {
+        s.sp.position.x = s.baseX + Math.sin(sc.age * 0.7 + s.phase) * 1.1 + sc.age * 0.25;
+        s.sp.position.y = s.baseY + Math.sin(sc.age * 0.9 + s.phase) * 0.45 + sc.age * 0.08;
+        s.sp.scale.setScalar(2.6 + fadeIn * 4.4);
+        s.sp.material.opacity = alpha * 0.84;
+      }
+      if (sc.age >= sc.maxAge) {
+        for (const s of sc.sprites) {
+          this.worldGroup.remove(s.sp);
+          s.sp.material.dispose();
+        }
+        this.smokeClouds.splice(i, 1);
+      }
+    }
+
+    // Update weapon / ammo pickups
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const p = this.pickups[i];
+      p.age += dt;
+      this._constrainToTerrain(p.body, 0.18, 0.28, 0.72);
+      p.mesh.position.set(p.body.position.x, p.body.position.y, p.body.position.z);
+      p.mesh.quaternion.set(
+        p.body.quaternion.x,
+        p.body.quaternion.y,
+        p.body.quaternion.z,
+        p.body.quaternion.w
+      );
+      const gy = this.heightAt(p.body.position.x, p.body.position.z);
+      p.ring.position.set(p.body.position.x, gy + 0.12, p.body.position.z);
+      p.ring.scale.setScalar(1 + Math.sin(p.age * 4) * 0.14);
+      if (p.age >= p.maxAge) {
+        this.world.removeBody(p.body);
+        this.worldGroup.remove(p.mesh);
+        this.worldGroup.remove(p.ring);
+        disposeObject(p.mesh);
+        disposeObject(p.ring);
+        this.pickups.splice(i, 1);
       }
     }
 
@@ -534,6 +709,21 @@ export class PhysicsSystem {
       disposeObject(g.ring);
     }
     this.grenades = [];
+    for (const sc of this.smokeClouds) {
+      for (const s of sc.sprites) {
+        this.worldGroup.remove(s.sp);
+        s.sp.material.dispose();
+      }
+    }
+    this.smokeClouds = [];
+    for (const p of this.pickups) {
+      this.world.removeBody(p.body);
+      this.worldGroup.remove(p.mesh);
+      this.worldGroup.remove(p.ring);
+      disposeObject(p.mesh);
+      disposeObject(p.ring);
+    }
+    this.pickups = [];
     for (const c of this.casings) {
       this.worldGroup.remove(c.mesh);
       c.mesh.geometry.dispose();
