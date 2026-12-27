@@ -1,0 +1,227 @@
+/* Reusable Night Stealth & Noise Meter Feature (Ch 3 Tololing, reusable in Ch 4/5).
+   - Live acoustic loudness bar driven by stance (Prone/Crouch/Walk/Sprint), scree gravel patches, & gunshots.
+   - Sweeping bunker searchlight cone detection & shadow concealment.
+   - Enemy awareness meter (HIDDEN / CAUTION / SPOTTED) + alert callback to launch illumination flare.
+   - Silent rear takedown [E] behind unaware sentries (quiet kill + ammo refill, zero alarm!). */
+import { THREE } from '../core/three-global.js';
+
+export class StealthFeature {
+  constructor(mountEl, player, input, hud, audio) {
+    this.mountEl = mountEl;
+    this.player = player;
+    this.input = input;
+    this.hud = hud;
+    this.audio = audio;
+
+    this.enabled = false;
+    this.compromised = false; // True once spotted / loud alarm triggered
+    this.awareness = 0; // 0..100
+    this.noiseDisplay = 0;
+    this.inLight = false;
+    this.onScree = false;
+
+    this.searchlights = []; // { mesh, coneOrigin, baseYaw, sweepAmp, sweepSpeed, range, halfAngle, active }
+    this.screeZones = []; // { x, z, r }
+    this.onSpotted = null;
+    this.onTakedown = null; // (enemy) => void
+    this._t = 0;
+
+    this._buildDom();
+  }
+
+  _buildDom() {
+    this.el = document.createElement('div');
+    this.el.id = 'stealth-hud';
+    this.el.className = 'hidden';
+    this.el.innerHTML = `
+      <div class="st-row">
+        <span id="st-badge" class="st-badge is-hidden">HIDDEN</span>
+        <span id="st-light" class="st-tag hidden">IN LIGHT</span>
+        <span id="st-scree" class="st-tag hidden">GRAVEL</span>
+      </div>
+      <div class="alt-row"><span>NOISE LEVEL</span><span id="st-noise-pct">12%</span></div>
+      <div class="alt-track"><div id="st-noise-fill"></div></div>
+      <div class="alt-row" style="margin-top:4px"><span>DETECTION</span><span id="st-det-pct">0%</span></div>
+      <div class="alt-track"><div id="st-det-fill"></div></div>
+    `;
+    this.mountEl.appendChild(this.el);
+    this.badgeEl = this.el.querySelector('#st-badge');
+    this.lightTag = this.el.querySelector('#st-light');
+    this.screeTag = this.el.querySelector('#st-scree');
+    this.noisePct = this.el.querySelector('#st-noise-pct');
+    this.noiseFill = this.el.querySelector('#st-noise-fill');
+    this.detPct = this.el.querySelector('#st-det-pct');
+    this.detFill = this.el.querySelector('#st-det-fill');
+  }
+
+  configure({ searchlights = [], screeZones = [], onSpotted = null, onTakedown = null }) {
+    this.searchlights = searchlights;
+    this.screeZones = screeZones;
+    this.onSpotted = onSpotted;
+    this.onTakedown = onTakedown;
+  }
+
+  setEnabled(flag) {
+    this.enabled = !!flag;
+    this.el.classList.toggle('hidden', !this.enabled);
+  }
+
+  reset() {
+    this.compromised = false;
+    this.awareness = 0;
+    this.noiseDisplay = 0;
+    this.inLight = false;
+    this.onScree = false;
+  }
+
+  _checkInSearchlight() {
+    const px = this.player.position.x;
+    const pz = this.player.position.z;
+    for (const sl of this.searchlights) {
+      if (!sl.active) continue;
+      const dx = px - sl.origin.x;
+      const dz = pz - sl.origin.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > sl.range || dist < 1.5) continue;
+      const yawToP = Math.atan2(dx, dz);
+      let diff = yawToP - sl.currentYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) <= sl.halfAngle) return true;
+    }
+    return false;
+  }
+
+  _checkOnScree() {
+    const px = this.player.position.x;
+    const pz = this.player.position.z;
+    for (const z of this.screeZones) {
+      if (Math.hypot(px - z.x, pz - z.z) <= z.r) return true;
+    }
+    return false;
+  }
+
+  /* Returns optional [E] prompt string when behind an unaware sentry for silent takedown! */
+  update(dt, enemies = [], inSmoke = false) {
+    this._t += dt;
+
+    // Sweep active searchlight cones smoothly back and forth
+    for (const sl of this.searchlights) {
+      if (!sl.pivot) continue;
+      sl.pivot.visible = sl.active;
+      if (!sl.active) continue;
+      sl.currentYaw = sl.baseYaw + Math.sin(this._t * sl.sweepSpeed + sl.phase) * sl.sweepAmp;
+      sl.pivot.rotation.y = sl.currentYaw;
+    }
+
+    if (!this.enabled) return '';
+
+    // Check crunchy loose-gravel patches (louder footsteps if standing/sprinting!)
+    this.onScree = this._checkOnScree();
+    this.inLight = !inSmoke && this._checkInSearchlight();
+
+    const baseNoise = this.player.noiseLevel || 0.08;
+    const screeMult = this.onScree && !this.player.prone ? (this.player.crouching ? 1.3 : 1.75) : 1.0;
+    const effNoise = Math.min(1.0, baseNoise * screeMult);
+    this.noiseDisplay += (effNoise - this.noiseDisplay) * Math.min(1, dt * 8);
+
+    // Check silent close-range takedown behind unaware enemy!
+    let prompt = '';
+    if (!this.player.carrying && !this.player.dead) {
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        const d = Math.hypot(
+          this.player.position.x - e.mesh.position.x,
+          this.player.position.z - e.mesh.position.z
+        );
+        if (d < 2.65 && (!this.compromised || !e.alerted)) {
+          prompt = '[E] Silent Takedown (+12 Rounds · No Alarm)';
+          if (this.input.consumeJustPressed('KeyE')) {
+            this.audio.play('takedown');
+            e.alive = false;
+            e.hp = 0;
+            e.mesh.rotation.x = Math.PI * 0.48;
+            e.mesh.position.y -= 0.1;
+            this.player.addAmmo(12);
+            this.hud.showToast('Silent takedown! +12 rounds scavenged', 2.2);
+            if (this.onTakedown) this.onTakedown(e);
+            return '';
+          }
+          break;
+        }
+      }
+    }
+
+    // Update enemy awareness meter while still in stealth!
+    if (!this.compromised) {
+      let delta = -16; // Smoothly cools off in shadow & silence
+      if (inSmoke) {
+        delta = -24;
+      } else {
+        if (this.inLight) delta += this.player.prone ? 18 : this.player.crouching ? 32 : 58;
+        if (effNoise > 0.65) delta += 52 * effNoise;
+        else if (effNoise > 0.4 && !this.player.crouching && !this.player.prone) delta += 16;
+
+        // Direct proximity to any alertable enemy within sight cone
+        for (const e of enemies) {
+          if (!e.alive) continue;
+          const d = Math.hypot(
+            this.player.position.x - e.mesh.position.x,
+            this.player.position.z - e.mesh.position.z
+          );
+          if (d < 13 && !this.player.prone) {
+            delta += (13 - d) * (this.player.crouching ? 2.1 : 4.2);
+          }
+        }
+      }
+
+      this.awareness = Math.max(0, Math.min(100, this.awareness + delta * dt));
+      if (this.awareness >= 100) {
+        this.compromised = true;
+        this.audio.play('alertSting');
+        if (this.onSpotted) this.onSpotted();
+      }
+    } else {
+      this.awareness = 100;
+    }
+
+    const nPct = Math.round(this.noiseDisplay * 100);
+    const dPct = Math.round(this.awareness);
+    this.noisePct.textContent = `${nPct}%`;
+    this.noiseFill.style.width = `${nPct}%`;
+    this.noiseFill.style.background = nPct > 70 ? '#ff5a36' : nPct > 38 ? '#e6a84c' : '#7ec99b';
+
+    this.detPct.textContent = `${dPct}%`;
+    this.detFill.style.width = `${dPct}%`;
+    this.detFill.style.background = this.compromised ? '#ff4433' : dPct > 45 ? '#f0a83c' : '#7fa8d8';
+
+    this.lightTag.classList.toggle('hidden', !this.inLight);
+    this.screeTag.classList.toggle('hidden', !this.onScree);
+
+    if (this.compromised) {
+      this.badgeEl.textContent = 'SPOTTED';
+      this.badgeEl.className = 'st-badge is-spotted';
+    } else if (dPct >= 28) {
+      this.badgeEl.textContent = 'CAUTION';
+      this.badgeEl.className = 'st-badge is-caution';
+    } else {
+      this.badgeEl.textContent = 'HIDDEN';
+      this.badgeEl.className = 'st-badge is-hidden';
+    }
+    return prompt;
+  }
+
+  getState() {
+    return { compromised: this.compromised, awareness: this.awareness };
+  }
+
+  restoreState(s) {
+    if (!s) return;
+    this.compromised = !!s.compromised;
+    this.awareness = s.awareness || 0;
+  }
+
+  dispose() {
+    if (this.el && this.el.parentNode) this.el.parentNode.removeChild(this.el);
+  }
+}

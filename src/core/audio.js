@@ -361,6 +361,22 @@ export class AudioSystem {
         this._noise(1.1, 1950, 0.34, 2.0, 'bandpass');
         this._tone(110, 22, 1.15, 0.42, 'sawtooth');
         break;
+      case 'takedown':
+        // Quiet muffled stealth takedown thud
+        this._noise(0.14, 420, 0.24, 2.5);
+        this._tone(95, 36, 0.14, 0.22, 'sine');
+        break;
+      case 'alertSting':
+        // Tense low-brass discovery hit
+        this._tone(145, 72, 0.55, 0.22, 'sawtooth');
+        this._tone(218, 108, 0.48, 0.12, 'triangle', 0.04);
+        break;
+      case 'illuminationFlare':
+        // Soft mortar pop + long faint descending hiss
+        this._noise(0.24, 900, 0.2, 2.0);
+        this._noise(1.4, 2600, 0.12, 1.0, 'bandpass');
+        this._tone(420, 960, 0.65, 0.08, 'sine');
+        break;
       default:
         break;
     }

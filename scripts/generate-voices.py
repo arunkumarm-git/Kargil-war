@@ -146,6 +146,22 @@ LINES = [
     ("Havildar Thapa", "Look above Culvert Four! Those are the two howitzers shelling our highway! Silence them before we roll into Dras!"),
     ("Lt. Sameer Rao", "Blast both guns with the RL-1 launcher — or push up the rock ramp and blow them with charges!"),
     ("Imran (Radio)", "[STATIC] Both howitzers neutralized! No more shells on the highway — push into Dras Camp!"),
+
+    # Chapter 3 — Tololing (June 1999, Night Stealth & 3-Bunker Assault)
+    ("Battalion HQ (Radio)", "[STATIC] Daylight assaults on Tololing have failed. Move under midnight cloud cover, stay quiet, and take all three bunkers before dawn."),
+    ("Lt. Sameer Rao", "Ammunition is tight tonight. Stay crouched or prone on the gravel, dodge the searchlights, and use silent takedowns on the sentries."),
+    ("Naik Joseph", "I am right behind you, Arjun. Keep low and watch the braziers — light gives us away faster than footsteps."),
+    ("Havildar Thapa", "Quiet now. Creep behind that lantern sentry and press E to drop him without a shot."),
+    ("Havildar Thapa", "Searchlight down! Scavenge the crate and move on the next bunker."),
+    ("Imran (Radio)", "[STATIC] Illumination flare up! They have seen the squad — go loud! Smoke and grenades!"),
+    ("Havildar Thapa", "First bunker cleared! Push across the ridge to the east gun nest!"),
+    ("Havildar Thapa", "Two down! Only the summit command bunker left — stay together!"),
+    ("Lt. Sameer Rao", "Tololing crest is ours! Hold the top while Imran calls in the flag!"),
+    ("Havildar Thapa", "SNIPER ON THE LAST LEDGE — JOSEPH, GET DOWN!"),
+    ("Sepoy Arjun Singh", "JOSEPH!! Hold still — I have the dressing, stay with me!"),
+    ("Naik Joseph", "My hands are shaking, Arjun… take my medic kit. You have to keep them alive on Point 5140."),
+    ("Sepoy Arjun Singh", "I will bring you down first, Naik sahib. I promise."),
+    ("Havildar Thapa", "Dawn is breaking over Dras. Get him on the litter — 5140 is next."),
 ]
 
 
