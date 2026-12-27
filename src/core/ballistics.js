@@ -41,6 +41,7 @@ export class BallisticsSystem {
     gravityScale = 0.45,
     owner = 'player',
     color = 0xffe49c,
+    effectiveRange = 100,
     maxDist = 140,
   }) {
     const dir = direction.clone().normalize();
@@ -64,6 +65,7 @@ export class BallisticsSystem {
       gravityScale,
       owner,
       dist: 0,
+      effectiveRange,
       maxDist,
       beam,
       suppressedPlayer: false,
@@ -205,8 +207,14 @@ export class BallisticsSystem {
           }
 
           if (zone) {
+            // Apply real weapon effective-range damage falloff!
+            let rangeMult = 1.0;
+            if (pr.dist > pr.effectiveRange) {
+              const over = (pr.dist - pr.effectiveRange) / Math.max(1, pr.maxDist - pr.effectiveRange);
+              rangeMult = Math.max(0.32, 1.0 - over * 0.68);
+            }
             this.spawnImpact(pr.pos, 'flesh');
-            if (onEnemyHit) onEnemyHit(e, pr.damage * mult, zone, pr.pos, shotDir);
+            if (onEnemyHit) onEnemyHit(e, pr.damage * mult * rangeMult, zone, pr.pos, shotDir);
             dead = true;
             break;
           } else if (

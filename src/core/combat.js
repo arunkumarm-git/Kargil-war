@@ -584,18 +584,19 @@ export class CombatSystem {
     return false;
   }
 
-  /* Player fires a physical ballistic round */
-  handlePlayerShot(origin, direction, muzzlePos) {
+  /* Player fires a physical ballistic round respecting weapon range & falloff */
+  handlePlayerShot(origin, direction, muzzlePos, weapon = null) {
     this.ballistics.fire({
       origin,
       visualOrigin: muzzlePos,
       direction,
-      speed: 225,
-      damage: 28,
-      gravityScale: 0.38,
+      speed: weapon?.speed ?? 225,
+      damage: weapon?.damage ?? 28,
+      gravityScale: weapon?.gravityScale ?? 0.38,
       owner: 'player',
-      color: 0xffe296,
-      maxDist: 145,
+      color: weapon?.tracerColor ?? 0xffe296,
+      effectiveRange: weapon?.effectiveRange ?? 100,
+      maxDist: weapon?.maxRange ?? 145,
     });
     this.alertInRadius(origin, 38, origin);
     return { fired: true };

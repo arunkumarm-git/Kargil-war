@@ -79,27 +79,73 @@ function createRealScaleHeightFn() {
   };
 }
 
-function addBridge(world, H, x, z) {
+function getBridgeSpec(H) {
+  const bx = trailCenterX(68);
+  const zNorth = 59.0;
+  const zSouth = 77.0;
+  const halfW = 2.4;
+  const yNorth = H(bx, zNorth);
+  const ySouth = H(bx, zSouth);
+  const deckY = Math.max(yNorth, ySouth) + 0.55;
+  return { bx, zNorth, zSouth, halfW, yNorth, ySouth, deckY };
+}
+
+function makeWalkableHeight(rawH, b) {
+  return (x, z) => {
+    const terrainY = rawH(x, z);
+    if (Math.abs(x - b.bx) <= b.halfW && z >= b.zNorth && z <= b.zSouth) {
+      // Smoothly ramp onto both banks so player walks ON TOP of the planks!
+      const rampLen = 3.2;
+      let y = b.deckY;
+      if (z < b.zNorth + rampLen) {
+        const u = Math.max(0, (z - b.zNorth) / rampLen);
+        y = b.yNorth + (b.deckY - b.yNorth) * u;
+      } else if (z > b.zSouth - rampLen) {
+        const u = Math.max(0, (b.zSouth - z) / rampLen);
+        y = b.ySouth + (b.deckY - b.ySouth) * u;
+      }
+      return Math.max(terrainY, y);
+    }
+    return terrainY;
+  };
+}
+
+function addBridge(world, rawH, b) {
   const g = new THREE.Group();
-  const y = Math.max(H(x, z - 5), H(x, z + 5)) + 0.15;
   const plankMat = new THREE.MeshStandardMaterial({ color: 0x5d4329, roughness: 0.94 });
-  const postMat = new THREE.MeshStandardMaterial({ color: 0x3f2e1d, roughness: 0.95 });
-  for (let i = -5; i <= 5; i++) {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.18, 0.88), plankMat);
-    p.position.set(x, y, z + i * 0.96);
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x3b2b1a, roughness: 0.95 });
+  const walkable = makeWalkableHeight(rawH, b);
+
+  // Sloped/flat deck planks aligned 1:1 with walkable heightAt()!
+  for (let z = b.zNorth; z <= b.zSouth; z += 0.95) {
+    const y = walkable(b.bx, z);
+    const p = new THREE.Mesh(new THREE.BoxGeometry(b.halfW * 2.0, 0.22, 0.88), plankMat);
+    p.position.set(b.bx, y - 0.11, z);
     p.castShadow = p.receiveShadow = true;
     g.add(p);
   }
-  [-2.1, 2.1].forEach((ox) => {
-    [-4.8, 0, 4.8].forEach((oz) => {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.3, 0.18), postMat);
-      post.position.set(x + ox, y + 0.55, z + oz);
+
+  // Timber support pilings planted firmly into the riverbed + handrails
+  [-b.halfW + 0.16, b.halfW - 0.16].forEach((ox) => {
+    for (let z = b.zNorth; z <= b.zSouth; z += 3.6) {
+      const topY = walkable(b.bx, z);
+      const bedY = rawH(b.bx + ox, z) - 0.8;
+      const pileH = Math.max(1.2, topY + 1.08 - bedY);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, pileH, 0.18), postMat);
+      post.position.set(b.bx + ox, bedY + pileH * 0.5, z);
       post.castShadow = true;
       g.add(post);
-    });
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 10.2), postMat);
-    rail.position.set(x + ox, y + 1.12, z);
-    g.add(rail);
+    }
+    for (let z = b.zNorth; z < b.zSouth; z += 3.6) {
+      const z2 = Math.min(b.zSouth, z + 3.6);
+      const y1 = walkable(b.bx, z) + 1.02;
+      const y2 = walkable(b.bx, z2) + 1.02;
+      const segLen = Math.hypot(z2 - z, y2 - y1);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.12, segLen), postMat);
+      rail.position.set(b.bx + ox, (y1 + y2) * 0.5, (z + z2) * 0.5);
+      rail.rotation.x = Math.atan2(y1 - y2, z2 - z);
+      g.add(rail);
+    }
   });
   world.add(g);
 }
@@ -129,11 +175,13 @@ export default {
       usePbr: quality !== 'low',
     });
     world.add(land);
-    const H = land.userData.heightAt;
+    const rawH = land.userData.heightAt;
+    const bridgeSpec = getBridgeSpec(rawH);
+    const H = makeWalkableHeight(rawH, bridgeSpec);
     this._H = H;
 
     atmosphere.apply('dawn', {
-      heightAt: H,
+      heightAt: rawH,
       quality,
       fogDensityOverride: this.fogDensityOverride,
     });
@@ -145,14 +193,14 @@ export default {
 
     // Foliage kept down in the lower valley & ravine (barren rocky heights above snowline!)
     const excludeTrail = (x, z) =>
-      Math.abs(x - trailCenterX(z)) < 8.5 || z < 26 || (z > 98 && Math.abs(x) < 18);
+      Math.abs(x - trailCenterX(z)) < 8.5 || z < 26 || (z > 98 && Math.abs(x) < 18) || Math.abs(z - 68) < 6;
     const grassCount = quality === 'low' ? 450 : quality === 'medium' ? 1200 : 2100;
     const treeCount = quality === 'low' ? 18 : quality === 'medium' ? 38 : 56;
-    world.add(KargilGraphics.grass(H, grassCount, 180, 14, excludeTrail));
-    world.add(KargilGraphics.junipers(H, treeCount, 195, 13, excludeTrail));
+    world.add(KargilGraphics.grass(rawH, grassCount, 180, 14, excludeTrail));
+    world.add(KargilGraphics.junipers(rawH, treeCount, 195, 13, excludeTrail));
     world.add(KargilGraphics.horizonPeaks(360, 165));
-    world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 160 : 480, 240));
-    world.add(KargilGraphics.mountainStream(H, -95, 95, 68, 9.5));
+    world.add(KargilGraphics.screeRocks(rawH, quality === 'low' ? 160 : 480, 240, (x, z) => Math.abs(z - 68) < 5.5));
+    world.add(KargilGraphics.mountainStream(rawH, -95, 95, 68, 6.8));
 
     // === ACT I & II: VALLEY OUTPOST (z ~ +108..+122, zero sightline to enemy!) ===
     const truck = placeOnTerrain(createAsset('truck'), H, 10.5, 118, -2.05);
@@ -243,10 +291,10 @@ export default {
     });
 
     // === ACT III: JUBBAR STREAM BRIDGE, CAIRNS, CLUES & CLIMB COVER ===
-    addBridge(world, H, trailCenterX(68), 68);
-    const bridgeAmmo = placeOnTerrain(createAsset('crate'), H, trailCenterX(68) + 2.8, 72.5, 0.25);
+    addBridge(world, rawH, bridgeSpec);
+    const bridgeAmmo = placeOnTerrain(createAsset('crate'), H, trailCenterX(78) + 2.8, 78.5, 0.25);
     world.add(bridgeAmmo);
-    this._bridgeAmmoPos = new THREE.Vector3(trailCenterX(68) + 2.8, H(trailCenterX(68) + 2.8, 72.5), 72.5);
+    this._bridgeAmmoPos = new THREE.Vector3(trailCenterX(78) + 2.8, H(trailCenterX(78) + 2.8, 78.5), 78.5);
 
     this._cairns = [];
     [
@@ -417,7 +465,7 @@ export default {
     checkpoints.add({ id: 'cp-outpost', label: 'Valley Outpost', x: 0, z: 102, heightAt: H, isStart: true });
     checkpoints.add({ id: 'cp-switchback', label: 'Switchback Cairns', x: trailCenterX(32), z: 32, radius: 4.5, heightAt: H });
     checkpoints.add({ id: 'cp-spur', label: 'High Recon Spur', x: 0, z: -12, radius: 4.5, heightAt: H });
-    checkpoints.add({ id: 'cp-bridge', label: 'Jubbar Stream Bridge', x: trailCenterX(68), z: 62, radius: 4.5, heightAt: H });
+    checkpoints.add({ id: 'cp-bridge', label: 'Jubbar Stream Bridge', x: trailCenterX(79), z: 79.5, radius: 4.5, heightAt: H });
     checkpoints.captureSnapshot('cp-outpost', player, combat, this.getCheckpointData());
 
     // State

@@ -65,9 +65,19 @@ export class HudSystem {
         </div>
 
         <div id="hud-bottom-right">
-          <div class="weapon-name">INSAS 5.56 · <span id="grenade-count">G: 3</span></div>
-          <div id="ammo-display"><span id="ammo-mag">20</span><span class="ammo-sep">/</span><span id="ammo-res">120</span></div>
-          <div id="lock-hint">Click to lock aim · Drag to look · Esc pause</div>
+          <div id="weapon-card-top">
+            <span id="weapon-icon"></span>
+            <div>
+              <div id="weapon-name" class="weapon-name">INSAS 5.56</div>
+              <div id="weapon-meta" class="weapon-meta">ASSAULT · EFF 100m</div>
+            </div>
+          </div>
+          <div id="weapon-slots"></div>
+          <div class="ammo-row">
+            <div id="ammo-display"><span id="ammo-mag">20</span><span class="ammo-sep">/</span><span id="ammo-res">80</span></div>
+            <div id="grenade-count">G: 3</div>
+          </div>
+          <div id="lock-hint">Move mouse to aim · LMB fire · RMB aim · Esc pause</div>
         </div>
       </div>
 
@@ -113,14 +123,14 @@ export class HudSystem {
           <footer class="controls-strip">
             <span><kbd>WASD</kbd> Move</span>
             <span><kbd>Shift</kbd> Sprint</span>
-            <span><kbd>C</kbd> Crouch</span>
+            <span><kbd>C</kbd> Crouch (Toggle)</span>
             <span><kbd>Space</kbd> Jump/Vault</span>
+            <span><kbd>1-3</kbd> Guns</span>
             <span><kbd>LMB</kbd> Fire</span>
             <span><kbd>RMB/V</kbd> Aim</span>
             <span><kbd>G</kbd> Grenade</span>
             <span><kbd>B</kbd> Binoculars</span>
             <span><kbd>R</kbd> Reload</span>
-            <span><kbd>Q</kbd> Graphics</span>
           </footer>
         </div>
       </div>
@@ -199,6 +209,10 @@ export class HudSystem {
       badgeReload: q('badge-reload'),
       badgeSupp: q('badge-supp'),
       grenadeCount: q('grenade-count'),
+      weaponIcon: q('weapon-icon'),
+      weaponName: q('weapon-name'),
+      weaponMeta: q('weapon-meta'),
+      weaponSlots: q('weapon-slots'),
       ammoMag: q('ammo-mag'),
       ammoRes: q('ammo-res'),
       lockHint: q('lock-hint'),
@@ -367,6 +381,7 @@ export class HudSystem {
     this.els.subSpeaker.textContent = speaker;
     this.els.subText.textContent = text;
     this.els.subWrap.classList.remove('hidden');
+    if (this.cb.onSpeak) this.cb.onSpeak(speaker, text);
   }
 
   clearSubtitles() {
@@ -374,6 +389,7 @@ export class HudSystem {
     this.activeSubtitle = null;
     this.subtitleTimer = 0;
     this.els.subWrap.classList.add('hidden');
+    if (this.cb.onStopVoice) this.cb.onStopVoice();
   }
 
   showPause(title) {
@@ -402,6 +418,20 @@ export class HudSystem {
     this.els.ammoMag.textContent = String(player.ammo);
     this.els.ammoRes.textContent = String(player.reserve);
     this.els.grenadeCount.textContent = `G: ${player.grenades}`;
+    const activeWep = player.getActiveWeapon ? player.getActiveWeapon() : null;
+    if (activeWep) {
+      this.els.weaponName.textContent = activeWep.name;
+      this.els.weaponMeta.textContent = `${activeWep.role} · EFF ${activeWep.effectiveRange}m`;
+      this.els.weaponIcon.innerHTML = activeWep.icon;
+      if (player.weapons) {
+        this.els.weaponSlots.innerHTML = player.weapons
+          .map(
+            (slot, idx) =>
+              `<span class="wep-slot ${idx === player.weaponIndex ? 'is-active' : ''}">${slot.def.slot} ${slot.def.name.split(' ')[0]}</span>`
+          )
+          .join('');
+      }
+    }
     this.els.badgeCrouch.classList.toggle('hidden', !player.crouching);
     this.els.badgeReload.classList.toggle('hidden', !player.reloading);
     this.els.badgeSupp.classList.toggle('hidden', player.suppression < 0.35);
@@ -440,6 +470,7 @@ export class HudSystem {
       this.els.subSpeaker.textContent = this.activeSubtitle.speaker;
       this.els.subText.textContent = this.activeSubtitle.text;
       this.els.subWrap.classList.remove('hidden');
+      if (this.cb.onSpeak) this.cb.onSpeak(this.activeSubtitle.speaker, this.activeSubtitle.text);
     }
   }
 }

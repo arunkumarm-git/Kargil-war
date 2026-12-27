@@ -1,8 +1,8 @@
 /* Unified keyboard + mouse input manager.
-   Fixes duplicate cursor vs crosshair:
-   - During active gameplay, OS cursor is hidden (body.aim-active) so only the game crosshair exists.
-   - Uses Pointer Lock when granted; if Pointer Lock isn't active yet, plain mouse movement
-     drives camera aim seamlessly (no drag required) AND edge turn helps if unlocked! */
+   Fixes:
+   - Clamps Chromium Pointer Lock movementX/Y spikes so camera NEVER jumps wildly!
+   - Removes unwanted continuous edge-spinning.
+   - Seamless cursor hiding via body.aim-active so only the HUD crosshair exists. */
 export class InputSystem {
   constructor(domElement) {
     this.dom = domElement;
@@ -18,8 +18,6 @@ export class InputSystem {
     this.hasPointerPos = false;
     this.lastX = 0;
     this.lastY = 0;
-    this.edgeTurnX = 0;
-    this.lockAttemptedOnce = false;
     this.lockDenied = false;
     this.onAnyGesture = null;
 
@@ -46,9 +44,11 @@ export class InputSystem {
 
     this._onPointerLockChange = () => {
       this.pointerLocked = document.pointerLockElement === this.dom;
+      this.hasPointerPos = false;
+      this.lookDX = 0;
+      this.lookDY = 0;
       if (!this.pointerLocked) {
         this.mouseDown.delete(0);
-        this.hasPointerPos = false;
       }
     };
 
@@ -61,13 +61,10 @@ export class InputSystem {
       if (!this.enabled) return;
       this.mouseDown.add(e.button);
       if (e.button === 0) {
-        if (this.pointerLocked || this.lockDenied) {
-          this.shotQueued = true;
-        } else {
-          // Try locking smoothly on first click; still allow immediate shot after
+        if (!this.pointerLocked && !this.lockDenied) {
           this.requestPointerLock();
-          this.shotQueued = true;
         }
+        this.shotQueued = true;
       }
     };
 
@@ -78,39 +75,31 @@ export class InputSystem {
     this._onMouseMove = (e) => {
       if (!this.enabled) return;
       if (this.pointerLocked) {
-        this.lookDX += e.movementX || 0;
-        this.lookDY += e.movementY || 0;
-        this.edgeTurnX = 0;
+        const mx = e.movementX || 0;
+        const my = e.movementY || 0;
+        // Reject Chromium Pointer Lock warp spikes (> 180px in a single event)
+        if (Math.abs(mx) > 180 || Math.abs(my) > 180) return;
+        this.lookDX += Math.max(-45, Math.min(45, mx));
+        this.lookDY += Math.max(-45, Math.min(45, my));
       } else {
-        // Unlocked seamless mouse-look so mouse ALWAYS controls the crosshair directly!
         if (!this.hasPointerPos) {
           this.lastX = e.clientX;
           this.lastY = e.clientY;
           this.hasPointerPos = true;
           return;
         }
-        const dx = Math.abs(e.movementX) > 0 && Math.abs(e.movementX) < 120
-          ? e.movementX
-          : e.clientX - this.lastX;
-        const dy = Math.abs(e.movementY) > 0 && Math.abs(e.movementY) < 120
-          ? e.movementY
-          : e.clientY - this.lastY;
-        this.lookDX += Math.max(-90, Math.min(90, dx));
-        this.lookDY += Math.max(-90, Math.min(90, dy));
+        const dx = e.clientX - this.lastX;
+        const dy = e.clientY - this.lastY;
         this.lastX = e.clientX;
         this.lastY = e.clientY;
-
-        // Subtle continuous turn near screen edges if browser doesn't grant pointer lock
-        const w = window.innerWidth || 1280;
-        if (e.clientX < 28) this.edgeTurnX = -1;
-        else if (e.clientX > w - 28) this.edgeTurnX = 1;
-        else this.edgeTurnX = 0;
+        if (Math.abs(dx) > 180 || Math.abs(dy) > 180) return;
+        this.lookDX += Math.max(-40, Math.min(40, dx));
+        this.lookDY += Math.max(-40, Math.min(40, dy));
       }
     };
 
     this._onMouseLeave = () => {
       this.hasPointerPos = false;
-      this.edgeTurnX = 0;
     };
 
     this._onWheel = (e) => {
@@ -141,7 +130,6 @@ export class InputSystem {
 
   requestPointerLock() {
     if (document.pointerLockElement !== this.dom && this.dom.requestPointerLock) {
-      this.lockAttemptedOnce = true;
       try {
         const result = this.dom.requestPointerLock();
         if (result && typeof result.catch === 'function') {
@@ -167,9 +155,7 @@ export class InputSystem {
 
   setEnabled(flag) {
     this.enabled = !!flag;
-    if (!this.enabled) {
-      this.clearState();
-    }
+    if (!this.enabled) this.clearState();
   }
 
   clearState() {
@@ -181,7 +167,6 @@ export class InputSystem {
     this.wheelDelta = 0;
     this.shotQueued = false;
     this.hasPointerPos = false;
-    this.edgeTurnX = 0;
   }
 
   isDown(code) {
@@ -223,8 +208,8 @@ export class InputSystem {
 
   consumeLook() {
     const out = {
-      dx: this.lookDX + (this.pointerLocked ? 0 : this.edgeTurnX * 14),
-      dy: this.lookDY,
+      dx: Math.max(-65, Math.min(65, this.lookDX)),
+      dy: Math.max(-65, Math.min(65, this.lookDY)),
       wheel: this.wheelDelta,
     };
     this.lookDX = 0;

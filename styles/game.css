@@ -803,14 +803,6 @@ kbd {
   pointer-events: none;
 }
 
-.bino-mask {
-  position: fixed;
-  inset: 0;
-  background:
-    radial-gradient(circle 34vh at 36% 50%, transparent 94%, rgba(4, 6, 8, 0.97) 100%),
-    radial-gradient(circle 34vh at 64% 50%, transparent 94%, rgba(4, 6, 8, 0.97) 100%);
-}
-
 .bino-reticle {
   position: fixed;
   left: 50%;
@@ -878,18 +870,6 @@ kbd {
   text-shadow: 0 1px 4px #000;
 }
 
-#bino-hint {
-  position: fixed;
-  left: 50%;
-  top: 18px;
-  transform: translateX(-50%);
-  padding: 6px 12px;
-  background: rgba(12, 16, 18, 0.78);
-  border: 1px solid var(--border-soft);
-  border-radius: 6px;
-  font-size: 12px;
-}
-
 .spot-diamond {
   position: fixed;
   transform: translate(-50%, -50%);
@@ -938,16 +918,118 @@ kbd {
   backdrop-filter: blur(5px);
 }
 
+/* Binoculars SVG mask & clean non-overlapping HUD layout */
+.bino-svg-mask {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+}
+
+#bino-compass {
+  position: fixed;
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  padding: 4px 14px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: #cfecc4;
+  background: rgba(8, 12, 10, 0.85);
+  border: 1px solid rgba(180, 220, 170, 0.48);
+  border-radius: 4px;
+  z-index: 15;
+}
+
 #exposure-hud {
   position: fixed;
   left: 50%;
-  top: 64px;
-  width: 210px;
+  top: 52px;
+  width: 220px;
   transform: translateX(-50%);
-  padding: 7px 10px;
-  background: rgba(18, 20, 24, 0.84);
+  padding: 6px 10px;
+  background: rgba(18, 20, 24, 0.88);
   border: 1px solid rgba(255, 190, 100, 0.45);
   border-radius: 6px;
+  z-index: 15;
+}
+
+#bino-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  background: rgba(12, 16, 18, 0.85);
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  z-index: 15;
+}
+
+/* Weapon Card (bottom-right) */
+#hud-bottom-right {
+  min-width: 228px;
+}
+
+#weapon-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+#weapon-icon {
+  color: #f3c486;
+  display: flex;
+  align-items: center;
+}
+
+.weapon-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  letter-spacing: 0.06em;
+}
+
+#weapon-slots {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+  margin: 6px 0 4px;
+}
+
+.wep-slot {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.wep-slot.is-active {
+  color: #fff8ea;
+  border-color: var(--accent-bright);
+  background: rgba(224, 154, 74, 0.25);
+}
+
+.ammo-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+#grenade-count {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffcf7a;
 }
 
 .alt-row {
@@ -974,21 +1056,6 @@ kbd {
   width: 100%;
   background: #85c7de;
   transition: width 0.08s linear;
-}
-
-#bino-compass {
-  position: fixed;
-  left: 50%;
-  top: 52px;
-  transform: translateX(-50%);
-  padding: 4px 12px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 700;
-  color: #cfecc4;
-  background: rgba(8, 12, 10, 0.78);
-  border: 1px solid rgba(180, 220, 170, 0.42);
-  border-radius: 4px;
 }
 
 .historical-note {

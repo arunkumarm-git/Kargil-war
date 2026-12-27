@@ -5,6 +5,7 @@ import { KargilGraphics } from '../kargil-graphics.js';
 import { GameEngine } from './engine.js';
 import { InputSystem } from './input.js';
 import { AudioSystem } from './audio.js';
+import { VoiceSystem } from './voice.js';
 import { PhysicsSystem } from './physics.js';
 import { BallisticsSystem } from './ballistics.js';
 import { PlayerController } from './player.js';
@@ -24,8 +25,13 @@ export class ChapterManager {
 
     this.input = new InputSystem(this.engine.renderer.domElement);
     this.audio = new AudioSystem();
+    this.voice = new VoiceSystem();
     this.audio.setMuted(this.progress.muted);
-    this.input.onAnyGesture = () => this.audio.unlock();
+    this.voice.setMuted(this.progress.muted);
+    this.input.onAnyGesture = () => {
+      this.audio.unlock();
+      this.voice.unlock();
+    };
 
     this.physics = new PhysicsSystem(this.engine.worldGroup, this.audio);
     this.physics.setQuality(this.engine.quality);
@@ -41,6 +47,8 @@ export class ChapterManager {
       onCycleQuality: () => this.cycleQuality(),
       onToggleMute: () => this.toggleMute(),
       onToggleDifficulty: () => this.toggleDifficulty(),
+      onSpeak: (speaker, text) => this.voice.speak(speaker, text),
+      onStopVoice: () => this.voice.stop(),
       onPause: () => this.pause(),
       onResume: () => this.resume(),
       onRestartCheckpoint: () => this.restartCheckpoint(),
@@ -62,7 +70,8 @@ export class ChapterManager {
     this.hud.setDifficultyLabel(this.progress.difficulty);
 
     // Wire combat <-> physics <-> player callbacks
-    this.player.onShot = (origin, dir, muzzlePos) => this.combat.handlePlayerShot(origin, dir, muzzlePos);
+    this.player.onShot = (origin, dir, muzzlePos, weapon) =>
+      this.combat.handlePlayerShot(origin, dir, muzzlePos, weapon);
     this.player.onShellEject = (pos, rightDir) => this.physics.spawnShellCasing(pos, rightDir);
     this.player.onGrenadeThrow = ({ origin, velocity, fuse }) => {
       this.physics.spawnGrenade({ origin, velocity, fuse, owner: 'player' });
@@ -265,6 +274,7 @@ export class ChapterManager {
 
   pause() {
     if (this.mode !== 'playing') return;
+    this.voice.stop();
     this.mode = 'pause';
     this.input.setEnabled(false);
     this.input.exitPointerLock();
@@ -340,6 +350,7 @@ export class ChapterManager {
 
   toggleMute() {
     const muted = this.audio.toggleMute();
+    this.voice.setMuted(muted);
     this.progress.muted = muted;
     saveProgress(this.progress);
     this.hud.setMuteLabel(muted);

@@ -1,8 +1,7 @@
-/* Upgraded Binoculars Spotting & Recon Feature (Chapter 1 v2):
-   - 10x zoom with mil-dot reticle, compass bearing (000°-359°), rangefinder
-   - Stealth / Exposure meter: standing upright on the skyline draws enemy attention;
-     crouching behind rock (C) keeps Arjun concealed while locating hidden positions!
-   - Lock-on diamond tags + onAllSpotted / onExposed callbacks. */
+/* Upgraded Binoculars Spotting & Recon Feature:
+   - True SVG double-lens cutout mask (crystal clear lenses, dark matte surround!)
+   - Switches camera smoothly to Arjun's eye height & hides Arjun's mesh so his head NEVER blocks the view!
+   - Non-overlapping top compass, exposure meter, and bottom hint. */
 import { THREE } from '../core/three-global.js';
 
 export class SpottingFeature {
@@ -16,14 +15,14 @@ export class SpottingFeature {
 
     this.enabled = false;
     this.active = false;
-    this.targets = []; // { id, label, pos: Vector3, progress, spotted }
-    this.lockTime = 1.15;
+    this.targets = [];
+    this.lockTime = 1.1;
     this.onAllSpotted = null;
     this.onExposed = null;
     this.allFired = false;
-    this.exposure = 0; // 0..100
+    this.exposure = 0;
     this.exposureEnabled = false;
-    this.exposureRate = 12; // per second when standing exposed
+    this.exposureRate = 11;
 
     this._proj = new THREE.Vector3();
     this._dir = new THREE.Vector3();
@@ -35,7 +34,22 @@ export class SpottingFeature {
     this.wrap.id = 'spot-layer';
     this.wrap.innerHTML = `
       <div id="bino-overlay" class="hidden">
-        <div class="bino-mask"></div>
+        <svg class="bino-svg-mask" viewBox="0 0 1000 562" preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <mask id="bino-holes">
+              <rect width="1000" height="562" fill="white" />
+              <circle cx="388" cy="281" r="205" fill="black" />
+              <circle cx="612" cy="281" r="205" fill="black" />
+            </mask>
+            <radialGradient id="bino-edge" cx="50%" cy="50%" r="55%">
+              <stop offset="68%" stop-color="rgba(0,0,0,0)" />
+              <stop offset="100%" stop-color="rgba(0,0,0,0.65)" />
+            </radialGradient>
+          </defs>
+          <rect width="1000" height="562" fill="rgba(5,7,10,0.96)" mask="url(#bino-holes)" />
+          <circle cx="388" cy="281" r="205" fill="url(#bino-edge)" stroke="rgba(180,210,175,0.22)" stroke-width="3" />
+          <circle cx="612" cy="281" r="205" fill="url(#bino-edge)" stroke="rgba(180,210,175,0.22)" stroke-width="3" />
+        </svg>
         <div id="bino-compass">HDG 000° N</div>
         <div class="bino-reticle">
           <div class="bino-h"></div>
@@ -44,7 +58,7 @@ export class SpottingFeature {
           <div id="bino-lock-bar" class="hidden"><span id="bino-lock-fill"></span></div>
           <div id="bino-range">RNG ---m · 10×</div>
         </div>
-        <div id="bino-hint">Scan ridge for smoke, antenna &amp; glint · Stay crouched (<kbd>C</kbd>) · <kbd>B</kbd> lower</div>
+        <div id="bino-hint">Scan ridge for smoke, antenna &amp; glint · Toggle crouch (<kbd>C</kbd>) · Press <kbd>B</kbd> to lower</div>
       </div>
       <div id="exposure-hud" class="hidden">
         <div class="alt-row"><span>SPOTTED RISK</span><span id="exp-pct">0%</span></div>
@@ -64,7 +78,7 @@ export class SpottingFeature {
     this.expFill = this.wrap.querySelector('#exp-fill');
   }
 
-  setTargets(list, { onAllSpotted = null, onExposed = null, exposureEnabled = true, exposureRate = 12 } = {}) {
+  setTargets(list, { onAllSpotted = null, onExposed = null, exposureEnabled = true, exposureRate = 11 } = {}) {
     this.targets = list.map((t) => ({
       id: t.id,
       label: t.label,
@@ -92,8 +106,11 @@ export class SpottingFeature {
     this.active = !!flag && this.enabled;
     this.overlay.classList.toggle('hidden', !this.active);
     this.hud.setCrosshairVisible(!this.active);
-    this.player.overrideFov = this.active ? 17 : null;
-    this.player.lookSensScale = this.active ? 0.3 : 1;
+    this.player.overrideFov = this.active ? 19 : null;
+    this.player.overrideHideMesh = this.active;
+    this.player.firstPersonEye = this.active; // Moves camera forward to Arjun's eye height!
+    this.player.mesh.visible = !this.active;
+    this.player.lookSensScale = this.active ? 0.34 : 1;
     this.player.canShoot = !this.active;
   }
 
@@ -137,7 +154,6 @@ export class SpottingFeature {
       this.audio.play('uiClick');
     }
 
-    // Exposure / stealth risk when scanning the heights
     if (this.enabled && this.exposureEnabled && !this.allFired) {
       this.expHud.classList.remove('hidden');
       const rate = isExposedZone
@@ -146,7 +162,7 @@ export class SpottingFeature {
             ? -2.5
             : -8
           : this.active
-          ? this.exposureRate * 1.15
+          ? this.exposureRate * 1.1
           : this.exposureRate * 0.65
         : -14;
       this.exposure = Math.max(0, Math.min(100, this.exposure + rate * dt));
@@ -179,10 +195,9 @@ export class SpottingFeature {
 
       if (this.active && inFront && !t.spotted) {
         const distPx = Math.hypot(sx - w * 0.5, sy - h * 0.5);
-        if (distPx < 92) lockingTarget = t;
+        if (distPx < 105) lockingTarget = t;
       }
 
-      // Only reveal locked targets outside binoculars (no cheap spoilers!)
       if (inFront && t.spotted) {
         const distM = Math.round(this.camera.position.distanceTo(t.pos));
         markerHtml += `<div class="spot-diamond is-locked" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px">

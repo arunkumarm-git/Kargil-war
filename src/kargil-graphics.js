@@ -574,7 +574,7 @@ G.mountainStream = (heightAt, xMin = -90, xMax = 90, zCenter = 68, width = 8.5) 
   for (let i = 0; i < p.count; i++) {
     const wx = p.getX(i) + cx;
     const wz = p.getZ(i) + zCenter + Math.sin(wx * 0.06) * 2.2;
-    p.setXYZ(i, wx, heightAt(wx, wz) + 0.35, wz);
+    p.setXYZ(i, wx, heightAt(wx, wz) + 0.14, wz);
   }
   geo.computeVertexNormals();
 

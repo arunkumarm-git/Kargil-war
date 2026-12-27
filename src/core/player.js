@@ -5,6 +5,7 @@
 import { THREE } from './three-global.js';
 import { createTacticalSoldier } from './characters.js';
 import { KargilGraphics } from '../kargil-graphics.js';
+import { WEAPON_LIST } from './weapons.js';
 
 const GRAVITY = 22;
 
@@ -57,18 +58,28 @@ export class PlayerController {
     this.camDist = 4.6;
     this.grounded = true;
     this.crouching = false;
+    this.crouchToggled = false;
     this.sprinting = false;
     this.aiming = false;
+    this.firstPersonEye = false; // True when binoculars are raised!
     this.vaultTimer = 0;
     this.vaultDir = new THREE.Vector3();
+
+    // Multi-weapon loadout (INSAS 5.56 / L1A1 SLR 7.62 / 9mm Carbine)
+    this.weapons = WEAPON_LIST.map((def) => ({
+      def,
+      ammo: def.magSize,
+      reserve: def.reserveDefault,
+    }));
+    this.weaponIndex = 0;
 
     // Combat & Gunfeel
     this.maxHealth = 100;
     this.health = 100;
     this.dead = false;
-    this.magSize = 20;
-    this.ammo = 20;
-    this.reserve = 120;
+    this.magSize = this.weapons[0].def.magSize;
+    this.ammo = this.weapons[0].ammo;
+    this.reserve = this.weapons[0].reserve;
     this.grenades = 3;
     this.maxGrenades = 3;
     this.reloading = false;
@@ -116,21 +127,49 @@ export class PlayerController {
     this._muzzleWorld = new THREE.Vector3();
   }
 
+  getActiveWeapon() {
+    return this.weapons[this.weaponIndex]?.def || WEAPON_LIST[0];
+  }
+
+  _syncWeaponToFields() {
+    const slot = this.weapons[this.weaponIndex];
+    this.magSize = slot.def.magSize;
+    this.ammo = slot.ammo;
+    this.reserve = slot.reserve;
+  }
+
+  switchWeapon(index) {
+    if (index < 0 || index >= this.weapons.length || index === this.weaponIndex || this.dead) return;
+    this.weapons[this.weaponIndex].ammo = this.ammo;
+    this.weapons[this.weaponIndex].reserve = this.reserve;
+    this.weaponIndex = index;
+    this.reloading = false;
+    this.reloadTimer = 0;
+    this.fireCooldown = 0.2;
+    this._syncWeaponToFields();
+    this.audio.play('uiClick');
+  }
+
   configureWorld({
     heightAt,
     obstacles = [],
     bounds = null,
     maxHealth = 100,
     magSize = 20,
-    reserve = 120,
+    reserve = 80,
     grenades = 3,
   }) {
     this.heightAt = heightAt || (() => 0);
     this.obstacles = obstacles;
     this.bounds = bounds || { minX: -65, maxX: 65, minZ: -65, maxZ: 65 };
     this.maxHealth = maxHealth;
-    this.magSize = magSize;
-    this.reserve = reserve;
+    this.weapons = WEAPON_LIST.map((def, i) => ({
+      def,
+      ammo: i === 0 ? magSize : def.magSize,
+      reserve: i === 0 ? reserve : def.reserveDefault,
+    }));
+    this.weaponIndex = 0;
+    this._syncWeaponToFields();
     this.maxGrenades = grenades;
     this.grenades = grenades;
   }
@@ -160,13 +199,19 @@ export class PlayerController {
     this.camDist = 4.6;
     this.grounded = true;
     this.crouching = false;
+    this.crouchToggled = false;
     this.sprinting = false;
     this.aiming = false;
+    this.firstPersonEye = false;
     this.vaultTimer = 0;
     this.health = health;
     this.dead = false;
-    this.ammo = ammo;
-    this.reserve = reserve;
+    this.weaponIndex = 0;
+    this.weapons.forEach((slot, i) => {
+      slot.ammo = i === 0 ? ammo : slot.def.magSize;
+      slot.reserve = i === 0 ? reserve : slot.def.reserveDefault;
+    });
+    this._syncWeaponToFields();
     this.grenades = grenades;
     this.reloading = false;
     this.reloadTimer = 0;
@@ -254,6 +299,11 @@ export class PlayerController {
 
   addAmmo(amount) {
     this.reserve += amount;
+    this.weapons[this.weaponIndex].reserve = this.reserve;
+    // Also top off secondary guns slightly for convenience
+    this.weapons.forEach((slot, i) => {
+      if (i !== this.weaponIndex) slot.reserve += Math.round(amount * 0.5);
+    });
   }
 
   addShake(amount) {
@@ -264,7 +314,7 @@ export class PlayerController {
     if (this.reloading || this.dead) return false;
     if (this.ammo >= this.magSize || this.reserve <= 0) return false;
     this.reloading = true;
-    this.reloadTimer = 1.25;
+    this.reloadTimer = this.getActiveWeapon().reloadTime;
     this.audio.play('reload');
     return true;
   }
@@ -376,7 +426,20 @@ export class PlayerController {
       this.pitch += Math.cos(t * 1.7) * 0.0002 * swayMult;
     }
 
-    this.crouching = this.input.isDown('KeyC') || this.input.isDown('ControlLeft');
+    // Weapon switching (1: INSAS 5.56, 2: L1A1 SLR 7.62, 3: 9mm Carbine)
+    if (this.input.consumeJustPressed('Digit1')) this.switchWeapon(0);
+    if (this.input.consumeJustPressed('Digit2')) this.switchWeapon(1);
+    if (this.input.consumeJustPressed('Digit3')) this.switchWeapon(2);
+
+    // Crouch TOGGLE with C (press once to crouch, again to stand); ControlLeft still works as hold!
+    if (this.input.consumeJustPressed('KeyC')) {
+      this.crouchToggled = !this.crouchToggled;
+    }
+    const wantsSprintKey = this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight');
+    if (wantsSprintKey && this.input.getMoveAxes().z > 0.25 && this.crouchToggled) {
+      this.crouchToggled = false;
+    }
+    this.crouching = this.crouchToggled || this.input.isDown('ControlLeft');
     this.aiming = this.input.isAiming();
 
     // Movement axes
@@ -445,7 +508,11 @@ export class PlayerController {
 
       // Jump or vault low sandbag cover!
       const groundY = this.heightAt(this.position.x, this.position.z);
-      if (this.grounded && this.input.consumeJustPressed('Space') && !this.crouching) {
+      if (this.grounded && this.input.consumeJustPressed('Space')) {
+        if (this.crouching) {
+          this.crouchToggled = false;
+          this.crouching = false;
+        }
         const vaultObj = isMoving ? this._findVaultableCover(this._move) : null;
         if (vaultObj) {
           this.vaultTimer = 0.28;
@@ -538,6 +605,8 @@ export class PlayerController {
         const take = Math.min(needed, this.reserve);
         this.ammo += take;
         this.reserve -= take;
+        this.weapons[this.weaponIndex].ammo = this.ammo;
+        this.weapons[this.weaponIndex].reserve = this.reserve;
         this.reloading = false;
       }
     }
@@ -571,17 +640,19 @@ export class PlayerController {
       if (this.reserve > 0) this.startReload();
       return;
     }
+    const wep = this.getActiveWeapon();
     this.ammo -= 1;
-    this.fireCooldown = 0.145;
+    this.weapons[this.weaponIndex].ammo = this.ammo;
+    this.fireCooldown = wep.fireRate;
     this.muzzleTimer = 0.055;
-    this.recoilPitch = Math.min(0.11, this.recoilPitch + (this.aiming ? 0.017 : 0.025));
-    this.recoilYaw += (Math.random() - 0.5) * (this.aiming ? 0.008 : 0.014);
-    this.screenShake = Math.min(0.45, this.screenShake + 0.045);
+    this.recoilPitch = Math.min(0.14, this.recoilPitch + (this.aiming ? wep.recoilPitch : wep.recoilPitch * 1.45));
+    this.recoilYaw += (Math.random() - 0.5) * (this.aiming ? wep.recoilYaw : wep.recoilYaw * 1.7);
+    this.screenShake = Math.min(0.5, this.screenShake + 0.045);
     this.noiseLevel = 1.0;
 
     this.bodyYaw = this.yaw + Math.PI;
     this.mesh.rotation.y = this.bodyYaw;
-    this.audio.play('shot');
+    this.audio.play(wep.sfx || 'shot');
 
     if (this.onShellEject) {
       const ejectPos = new THREE.Vector3();
@@ -591,26 +662,24 @@ export class PlayerController {
 
     if (this.onShot) {
       const ray = this.getAimRay();
-      // Slight natural hip-fire spread when not ADS
-      const spread = this.aiming ? 0.004 : 0.016;
+      const spread = this.aiming ? wep.adsSpread : wep.hipSpread;
       ray.direction.x += (Math.random() - 0.5) * spread;
       ray.direction.y += (Math.random() - 0.5) * spread;
       ray.direction.z += (Math.random() - 0.5) * spread;
       ray.direction.normalize();
       this.mesh.userData.muzzlePoint.getWorldPosition(this._muzzleWorld);
-      this.onShot(ray.origin, ray.direction, this._muzzleWorld.clone());
+      this.onShot(ray.origin, ray.direction, this._muzzleWorld.clone(), wep);
     }
   }
 
   updateCamera(dt, instant = false) {
-    const desiredDist = this.aiming ? 2.25 : this.camDist;
-    const shoulder = this.aiming ? 0.68 : 0.48;
+    const wep = this.getActiveWeapon();
     const headHeight = this.crouching ? 1.24 : 1.64;
     const targetFov =
       this.overrideFov !== null
         ? this.overrideFov
         : this.aiming
-        ? 40
+        ? wep.adsFov
         : this.sprinting
         ? 65
         : 58;
@@ -620,11 +689,30 @@ export class PlayerController {
 
     const effPitch = this.pitch - this.recoilPitch;
     const effYaw = this.yaw + this.recoilYaw;
+    const fwdX = -Math.sin(effYaw);
+    const fwdZ = -Math.cos(effYaw);
+
+    // First-person eye view when binoculars are raised (never clips behind helmet!)
+    if (this.firstPersonEye) {
+      this._camPos.set(
+        this.position.x + fwdX * 0.25,
+        this.position.y + headHeight,
+        this.position.z + fwdZ * 0.25
+      );
+      this.camera.position.copy(this._camPos);
+      this.camera.lookAt(
+        this._camPos.x + fwdX * 50,
+        this._camPos.y - Math.sin(effPitch) * 32,
+        this._camPos.z + fwdZ * 50
+      );
+      return;
+    }
+
+    const desiredDist = this.aiming ? 2.25 : this.camDist;
+    const shoulder = this.aiming ? 0.68 : 0.48;
     const horiz = Math.cos(effPitch) * desiredDist;
     const vert = Math.sin(effPitch) * desiredDist;
 
-    const fwdX = -Math.sin(effYaw);
-    const fwdZ = -Math.cos(effYaw);
     const rightX = Math.cos(effYaw);
     const rightZ = -Math.sin(effYaw);
 
