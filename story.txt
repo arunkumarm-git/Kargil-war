@@ -1,0 +1,53 @@
+Kargil game: chapter-by-chapter story
+A six-chapter plan for a single-player browser game
+How to use this
+Build one chapter at a time, and don’t start the next until the current one is fun and runs without errors. The characters and their squad are fictional. The battles and broad timeline come from the 1999 war, but one squad fighting in all of them is invented for the story. Check dates and place details before release.
+Characters
+• Sepoy Arjun Singh, the player. A young soldier on his first posting who wants to get home for his sister’s wedding.
+• Havildar Thapa, the veteran. Calm, blunt, and the one who teaches Arjun to survive.
+• Lieutenant Sameer Rao, a new officer who grows into a leader.
+• Naik Joseph, the medic.
+• Imran, the radio operator, who keeps everyone’s spirits up.
+Build this first: the shared base
+Before chapter 1, make movement, camera, health, one rifle, one enemy type, checkpoints, subtitles and a chapter select screen. Every chapter reuses these.
+Build the base for a third-person Three.js game: movement, camera, health, one rifle, one enemy type, checkpoints, subtitles and chapter select. Use placeholder shapes. Keep each chapter in its own file so new chapters don’t break old ones.
+Chapter 1: The shepherd’s warning (May 1999)
+Story: Local shepherds report armed strangers on the heights. Arjun’s patrol climbs to check, expecting a handful of men. They find dug-in bunkers and are fired on.
+Play: Learn walking, climbing and binoculars. Spot three enemy positions, then retreat under fire.
+New feature: Spotting and marking enemies.
+Ending: Thapa says, “Those bunkers were not built in a day.”
+Chapter 2: The road to Dras (May 1999)
+Story: Enemy guns overlook the highway that supplies the region. A convoy with food and ammunition has to get through.
+Play: Escort trucks, run between cover when shells whistle, and pull a wounded driver to safety.
+New feature: Artillery warnings and carrying the wounded.
+Ending: The convoy arrives. Arjun finds that a letter from his sister came with it.
+Chapter 3: Tololing (June 1999)
+Story: The ridge above the road must be taken. Daylight attacks have failed, so the squad climbs at night.
+Play: Stealth climb, limited ammunition, then an assault on three bunkers.
+New feature: Stealth and a noise meter.
+Ending: The ridge is taken, but Joseph is badly wounded. Arjun has to do the medic’s work from now on.
+Chapter 4: Point 5140 (June 1999)
+Story: With Tololing held, the next peak is in reach. Rao must lead his first assault, and he doubts himself.
+Play: Climb a rock face with ropes, attack from the unexpected side, and give simple orders to two squad members.
+New feature: Squad commands.
+Ending: A dawn radio call reports the peak secured. Rao has earned the squad’s trust.
+Chapter 5: Tiger Hill (early July 1999)
+Story: The most visible peak of the war. A frontal attack is too costly, so a small team takes the steep side.
+Play: Vertical climbing in a storm, frostbite pressure, calling artillery, and a final summit fight.
+New feature: Cold meter and artillery calls.
+Ending: The flag goes up. Imran’s radio goes silent during the descent.
+Chapter 6: Point 4875 (July 1999)
+Story: Exhausted and short of men, the squad is asked for one more climb. Thapa stays behind to hold off a counterattack.
+Play: A defence across several waves, then a last push using everything learned.
+New feature: Holding a position with limited supplies.
+Ending: Thapa hands Arjun his notebook of names and tells him to keep it going.
+Epilogue: 26 July 1999
+The war is won. Arjun reaches home after the wedding is over. His sister has saved him a plate of sweets. He opens Thapa’s notebook and writes in the names of those who did not return. The game closes on a quiet memorial screen.
+Chapter prompt template
+Add chapter [number] to my game in a new file. Reuse the existing movement, combat and checkpoints. Story: [paste]. Gameplay: [paste]. Add only this new feature: [paste]. Don’t change earlier chapters.
+Finish checklist for each chapter
+• It can be completed from start to end.
+• Dying returns you to a checkpoint.
+• It runs smoothly on an ordinary laptop.
+• A friend can play it without your help.
+• You saved a working copy with Git.

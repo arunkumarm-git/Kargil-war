@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kargil: Ridge &amp; Resolve</title>
+  <link rel="stylesheet" href="styles/game.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-host"></div>
+  <div id="hud-root"></div>
+
+  <script type="module">
+    import { ChapterManager } from './src/core/chapter-manager.js';
+
+    const manager = new ChapterManager(
+      document.getElementById('canvas-host'),
+      document.getElementById('hud-root')
+    );
+
+    // Expose handle for debugging / quick manual inspection
+    window.__kargilGame = manager;
+  </script>
+</body>
+</html>

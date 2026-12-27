@@ -1,0 +1,31 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Kargil asset showcase</title>
+<style>body{margin:0;overflow:hidden;font:14px system-ui}div{position:fixed;left:8px;top:8px;right:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}p{margin:0;background:#fff;padding:4px 8px}</style></head><body>
+<div><select id="pick"><option>Choose an asset</option></select><button>front</button><button>side</button><button>back</button><button>close</button><button>sunset</button><p id="info">Pick an asset, or drag any .glb file onto the page.</p></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+const ren=new THREE.WebGLRenderer({antialias:true});ren.setSize(innerWidth,innerHeight);ren.toneMapping=THREE.ACESFilmicToneMapping;document.body.appendChild(ren.domElement);
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(40,innerWidth/innerHeight,.01,2000),orbit=new OrbitControls(cam,ren.domElement);
+scene.background=new THREE.Color(0x9aa7b0);scene.environment=new THREE.PMREMGenerator(ren).fromScene(new RoomEnvironment()).texture;
+const sun=new THREE.DirectionalLight(0xffffff,2);sun.position.set(3,6,5);scene.add(sun);
+let model,mixer,mid=new THREE.Vector3(),size=2,sunset=false;
+function view(name){const d=size*(name==='close'?.7:1.8),a={front:0,side:Math.PI/2,back:Math.PI,close:.5}[name];
+ cam.position.set(mid.x+Math.sin(a)*d,mid.y+d*.15,mid.z+Math.cos(a)*d);orbit.target.copy(mid);}
+function load(url,name){new GLTFLoader().load(url,g=>{if(model)scene.remove(model);model=g.scene;scene.add(model);
+ const b=new THREE.Box3().setFromObject(model),s=b.getSize(new THREE.Vector3());b.getCenter(mid);size=s.length();
+ let tris=0;model.traverse(o=>{if(o.isMesh)tris+=(o.geometry.index||o.geometry.attributes.position).count/3;});
+ mixer=new THREE.AnimationMixer(model);const clip=g.animations.find(c=>/walk|idle/i.test(c.name))||g.animations[0];if(clip)mixer.clipAction(clip).play();
+ info.textContent=`${name}: ${Math.round(tris)} triangles, ${s.y.toFixed(2)} m tall, animations: ${g.animations.map(c=>c.name).join(', ')||'none'}`;view('front');},
+ undefined,()=>info.textContent='Could not load '+name);}
+fetch('models/manifest.json').then(r=>r.json()).then(l=>l.forEach(f=>pick.add(new Option(f.slice(7),f)))).catch(()=>info.textContent='To use the list, run a local server (see README). Dragging a .glb file works without it.');
+pick.onchange=()=>load(pick.value,pick.value);
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>{if(b.textContent!=='sunset')return view(b.textContent);
+ sunset=!sunset;sun.color.set(sunset?0xff9a52:0xffffff);sun.position.set(sunset?-6:3,sunset?1.5:6,4);scene.background.set(sunset?0x8c6f7a:0x9aa7b0);});
+ondragover=e=>e.preventDefault();
+ondrop=e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f)load(URL.createObjectURL(f),f.name);};
+const clock=new THREE.Clock();
+ren.setAnimationLoop(()=>{if(mixer)mixer.update(clock.getDelta());orbit.update();ren.render(scene,cam);});
+</script></body></html>

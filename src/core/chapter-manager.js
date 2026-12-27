@@ -1,0 +1,350 @@
+/* Chapter lifecycle orchestrator: menu backdrop, loading, loop, pause, death, completion. */
+import { THREE } from './three-global.js';
+import { KargilGraphics } from '../kargil-graphics.js';
+import { GameEngine } from './engine.js';
+import { InputSystem } from './input.js';
+import { AudioSystem } from './audio.js';
+import { PlayerController } from './player.js';
+import { CombatSystem } from './combat.js';
+import { CheckpointSystem, loadProgress, saveProgress } from './checkpoints.js';
+import { HudSystem } from './hud.js';
+import { createAsset, createSoldier, loadManifest, placeOnTerrain } from './model-loader.js';
+import { CHAPTER_REGISTRY } from '../chapters/registry.js';
+
+export class ChapterManager {
+  constructor(canvasHost, hudRoot) {
+    this.progress = loadProgress();
+    this.engine = new GameEngine(canvasHost);
+    this.engine.applyQuality(this.progress.quality);
+
+    this.input = new InputSystem(this.engine.renderer.domElement);
+    this.audio = new AudioSystem();
+    this.audio.setMuted(this.progress.muted);
+    this.input.onAnyGesture = () => this.audio.unlock();
+
+    this.player = new PlayerController(this.engine.scene, this.engine.camera, this.input, this.audio);
+    this.combat = new CombatSystem(this.engine.worldGroup, this.audio);
+    this.checkpoints = new CheckpointSystem(this.engine.worldGroup, this.audio);
+
+    this.hud = new HudSystem(hudRoot, {
+      onSelectChapter: (id) => this.startChapter(id),
+      onCycleQuality: () => this.cycleQuality(),
+      onToggleMute: () => this.toggleMute(),
+      onPause: () => this.pause(),
+      onResume: () => this.resume(),
+      onRestartCheckpoint: () => this.restartCheckpoint(),
+      onRestartChapter: () => this.restartChapter(),
+      onOpenMenu: () => this.openMenu(),
+      onNextChapter: () => this.startNextPlayable(),
+      onToggleDevUnlock: (flag) => {
+        this.progress.unlockAllDev = !!flag;
+        saveProgress(this.progress);
+        this.hud.renderChapterGrid(CHAPTER_REGISTRY, this.progress);
+      },
+    });
+
+    this.hud.setQualityLabel(this.engine.quality);
+    this.hud.setMuteLabel(this.audio.muted);
+
+    this.player.onShot = (origin, dir, muzzlePos) => {
+      const result = this.combat.handlePlayerShot(origin, dir, muzzlePos);
+      // Loud rifle shots alert nearby enemies
+      this.combat.alertInRadius(this.player.position, 28);
+      return result;
+    };
+
+    this.player.onDeath = () => {
+      this.mode = 'death';
+      this.input.setEnabled(false);
+      this.input.exitPointerLock();
+      this.hud.showScreen('death');
+    };
+
+    // Click canvas during active play to lock pointer for smooth mouse aim
+    this.engine.renderer.domElement.addEventListener('click', () => {
+      if (this.mode === 'playing') this.input.requestPointerLock();
+    });
+
+    this.mode = 'menu'; // menu | playing | pause | death | complete
+    this.activeMeta = null;
+    this.activeChapter = null;
+    this.menuBackdrop = null;
+    this.menuAngle = 0.25;
+    this.lastTime = performance.now();
+    this.loading = false;
+
+    // Preload manifest silently (non-blocking)
+    loadManifest();
+
+    this.openMenu();
+    this.engine.renderer.setAnimationLoop(() => this._tick());
+  }
+
+  _buildMenuBackdrop() {
+    this._clearAll();
+    this.player.setVisible(false);
+
+    const land = KargilGraphics.terrain(150, 28, 120, { snowLine: 13 });
+    this.engine.worldGroup.add(land);
+    const H = land.userData.heightAt;
+    const Z = 16;
+
+    this.engine.atmosphere.apply('sunset', { heightAt: H, quality: this.engine.quality });
+    this.audio.setWind(0.03, 280);
+
+    const grassN = this.engine.quality === 'low' ? 400 : 1400;
+    this.engine.worldGroup.add(KargilGraphics.grass(H, grassN, 85, 8));
+    this.engine.worldGroup.add(KargilGraphics.junipers(H, 32, 95, 7));
+
+    const flag = placeOnTerrain(createAsset('flag'), H, 4.2, Z - 2);
+    this.engine.worldGroup.add(flag);
+    this.engine.worldGroup.add(placeOnTerrain(createAsset('bunker'), H, 7.2, Z - 6.5, -0.4));
+    this.engine.worldGroup.add(placeOnTerrain(createAsset('truck'), H, -7.5, Z - 2, 2.5));
+    this.engine.worldGroup.add(placeOnTerrain(createAsset('tent'), H, -4.8, Z + 4.5, 1.0));
+
+    ['arjun', 'thapa', 'rao', 'joseph', 'imran'].forEach((name, idx) => {
+      this.engine.worldGroup.add(
+        placeOnTerrain(createSoldier(name), H, (idx - 2) * 1.25, Z + Math.abs(idx - 2) * 0.6, Math.PI)
+      );
+    });
+
+    this.menuBackdrop = { H, Z, flag };
+  }
+
+  _clearAll() {
+    if (this.activeChapter && typeof this.activeChapter.dispose === 'function') {
+      try {
+        this.activeChapter.dispose(this._createContext());
+      } catch (err) {
+        console.error('Chapter dispose error:', err);
+      }
+    }
+    this.activeChapter = null;
+    this.menuBackdrop = null;
+    this.combat.clear();
+    this.checkpoints.clear();
+    this.engine.clearWorld();
+    this.hud.clearFeatureContainer();
+    this.hud.clearSubtitles();
+    this.hud.setPrompt('');
+  }
+
+  _createContext() {
+    return {
+      engine: this.engine,
+      scene: this.engine.scene,
+      world: this.engine.worldGroup,
+      camera: this.engine.camera,
+      atmosphere: this.engine.atmosphere,
+      input: this.input,
+      audio: this.audio,
+      player: this.player,
+      combat: this.combat,
+      checkpoints: this.checkpoints,
+      hud: this.hud,
+      featureHud: this.hud.getFeatureContainer(),
+      quality: this.engine.quality,
+      completeChapter: (endingLine) => this.completeChapter(endingLine),
+    };
+  }
+
+  openMenu() {
+    this.audio.play('uiClick');
+    this.mode = 'menu';
+    this.activeMeta = null;
+    this.input.setEnabled(false);
+    this.input.exitPointerLock();
+    this._buildMenuBackdrop();
+    this.hud.renderChapterGrid(CHAPTER_REGISTRY, this.progress);
+    this.hud.showScreen('menu');
+  }
+
+  async startChapter(id) {
+    if (this.loading) return;
+    const meta = CHAPTER_REGISTRY.find((c) => c.id === id);
+    if (!meta || !meta.playable || !meta.loader) return;
+
+    this.loading = true;
+    this.audio.unlock();
+    this.audio.play('uiClick');
+
+    try {
+      const mod = await meta.loader();
+      const chapter = mod.default || mod.chapter;
+      this._clearAll();
+      this.activeMeta = meta;
+      this.activeChapter = chapter;
+
+      this.player.setVisible(true);
+      this.audio.setWind(chapter.windLevel ?? 0.04, chapter.windFreq ?? 320);
+
+      chapter.init(this._createContext());
+
+      this.mode = 'playing';
+      this.input.setEnabled(true);
+      this.hud.showScreen('playing');
+      this.hud.showIntro(meta.label, meta.title, meta.date);
+      this.input.requestPointerLock();
+    } catch (err) {
+      console.error('Failed to start chapter:', err);
+      this.hud.showToast('Failed to load chapter. Check console.', 4);
+      this.openMenu();
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  restartChapter() {
+    if (!this.activeMeta) return;
+    this.startChapter(this.activeMeta.id);
+  }
+
+  restartCheckpoint() {
+    if (!this.activeChapter) return;
+    this.audio.play('uiClick');
+    const restored = this.checkpoints.restore(this.player, this.combat, (data) => {
+      if (this.activeChapter.restoreCheckpointData) {
+        this.activeChapter.restoreCheckpointData(data);
+      }
+    });
+    if (!restored) {
+      this.restartChapter();
+      return;
+    }
+    this.mode = 'playing';
+    this.input.setEnabled(true);
+    this.hud.showScreen('playing');
+    this.hud.showToast('Checkpoint restored', 1.8);
+    this.input.requestPointerLock();
+  }
+
+  pause() {
+    if (this.mode !== 'playing') return;
+    this.mode = 'pause';
+    this.input.setEnabled(false);
+    this.input.exitPointerLock();
+    const title = this.activeMeta ? `${this.activeMeta.label}: ${this.activeMeta.title}` : 'Paused';
+    this.hud.showPause(title);
+  }
+
+  resume() {
+    if (this.mode !== 'pause') return;
+    this.audio.play('uiClick');
+    this.mode = 'playing';
+    this.input.setEnabled(true);
+    this.hud.showScreen('playing');
+    this.input.requestPointerLock();
+  }
+
+  completeChapter(endingLine) {
+    if (this.mode === 'complete') return;
+    this.mode = 'complete';
+    this.input.setEnabled(false);
+    this.input.exitPointerLock();
+    if (this.activeMeta && !this.progress.completed.includes(this.activeMeta.id)) {
+      this.progress.completed.push(this.activeMeta.id);
+      saveProgress(this.progress);
+    }
+    this.audio.play('checkpoint');
+    const hasNext = !!this._findNextPlayable();
+    const title = this.activeMeta ? `${this.activeMeta.label}: ${this.activeMeta.title}` : 'Complete';
+    this.hud.showComplete(title, endingLine, hasNext);
+  }
+
+  _findNextPlayable() {
+    if (!this.activeMeta) return null;
+    const idx = CHAPTER_REGISTRY.findIndex((c) => c.id === this.activeMeta.id);
+    for (let i = idx + 1; i < CHAPTER_REGISTRY.length; i++) {
+      if (CHAPTER_REGISTRY[i].playable) return CHAPTER_REGISTRY[i];
+    }
+    return null;
+  }
+
+  startNextPlayable() {
+    const next = this._findNextPlayable();
+    if (next) this.startChapter(next.id);
+    else this.openMenu();
+  }
+
+  cycleQuality() {
+    const tier = this.engine.cycleQuality();
+    this.progress.quality = tier;
+    saveProgress(this.progress);
+    this.hud.setQualityLabel(tier);
+
+    // Refresh atmosphere for current view so shadows/clouds/mist apply live
+    const heightAt = this.menuBackdrop
+      ? this.menuBackdrop.H
+      : this.player.heightAt || (() => 0);
+    const preset = this.activeChapter?.atmosphere || 'sunset';
+    this.engine.atmosphere.apply(preset, { heightAt, quality: tier });
+    this.hud.showToast(`Graphics: ${tier.toUpperCase()}`, 1.5);
+  }
+
+  toggleMute() {
+    const muted = this.audio.toggleMute();
+    this.progress.muted = muted;
+    saveProgress(this.progress);
+    this.hud.setMuteLabel(muted);
+  }
+
+  _tick() {
+    const now = performance.now();
+    const dt = Math.min((now - this.lastTime) / 1000, 0.05);
+    this.lastTime = now;
+
+    // Global hotkeys
+    if (this.input.consumeGlobalJustPressed('KeyQ')) {
+      this.cycleQuality();
+    }
+    if (this.input.consumeGlobalJustPressed('KeyM')) {
+      this.toggleMute();
+    }
+    if (
+      this.input.consumeGlobalJustPressed('Escape') ||
+      this.input.consumeGlobalJustPressed('KeyP')
+    ) {
+      if (this.mode === 'playing') this.pause();
+      else if (this.mode === 'pause') this.resume();
+    }
+
+    if (this.mode === 'menu' && this.menuBackdrop) {
+      this.menuAngle += dt * 0.08;
+      const { H, Z, flag } = this.menuBackdrop;
+      flag.userData.wave(now / 1000);
+      const cy = H(0, Z) + 1.9;
+      const dist = 13.5;
+      const camX = Math.sin(this.menuAngle) * dist;
+      const camZ = Z + Math.cos(this.menuAngle) * dist;
+      const camY = Math.max(cy + 3.2, H(camX, camZ) + 1.6);
+      this.engine.camera.position.set(camX, camY, camZ);
+      this.engine.camera.lookAt(0, cy + 0.5, Z);
+      this.engine.atmosphere.followTarget(new THREE.Vector3(0, cy, Z));
+    } else if (this.mode === 'playing' && this.activeChapter) {
+      this.player.update(dt);
+      this.engine.atmosphere.followTarget(this.player.position);
+      this.combat.update(dt, this.player, this.engine.camera);
+      this.checkpoints.update(dt, this.player, this.combat, {
+        getChapterData: () =>
+          this.activeChapter.getCheckpointData ? this.activeChapter.getCheckpointData() : null,
+        onActivated: (cp) => {
+          this.hud.showToast(`Checkpoint saved: ${cp.label}`, 2.2);
+        },
+      });
+      this.activeChapter.update(dt, this._createContext());
+      this.hud.update(dt, this.player, this.engine.fps, this.input.pointerLocked);
+    } else if ((this.mode === 'death' || this.mode === 'complete' || this.mode === 'pause') && this.activeChapter) {
+      this.hud.update(dt, this.player, this.engine.fps, false);
+    }
+
+    this.engine.render(dt);
+    this.input.endFrame();
+  }
+
+  dispose() {
+    this.engine.renderer.setAnimationLoop(null);
+    this._clearAll();
+    this.input.dispose();
+    this.engine.dispose();
+  }
+}
