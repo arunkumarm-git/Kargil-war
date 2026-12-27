@@ -1,7 +1,10 @@
 /* Interactive Notebook & Quiet Memorial Screen (Epilogue: 26 July 1999).
    - Opens Thapa's cloth notebook showing earlier entries in his hand.
    - Player writes in Imran & Havildar Thapa's names one line at a time (soft penWrite SFX).
-   - Transitions gently into the quiet glowing-diya memorial screen (Vijay Diwas). */
+   - Transitions gently into the quiet glowing-diya memorial screen (Vijay Diwas),
+     with direct entry into the full 674-name Operation Vijay Roll of Honour credits. */
+import { RollOfHonourOverlay } from './roll-of-honour.js';
+
 export class NotebookMemorialFeature {
   constructor(mountEl, audio, { onEntryWritten = null, onMemorialShown = null, onReturnMenu = null, onReplay = null } = {}) {
     this.mountEl = mountEl;
@@ -13,6 +16,7 @@ export class NotebookMemorialFeature {
 
     this.notebookEl = null;
     this.memorialEl = null;
+    this.honour = new RollOfHonourOverlay(this.mountEl, this.audio);
     this.step = 0;
     this.isOpen = false;
     this.inMemorial = false;
@@ -137,22 +141,25 @@ export class NotebookMemorialFeature {
         The wedding was already over when Arjun reached home. His sister’s plate of sweets sat waiting on the veranda beside an open cloth notebook — and two names inked fresh inside.
       </p>
       <div class="mem-tribute">
-        In respectful remembrance of the 527 Indian soldiers who laid down their lives during Operation Vijay (May–July 1999), and of all who climbed the heights so others could come home.<br>
-        <em>Note: Sepoy Arjun Singh, Havildar Thapa, Lt. Sameer Rao, Naik Joseph, Imran, and Priya are fictional characters created for this story.</em>
+        In grateful remembrance of all <strong>674 bravehearts</strong> of <strong>Operation Vijay (1999)</strong> inscribed on the National War Memorial — thank you for giving your today for our tomorrow.<br>
+        <em>Roll of Honour sourced from nationalwarmemorial.gov.in. Note: Sepoy Arjun Singh, Havildar Thapa, Lt. Sameer Rao, Naik Joseph, Imran, and Priya are fictional story characters.</em>
       </div>
       <div class="mem-actions">
-        <button type="button" class="nb-btn" id="mem-menu-btn">Return to Chapters</button>
-        <button type="button" class="btn secondary" id="mem-replay-btn">Replay Epilogue</button>
+        <button type="button" class="nb-btn" id="mem-honour-btn">Roll of Honour · Credits (674)</button>
+        <button type="button" class="ghost-btn" id="mem-menu-btn">Return to Chapters</button>
+        <button type="button" class="ghost-btn" id="mem-replay-btn">Replay Epilogue</button>
       </div>
     `;
     this.mountEl.appendChild(this.memorialEl);
 
+    this.memorialEl.querySelector('#mem-honour-btn').onclick = () => this.honour.open();
     this.memorialEl.querySelector('#mem-menu-btn').onclick = () => this.onReturnMenu && this.onReturnMenu();
     this.memorialEl.querySelector('#mem-replay-btn').onclick = () => this.onReplay && this.onReplay();
   }
 
   dispose() {
     window.removeEventListener('keydown', this._onKeyDown);
+    if (this.honour) this.honour.dispose();
     if (this.notebookEl && this.notebookEl.parentNode) this.notebookEl.parentNode.removeChild(this.notebookEl);
     if (this.memorialEl && this.memorialEl.parentNode) this.memorialEl.parentNode.removeChild(this.memorialEl);
     this.notebookEl = null;

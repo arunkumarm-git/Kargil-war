@@ -123,6 +123,7 @@ export class HudSystem {
               <button id="menu-diff-btn" class="pill-btn">Difficulty: Kargil Hard</button>
               <button id="menu-gfx-btn" class="pill-btn">Graphics: Medium</button>
               <button id="menu-mute-btn" class="pill-btn">Audio: On</button>
+              <button id="menu-honour-btn" class="pill-btn">Roll of Honour (674)</button>
               <a class="pill-btn link-btn" href="index.html">Asset Viewer</a>
               <a class="pill-btn link-btn" href="scene.html">Visual Scene</a>
             </div>
@@ -255,6 +256,7 @@ export class HudSystem {
     };
 
     q('menu-diff-btn').onclick = () => this.cb.onToggleDifficulty && this.cb.onToggleDifficulty();
+    q('menu-honour-btn').onclick = () => this.cb.onOpenCredits && this.cb.onOpenCredits();
 
     q('btn-quality').onclick = () => this.cb.onCycleQuality && this.cb.onCycleQuality();
     q('menu-gfx-btn').onclick = () => this.cb.onCycleQuality && this.cb.onCycleQuality();

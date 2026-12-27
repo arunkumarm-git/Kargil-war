@@ -15,6 +15,7 @@ import { CompassBar } from './compass.js';
 import { DecalSystem } from './decals.js';
 import { StatsTracker } from './stats.js';
 import { CutscenePlayer } from './cutscene.js';
+import { RollOfHonourOverlay } from '../features/roll-of-honour.js';
 import { CheckpointSystem, loadProgress, saveProgress } from './checkpoints.js';
 import { HudSystem } from './hud.js';
 import { createAsset, createSoldier, preloadRuntimeModels, placeOnTerrain } from './model-loader.js';
@@ -55,6 +56,10 @@ export class ChapterManager {
       onToggleMute: () => this.toggleMute(),
       onToggleFullscreen: () => this.toggleFullscreen(),
       onToggleDifficulty: () => this.toggleDifficulty(),
+      onOpenCredits: () => {
+        this.audio.unlock();
+        this.honourOverlay.open();
+      },
       onSpeak: (speaker, text) => this.voice.speak(speaker, text),
       onStopVoice: () => this.voice.stop(),
       isSpeaking: () => this.voice.isSpeaking(),
@@ -74,6 +79,7 @@ export class ChapterManager {
     this.combat.attachTagsContainer(this.hud.getAiTagsContainer());
     this.compass = new CompassBar(hudRoot);
     this.compass.setVisible(false);
+    this.honourOverlay = new RollOfHonourOverlay(hudRoot, this.audio);
     this.cutscene = new CutscenePlayer(this.engine.camera, this.hud, this.player, this.input);
     const origPlay = this.cutscene.play.bind(this.cutscene);
     this.cutscene.play = (shots, opts = {}) =>
@@ -290,6 +296,7 @@ export class ChapterManager {
     if (!meta || !meta.playable || !meta.loader) return;
 
     this.loading = true;
+    this.honourOverlay?.close();
     this.audio.unlock();
     this.audio.play('uiClick');
     // Launch straight into fullscreen while still inside the user's click gesture!
@@ -473,7 +480,9 @@ export class ChapterManager {
       this.input.consumeGlobalJustPressed('Escape') ||
       this.input.consumeGlobalJustPressed('KeyP')
     ) {
-      if (this.mode === 'playing') this.pause();
+      if (this.honourOverlay?.isOpen) this.honourOverlay.close();
+      else if (this.activeChapter?.notebook?.honour?.isOpen) this.activeChapter.notebook.honour.close();
+      else if (this.mode === 'playing' && !this.activeChapter?.memorialDone) this.pause();
       else if (this.mode === 'pause') this.resume();
     }
 
@@ -560,6 +569,7 @@ export class ChapterManager {
 
   dispose() {
     this.engine.renderer.setAnimationLoop(null);
+    this.honourOverlay?.dispose();
     this._clearAll();
     this.input.dispose();
     this.engine.dispose();
