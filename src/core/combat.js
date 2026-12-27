@@ -114,37 +114,27 @@ export class CombatSystem {
     }
   }
 
-  /* Helper: automatically generate cover nodes slightly uphill/behind obstacles */
+  /* Helper: automatically generate cover nodes slightly uphill/behind obstacles (skip nodes inside neighbors!) */
   autoCoverFromObstacles(obsList, towardPlayerZ = 1) {
     const out = [];
+    const isClear = (x, z) => {
+      for (const other of obsList) {
+        if (Math.hypot(x - other.x, z - other.z) < (other.r || 0.8) + 0.55) return false;
+      }
+      return true;
+    };
     obsList.forEach((o, i) => {
       if ((o.h || 1.6) < 0.85 || !o.blocksLOS) return;
-      out.push({
-        id: `auto-${i}`,
-        x: o.x,
-        z: o.z - towardPlayerZ * (o.r + 0.85),
-        normalX: 0,
-        normalZ: towardPlayerZ,
-        type: (o.h || 1.6) < 1.35 ? 'low' : 'high',
-      });
+      const cand = [
+        { id: `auto-${i}`, x: o.x, z: o.z - towardPlayerZ * (o.r + 0.95), normalX: 0, normalZ: towardPlayerZ, type: (o.h || 1.6) < 1.35 ? 'low' : 'high' },
+      ];
       if (o.r >= 1.2) {
-        out.push({
-          id: `auto-${i}-l`,
-          x: o.x - (o.r + 0.65),
-          z: o.z - towardPlayerZ * 0.4,
-          normalX: -0.5,
-          normalZ: towardPlayerZ,
-          type: 'high',
-        });
-        out.push({
-          id: `auto-${i}-r`,
-          x: o.x + (o.r + 0.65),
-          z: o.z - towardPlayerZ * 0.4,
-          normalX: 0.5,
-          normalZ: towardPlayerZ,
-          type: 'high',
-        });
+        cand.push(
+          { id: `auto-${i}-l`, x: o.x - (o.r + 0.78), z: o.z - towardPlayerZ * 0.4, normalX: -0.5, normalZ: towardPlayerZ, type: 'high' },
+          { id: `auto-${i}-r`, x: o.x + (o.r + 0.78), z: o.z - towardPlayerZ * 0.4, normalX: 0.5, normalZ: towardPlayerZ, type: 'high' }
+        );
       }
+      for (const n of cand) if (isClear(n.x, n.z)) out.push(n);
     });
     return out;
   }
@@ -920,6 +910,7 @@ export class CombatSystem {
         case 'seekCover': {
           pose = 'sprint';
           e.walkCycle += dt * 1.3;
+          e.seekTimer = (e.seekTimer || 0) + dt;
           if (!e.coverNode) {
             const node = this._pickBestCover(
               e,
@@ -931,16 +922,28 @@ export class CombatSystem {
               e.coverNode = node;
             }
           }
+          // Cap cover sprint time so NO enemy ever runs forever around barriers/rocks!
+          if (e.seekTimer > 2.2) {
+            e.seekTimer = 0;
+            e.state = 'peek';
+            e.stateTimer = 2.0;
+            e.burstLeft = e.role === 'gunner' ? 5 : 3;
+            e.burstCooldown = 0.22;
+            break;
+          }
           if (e.coverNode) {
             const arrived = this._stepMoveToward(e, e.coverNode.x, e.coverNode.z, e.role === 'flanker' ? 5.6 : 4.8, dt);
             if (arrived) {
+              e.seekTimer = 0;
               e.state = 'inCover';
-              e.stateTimer = 0.7 + Math.random() * 0.9;
+              e.stateTimer = 0.6 + Math.random() * 0.8;
             }
           } else {
-            // No cover node free: crouch-strafe & fight
+            e.seekTimer = 0;
             e.state = 'peek';
             e.stateTimer = 1.6;
+            e.burstLeft = 3;
+            e.burstCooldown = 0.2;
           }
           break;
         }
@@ -948,6 +951,7 @@ export class CombatSystem {
           pose = e.ammo <= 0 ? 'reload' : 'crouch';
           targetCrouch = 1;
           e.stateTimer -= dt;
+          e.repositionCd = Math.max(0, (e.repositionCd || 0) - dt);
           e.mesh.rotation.y = Math.atan2(
             (this.blackboard.lastKnownPlayerPos?.x ?? pPos.x) - ex,
             (this.blackboard.lastKnownPlayerPos?.z ?? pPos.z) - ez
@@ -973,16 +977,14 @@ export class CombatSystem {
             break;
           }
 
-          if (e.stateTimer <= 0 && e.suppression < 0.72) {
+          if ((e.stateTimer <= 0 && e.suppression < 0.72) || (distToPlayer < 9.5 && e.repositionCd <= 0)) {
             if (e.ammo <= 0) e.ammo = e.maxAmmo;
             e.state = 'peek';
+            e.repositionCd = 5.5; // Prevents infinite inCover <-> seekCover ping-pong!
             e.stateTimer = e.role === 'gunner' ? 2.6 : 1.7 + Math.random() * 0.8;
             e.burstLeft = e.role === 'gunner' ? 5 : 2 + Math.floor(Math.random() * 2);
             e.burstCooldown = 0.25;
             e.peekSide = Math.random() > 0.5 ? 1 : -1;
-          } else if (distToPlayer < 9.5 && e.role !== 'gunner') {
-            this._releaseCover(e);
-            e.state = 'seekCover';
           }
           break;
         }
