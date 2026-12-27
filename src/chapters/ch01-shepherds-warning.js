@@ -18,6 +18,7 @@ import {
 } from '../core/characters.js';
 import { SpottingFeature } from '../features/spotting.js';
 import { AltitudeStamina } from '../features/altitude.js';
+import { CarryFeature } from '../features/carry.js';
 
 function trailCenterX(z) {
   if (z > 90) return 0;
@@ -451,9 +452,10 @@ export default {
 
     compass.setObjective({ label: 'OUTPOST', x: -4.4, z: 114.2 });
 
-    // Features: Altitude Stamina + Upgraded Spotting Recon (4 hidden positions + Exposure!)
+    // Features: Altitude Stamina + Upgraded Spotting Recon + Carry-the-Wounded rescue!
     this.altitude = new AltitudeStamina(featureHud, player, audio);
     this.spotting = new SpottingFeature(featureHud, camera, player, input, hud, audio);
+    this.carry = new CarryFeature(world, player, input, hud, audio);
     this.spotting.setTargets(
       [
         { id: 'spot-left', label: 'LEFT SANGAR (SMOKE)', pos: new THREE.Vector3(-26, H(-26, -86) + 1.8, -86) },
@@ -481,6 +483,8 @@ export default {
     this.prepDone = { radio: false, kit: false };
     this.bridgeAmmoUsed = false;
     this.smokeDeployedOnEscape = false;
+    this.thapaHitTriggered = false;
+    this.thapaRescued = false;
     this.allowEnemyFire = false;
     this.time = 0;
     this.pebbleTimer = 2.8;
@@ -618,6 +622,158 @@ export default {
     );
   },
 
+  _playThapaHitCutscene(ctx) {
+    if (this.thapaHitTriggered) return;
+    this.thapaHitTriggered = true;
+    const { world, cutscene, ballistics, audio, hud, combat, checkpoints, player } = ctx;
+
+    const bx = trailCenterX(68);
+    const bz = 66.5;
+    const by = this._H(bx, bz);
+
+    // Freeze Thapa on the wooden bridge deck for the dramatic movie hit shot!
+    if (this._thapaAlly) this._thapaAlly.active = false;
+    this._thapa.position.set(bx, by, bz);
+    this._thapa.rotation.set(0, Math.PI, 0);
+    this._thapa.userData.setPose('sprint', 0, 0.1);
+
+    // Track cinematic slow-mo bullet streak flying down from the distant heights!
+    const shotFrom = new THREE.Vector3(0, this._H(0, -88) + 3.0, -88);
+    const shotTo = new THREE.Vector3(bx + 0.1, by + 1.25, bz);
+    const movieBullet = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.018, 9.5, 6).rotateX(Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: 0xff4632,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    world.add(movieBullet);
+    let impactTriggered = false;
+    let flashSprite = null;
+
+    cutscene.play(
+      [
+        {
+          duration: 3.4,
+          fov: 40,
+          fromPos: new THREE.Vector3(bx - 4.2, by + 1.5, bz + 5.8),
+          toPos: new THREE.Vector3(bx - 2.6, by + 1.15, bz + 3.6),
+          fromLook: new THREE.Vector3(bx, by + 1.35, bz),
+          toLook: new THREE.Vector3(bx, by + 1.25, bz),
+          speaker: 'Havildar Thapa',
+          text: 'Bridge is covered — keep sprinting, Arjun! Go, go—',
+          onStart: () => {
+            audio.play('enemyShot');
+          },
+          onUpdate: (_total, localT) => {
+            // Animate slow-motion red tracer beam descending visibly from ridge into Thapa!
+            if (localT > 0.95 && localT < 1.9) {
+              const u = (localT - 0.95) / 0.9;
+              movieBullet.material.opacity = 0.96;
+              movieBullet.position.lerpVectors(shotFrom, shotTo, u);
+              movieBullet.lookAt(shotTo);
+            } else {
+              movieBullet.material.opacity = 0;
+            }
+            if (!impactTriggered && localT > 1.85) {
+              impactTriggered = true;
+              audio.play('hurt');
+              audio.play('bulletWhiz');
+              ballistics.spawnImpact(shotTo, 'flesh');
+              this._thapa.userData.triggerFlinch(1.4);
+              this._thapa.userData.setPose('wounded', 0, 0.25);
+
+              // Dramatic impact spark burst
+              flashSprite = new THREE.Sprite(
+                new THREE.SpriteMaterial({
+                  color: 0xff6b44,
+                  transparent: true,
+                  opacity: 0.9,
+                  blending: THREE.AdditiveBlending,
+                  depthWrite: false,
+                })
+              );
+              flashSprite.position.copy(shotTo);
+              flashSprite.scale.setScalar(1.3);
+              world.add(flashSprite);
+            }
+            if (flashSprite) {
+              flashSprite.material.opacity = Math.max(0, flashSprite.material.opacity - 0.06);
+            }
+            if (impactTriggered) {
+              this._thapa.userData.setPose('wounded', localT, 0.04);
+              ctx.camera.position.x += Math.sin(localT * 60) * 0.06 * Math.max(0, 2.5 - localT);
+            }
+          },
+        },
+        {
+          duration: 3.4,
+          fov: 38,
+          fromPos: new THREE.Vector3(bx + 2.4, by + 0.9, bz + 2.6),
+          toPos: new THREE.Vector3(bx + 1.8, by + 0.78, bz + 2.1),
+          fromLook: new THREE.Vector3(bx, by + 0.65, bz),
+          toLook: new THREE.Vector3(bx, by + 0.75, bz),
+          speaker: 'Sepoy Arjun Singh',
+          text: 'THAPA!! Hold on, Havildar sahib — I am right here!',
+          onUpdate: (_total, localT) => {
+            this._thapa.userData.setPose('wounded', localT, 0.03);
+          },
+        },
+        {
+          duration: 3.4,
+          fov: 48,
+          fromPos: new THREE.Vector3(bx - 1.2, by + 2.6, bz + 9.2),
+          toPos: new THREE.Vector3(bx + 0.5, by + 2.4, bz + 7.2),
+          fromLook: new THREE.Vector3(bx, by + 1.1, bz),
+          toLook: new THREE.Vector3(0, this._H(0, 104) + 1.6, 104),
+          speaker: 'Lt. Sameer Rao',
+          text: 'Get him on your shoulder, Arjun! We are laying covering fire from the gate — GO!',
+          onStart: () => {
+            audio.play('radioCall');
+          },
+        },
+      ],
+      {
+        onComplete: () => {
+          world.remove(movieBullet);
+          movieBullet.geometry.dispose();
+          movieBullet.material.dispose();
+          if (flashSprite) {
+            world.remove(flashSprite);
+            flashSprite.material.dispose();
+          }
+          // Start interactive rescue carry right on the bridge!
+          this.carry.start({
+            mesh: this._thapa,
+            pos: new THREE.Vector3(bx, by, bz),
+            label: 'Havildar Thapa',
+            dropoffPos: new THREE.Vector3(0, this._H(0, 103.5), 103.5),
+            dropoffRadius: 6.0,
+            onPickedUp: () => {
+              hud.queueSubtitle(
+                'Havildar Thapa',
+                'Move, Arjun… drop smoke if they pin us! Get us behind those sandbags!',
+                4.0
+              );
+            },
+            onDelivered: () => {
+              this.thapaRescued = true;
+              hud.setSmokeConcealed(false);
+              this._playEndingScene(ctx);
+            },
+          });
+
+          checkpoints.captureSnapshot('cp-bridge-rescue', player, combat, this.getCheckpointData());
+          hud.showToast('Thapa is down! Press [E] beside him to carry him to safety!', 4.2);
+          ctx.input.requestPointerLock();
+        },
+      }
+    );
+  },
+
   _playEndingScene(ctx) {
     if (this.phase === 'ending' || this.phase === 'done') return;
     this.phase = 'ending';
@@ -625,9 +781,10 @@ export default {
     const { cutscene, combat } = ctx;
     const ey = this._H(0, 106.5);
 
+    this.carry.complete();
     this._thapa.position.set(1.6, this._H(1.6, 106.5), 106.5);
-    this._thapa.rotation.y = Math.PI;
-    this._thapa.userData.setPose('crouchAim', 0, 0.1);
+    this._thapa.rotation.set(0, Math.PI, 0);
+    this._thapa.userData.setPose('wounded', 0, 0.1);
 
     cutscene.play(
       [
@@ -643,16 +800,22 @@ export default {
           onStart: () => {
             combat.spawnFlare(new THREE.Vector3(0, this._H(0, -91), -91));
           },
+          onUpdate: (_t, localT) => {
+            this._thapa.userData.setPose('wounded', localT, 0.03);
+          },
         },
         {
           duration: 4.8,
           fov: 42,
-          fromPos: new THREE.Vector3(-0.2, ey + 1.8, 104.2),
-          toPos: new THREE.Vector3(0.4, ey + 1.85, 103.6),
-          fromLook: new THREE.Vector3(1.6, ey + 1.35, 106.5),
-          toLook: new THREE.Vector3(1.6, ey + 1.35, 106.5),
+          fromPos: new THREE.Vector3(-0.2, ey + 1.5, 104.2),
+          toPos: new THREE.Vector3(0.4, ey + 1.45, 103.6),
+          fromLook: new THREE.Vector3(1.6, ey + 0.95, 106.5),
+          toLook: new THREE.Vector3(1.6, ey + 0.95, 106.5),
           speaker: 'Havildar Thapa',
           text: 'Those bunkers were not built in a day.',
+          onUpdate: (_t, localT) => {
+            this._thapa.userData.setPose('wounded', localT, 0.03);
+          },
         },
       ],
       {
@@ -665,6 +828,7 @@ export default {
   },
 
   update(dt, ctx) {
+    this._lastCtx = ctx;
     const { player, hud, physics, combat, cutscene, input, audio } = ctx;
     this.time += dt;
 
@@ -726,11 +890,19 @@ export default {
     } else if (this.phase === 'spot') {
       ctx.compass.setObjective({ label: 'ENEMY RIDGE', x: 0, z: -91 });
     } else if (this.phase === 'retreat') {
-      ctx.compass.setObjective(
-        player.position.z < 75
-          ? { label: 'STREAM BRIDGE', x: trailCenterX(68), z: 77 }
-          : { label: 'VALLEY OUTPOST', x: 0, z: 104 }
-      );
+      if (this.carry && this.carry.active && !this.carry.carrying) {
+        ctx.compass.setObjective({
+          label: 'RESCUE THAPA',
+          x: this.carry.woundedPos.x,
+          z: this.carry.woundedPos.z,
+        });
+      } else {
+        ctx.compass.setObjective(
+          player.position.z < 75 && !this.thapaHitTriggered
+            ? { label: 'STREAM BRIDGE', x: trailCenterX(68), z: 66.5 }
+            : { label: 'VALLEY OUTPOST', x: 0, z: 104 }
+        );
+      }
     }
 
     // === ACT II: OUTPOST PREP ===
@@ -822,8 +994,14 @@ export default {
       return;
     }
 
-    // === ACT V: PLUNGING FIRE, MORTAR WARNINGS, FLANK AMBUSH & FRIENDLY COVERING FIRE ===
+    // === ACT V: PLUNGING FIRE, MOVIE THAPA HIT SCENE, CARRY RESCUE & COVERING FIRE ===
     if (this.phase === 'retreat') {
+      // Trigger dramatic slow-mo movie cutscene as Arjun approaches the Jubbar Stream Bridge!
+      if (!this.thapaHitTriggered && player.position.z >= 56.5) {
+        this._playThapaHitCutscene(ctx);
+        return;
+      }
+
       // Check active smoke concealment breaking deadly exposed ridge fire!
       const clouds = physics.getActiveSmokeClouds ? physics.getActiveSmokeClouds() : [];
       const inSmokeCover = clouds.some(
@@ -839,18 +1017,20 @@ export default {
         }
         combat.blackboard.exposedDeadlyFire = false;
       } else if (!this.smokeDeployedOnEscape && player.position.z < 18) {
-        // Standing exposed on the upper ridge WITHOUT smoke = deadly accurate plunging fire!
         combat.blackboard.exposedDeadlyFire = true;
       } else {
         combat.blackboard.exposedDeadlyFire = false;
       }
 
+      // Carry-the-wounded update!
+      const carryPrompt = this.carry ? this.carry.update(dt, this._H) : '';
+
       // Fallback ammo crate at Jubbar Stream Bridge
-      let prompt = '';
-      if (!this.smokeDeployedOnEscape && player.position.z < 10) {
+      let prompt = carryPrompt;
+      if (!prompt && !this.smokeDeployedOnEscape && player.position.z < 10) {
         prompt = '[T] THROW SMOKE COVER — Ridge fire is lethal in the open!';
       }
-      if (!this.bridgeAmmoUsed && Math.hypot(player.position.x - this._bridgeAmmoPos.x, player.position.z - this._bridgeAmmoPos.z) < 3.4) {
+      if (!prompt && !this.bridgeAmmoUsed && Math.hypot(player.position.x - this._bridgeAmmoPos.x, player.position.z - this._bridgeAmmoPos.z) < 3.4) {
         prompt = '[E] Emergency Ammo Cache (+40 rounds, +1 frag, +1 smoke)';
         if (input.consumeJustPressed('KeyE')) {
           this.bridgeAmmoUsed = true;
@@ -872,15 +1052,15 @@ export default {
         combat.spawnIncomingMortar(new THREE.Vector3(aheadX, 0, aheadZ), 2.15, player);
       }
 
-      // Friendly covering fire from Rao & Imran as Arjun sprints into the outpost!
-      if (player.position.z > 56 && this._rao && this._imran) {
+      // Friendly covering fire from Rao & Imran as Arjun carries Thapa into the outpost!
+      if ((player.position.z > 56 || this.carry.carrying) && this._rao && this._imran) {
         this.coverFireTimer -= dt;
         this._rao.rotation.y = Math.PI;
         this._rao.userData.setPose('crouchAim', this.time, dt);
         this._imran.rotation.y = Math.PI;
         this._imran.userData.setPose('aim', this.time, dt);
         if (this.coverFireTimer <= 0) {
-          this.coverFireTimer = 0.28 + Math.random() * 0.22;
+          this.coverFireTimer = 0.25 + Math.random() * 0.2;
           const shooter = Math.random() > 0.5 ? this._rao : this._imran;
           const from = shooter.position.clone().add(new THREE.Vector3(0, 1.35, -0.8));
           const to = new THREE.Vector3(
@@ -893,15 +1073,19 @@ export default {
       }
 
       const distOutpost = Math.max(0, Math.round(player.position.z < 103 ? 103 - player.position.z : 0));
-      hud.setObjective(
-        !this.smokeDeployedOnEscape && player.position.z < 14
-          ? 'EXPOSED! Press [T] to deploy SMOKE cover, then break contact downhill!'
-          : player.position.z > 56
-          ? 'Almost there! Rao & Imran are laying covering fire — dive behind the outpost wall!'
-          : 'FALL BACK under plunging fire to the Jubbar Bridge & Valley Outpost!',
-        `OUTPOST: ${distOutpost}m · HOSTILES: ${combat.aliveCount()}`
-      );
-      if (player.position.z >= 102.5) {
+      let objText = 'FALL BACK under plunging fire to the Jubbar Bridge & Valley Outpost!';
+      if (this.carry.active && !this.carry.carrying) {
+        objText = 'Havildar Thapa is hit! Run to him on the bridge and press [E] to carry him!';
+      } else if (this.carry.carrying) {
+        objText = 'CARRY THAPA to the Valley Outpost sandbags! (Rao & Imran are covering — [T] Smoke works!)';
+      } else if (!this.smokeDeployedOnEscape && player.position.z < 14) {
+        objText = 'EXPOSED! Press [T] to deploy SMOKE cover, then break contact downhill!';
+      } else if (player.position.z > 56) {
+        objText = 'Almost there! Rao & Imran are laying covering fire — dive behind the outpost wall!';
+      }
+      hud.setObjective(objText, `OUTPOST: ${distOutpost}m · HOSTILES: ${combat.aliveCount()}`);
+
+      if (player.position.z >= 102.5 && (!this.carry.active || this.thapaRescued)) {
         hud.setSmokeConcealed(false);
         this._playEndingScene(ctx);
       }
@@ -914,6 +1098,9 @@ export default {
       allowEnemyFire: this.allowEnemyFire,
       prepDone: { ...this.prepDone },
       bridgeAmmoUsed: this.bridgeAmmoUsed,
+      smokeDeployedOnEscape: this.smokeDeployedOnEscape,
+      thapaHitTriggered: this.thapaHitTriggered,
+      thapaRescued: this.thapaRescued,
       clues: this._clues ? this._clues.map((c) => c.inspected) : [],
       spotting: this.spotting ? this.spotting.getState() : null,
     };
@@ -925,6 +1112,38 @@ export default {
     this.allowEnemyFire = !!data.allowEnemyFire || this.phase === 'retreat';
     this.prepDone = data.prepDone || { radio: false, kit: false };
     this.bridgeAmmoUsed = !!data.bridgeAmmoUsed;
+    this.smokeDeployedOnEscape = !!data.smokeDeployedOnEscape;
+    this.thapaHitTriggered = !!data.thapaHitTriggered;
+    this.thapaRescued = !!data.thapaRescued;
+    if (this.thapaHitTriggered && !this.thapaRescued && this.carry && this._thapa) {
+      const bx = trailCenterX(68);
+      const bz = 66.5;
+      const by = this._H(bx, bz);
+      if (this._thapaAlly) this._thapaAlly.active = false;
+      this.carry.start({
+        mesh: this._thapa,
+        pos: new THREE.Vector3(bx, by, bz),
+        label: 'Havildar Thapa',
+        dropoffPos: new THREE.Vector3(0, this._H(0, 103.5), 103.5),
+        dropoffRadius: 6.0,
+        onPickedUp: () => {
+          if (this._lastCtx) {
+            this._lastCtx.hud.queueSubtitle(
+              'Havildar Thapa',
+              'Move, Arjun… drop smoke if they pin us! Get us behind those sandbags!',
+              4.0
+            );
+          }
+        },
+        onDelivered: () => {
+          this.thapaRescued = true;
+          if (this._lastCtx) {
+            this._lastCtx.hud.setSmokeConcealed(false);
+            this._playEndingScene(this._lastCtx);
+          }
+        },
+      });
+    }
     if (Array.isArray(data.clues) && this._clues) {
       this._clues.forEach((c, idx) => {
         c.inspected = !!data.clues[idx];
@@ -939,6 +1158,10 @@ export default {
   },
 
   dispose() {
+    if (this.carry) {
+      this.carry.dispose();
+      this.carry = null;
+    }
     if (this.spotting) {
       this.spotting.dispose();
       this.spotting = null;

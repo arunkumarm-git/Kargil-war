@@ -61,6 +61,7 @@ export class PlayerController {
     this.crouchToggled = false;
     this.prone = false;
     this.proneToggled = false;
+    this.carrying = false; // True when carrying a wounded soldier
     this.sprinting = false;
     this.aiming = false;
     this.firstPersonEye = false; // True when binoculars are raised!
@@ -226,6 +227,7 @@ export class PlayerController {
     this.crouchToggled = false;
     this.prone = false;
     this.proneToggled = false;
+    this.carrying = false;
     this.sprinting = false;
     this.aiming = false;
     this.firstPersonEye = false;
@@ -460,22 +462,29 @@ export class PlayerController {
     if (this.input.consumeJustPressed('Digit2')) this.switchWeapon(1);
     if (this.input.consumeJustPressed('Digit3')) this.switchWeapon(2);
 
-    // Crouch TOGGLE with C; Prone/Crawl TOGGLE with Z!
-    if (this.input.consumeJustPressed('KeyZ')) {
-      this.proneToggled = !this.proneToggled;
-      if (this.proneToggled) this.crouchToggled = false;
-    }
-    if (this.input.consumeJustPressed('KeyC')) {
-      this.crouchToggled = !this.crouchToggled;
-      if (this.crouchToggled) this.proneToggled = false;
+    // Crouch TOGGLE with C; Prone/Crawl TOGGLE with Z (blocked while carrying wounded ally).
+    if (this.carrying) {
+      this.proneToggled = false;
+      this.crouchToggled = false;
+      this.input.consumeJustPressed('KeyZ');
+      this.input.consumeJustPressed('KeyC');
+    } else {
+      if (this.input.consumeJustPressed('KeyZ')) {
+        this.proneToggled = !this.proneToggled;
+        if (this.proneToggled) this.crouchToggled = false;
+      }
+      if (this.input.consumeJustPressed('KeyC')) {
+        this.crouchToggled = !this.crouchToggled;
+        if (this.crouchToggled) this.proneToggled = false;
+      }
     }
     const wantsSprintKey = this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight');
     if (wantsSprintKey && this.input.getMoveAxes().z > 0.25) {
       this.crouchToggled = false;
       this.proneToggled = false;
     }
-    this.prone = this.proneToggled;
-    this.crouching = !this.prone && (this.crouchToggled || this.input.isDown('ControlLeft'));
+    this.prone = !this.carrying && this.proneToggled;
+    this.crouching = !this.carrying && !this.prone && (this.crouchToggled || this.input.isDown('ControlLeft'));
     this.aiming = this.input.isAiming();
 
     // Movement axes
@@ -489,6 +498,7 @@ export class PlayerController {
     const isMoving = this._move.lengthSq() > 0.01;
     this.sprinting =
       isMoving &&
+      !this.carrying &&
       !this.prone &&
       !this.crouching &&
       !this.aiming &&
@@ -497,7 +507,8 @@ export class PlayerController {
       axes.z > 0.2;
 
     let baseSpeed = 5.4;
-    if (this.prone) baseSpeed = 1.65;
+    if (this.carrying) baseSpeed = 3.55;
+    else if (this.prone) baseSpeed = 1.65;
     else if (this.crouching) baseSpeed = 2.9;
     else if (this.aiming) baseSpeed = 3.5;
     else if (this.sprinting) baseSpeed = 8.6;
@@ -667,7 +678,7 @@ export class PlayerController {
     }
 
     const wantsShot = this.input.consumeShot() || this.input.isFiringHeld();
-    if (wantsShot && this.canShoot && !this.cookingGrenade && !this.reloading && this.fireCooldown <= 0) {
+    if (wantsShot && this.canShoot && !this.carrying && !this.cookingGrenade && !this.reloading && this.fireCooldown <= 0) {
       this._tryShoot();
     }
 

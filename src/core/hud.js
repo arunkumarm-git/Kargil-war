@@ -60,6 +60,7 @@ export class HudSystem {
           <div class="stat-label">HEALTH</div>
           <div class="bar-track"><div id="hp-fill"></div></div>
           <div id="stance-badges">
+            <span id="badge-carry" class="hidden">CARRYING</span>
             <span id="badge-prone" class="hidden">PRONE</span>
             <span id="badge-crouch" class="hidden">CROUCH</span>
             <span id="badge-reload" class="hidden">RELOADING</span>
@@ -211,6 +212,7 @@ export class HudSystem {
       subSpeaker: q('sub-speaker'),
       subText: q('sub-text'),
       hpFill: q('hp-fill'),
+      badgeCarry: q('badge-carry'),
       badgeProne: q('badge-prone'),
       badgeCrouch: q('badge-crouch'),
       badgeReload: q('badge-reload'),
@@ -454,6 +456,7 @@ export class HudSystem {
     this.els.grenadeCount.textContent = `G: ${player.grenades}`;
     if (this.els.smokeCount) this.els.smokeCount.textContent = `T: ${player.smokeGrenades ?? 0}`;
     if (this.els.badgeProne) this.els.badgeProne.classList.toggle('hidden', !player.prone);
+    if (this.els.badgeCarry) this.els.badgeCarry.classList.toggle('hidden', !player.carrying);
 
     // Update curved directional red hit arcs around crosshair
     if (this.els.hitArcs) {
