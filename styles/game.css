@@ -359,8 +359,9 @@ kbd {
 #hud-prompt {
   position: fixed;
   left: 50%;
-  bottom: 118px;
+  bottom: 126px;
   transform: translateX(-50%);
+  z-index: 22;
   padding: 7px 14px;
   background: rgba(24, 28, 32, 0.85);
   border: 1px solid var(--accent);
@@ -792,7 +793,7 @@ kbd {
 }
 
 #hud-subtitles {
-  bottom: 12vh;
+  bottom: 24px;
   z-index: 20;
 }
 

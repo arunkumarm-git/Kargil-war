@@ -330,54 +330,106 @@ function createBlastCulvert(world, obstacles, x, y, z, label) {
 }
 
 function addHighwayRoadAndDetails(world, H) {
-  const roadMat = new THREE.MeshStandardMaterial({ color: 0x3b3e42, roughness: 0.92, metalness: 0.04 });
-  const dashMat = new THREE.MeshBasicMaterial({ color: 0xd8bd68 });
-  const railMat = new THREE.MeshStandardMaterial({ color: 0x8b9296, roughness: 0.55, metalness: 0.55 });
+  const roadMat = new THREE.MeshStandardMaterial({
+    color: 0x3b3e42,
+    roughness: 0.92,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  const dashMat = new THREE.MeshBasicMaterial({ color: 0xd8bd68, side: THREE.DoubleSide });
+  const railMat = new THREE.MeshStandardMaterial({
+    color: 0x9aa2a6,
+    roughness: 0.48,
+    metalness: 0.58,
+    side: THREE.DoubleSide,
+  });
   const barrierMat = new THREE.MeshStandardMaterial({ color: 0x9aa09a, roughness: 0.9 });
   const postMat = new THREE.MeshStandardMaterial({ color: 0xd8d5cc, roughness: 0.85 });
 
-  const barriers = [];
-  const step = 4.5;
-  for (let z = 142; z >= -132; z -= step) {
-    const zNext = z - step;
-    const x1 = roadCenterX(z);
-    const x2 = roadCenterX(zNext);
-    const y1 = roadSlopeY(z);
-    const y2 = roadSlopeY(zNext);
-    const midX = (x1 + x2) * 0.5;
-    const midZ = (z + zNext) * 0.5;
-    const midY = (y1 + y2) * 0.5;
-    const segLen = Math.hypot(x2 - x1, zNext - z) + 0.35;
-    const yaw = Math.atan2(x2 - x1, zNext - z);
+  // Build ONE continuous curved asphalt ribbon (ZERO twisting/piano-key gaps/Euler bugs!)
+  const roadVerts = [];
+  const roadIdx = [];
+  const dashVerts = [];
+  const dashIdx = [];
+  const railVerts = [];
+  const railIdx = [];
+  const halfW = 6.0;
+  const step = 2.5;
+  let vRoad = 0;
+  let vDash = 0;
+  let vRail = 0;
+  let sampleIdx = 0;
 
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.24, segLen), roadMat);
-    slab.position.set(midX, midY - 0.1, midZ);
-    slab.rotation.y = yaw;
-    slab.rotation.x = -Math.atan2(y2 - y1, segLen);
-    slab.receiveShadow = true;
-    world.add(slab);
-
-    if (Math.abs(Math.round(z)) % 9 < 4) {
-      const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.24, segLen * 0.52), dashMat);
-      dash.rotation.x = -Math.PI / 2;
-      dash.rotation.z = -yaw;
-      dash.position.set(midX, midY + 0.04, midZ);
-      world.add(dash);
+  for (let z = 144; z >= -132; z -= step) {
+    const cx = roadCenterX(z);
+    const cy = roadSlopeY(z) + 0.09; // flush cleanly just above terrain mesh
+    roadVerts.push(cx - halfW, cy, z, cx + halfW, cy, z);
+    if (vRoad > 0) {
+      const a = vRoad - 2;
+      const b = vRoad - 1;
+      const c = vRoad;
+      const d = vRoad + 1;
+      roadIdx.push(a, c, b, b, c, d);
     }
+    vRoad += 2;
 
-    if (Math.round(z) % 9 < 5) {
-      const rx = x1 + 6.0;
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.05, 0.16), railMat);
-      post.position.set(rx, y1 + 0.5, z);
+    // Continuous East guardrail ribbon along cx + 5.9
+    const rx = cx + 5.95;
+    railVerts.push(rx, cy + 0.62, z, rx, cy + 0.92, z);
+    if (vRail > 0) {
+      const a = vRail - 2;
+      const b = vRail - 1;
+      const c = vRail;
+      const d = vRail + 1;
+      railIdx.push(a, c, b, b, c, d);
+    }
+    vRail += 2;
+
+    // Guardrail support posts every 7.5 m
+    if (sampleIdx % 3 === 0) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.95, 0.16), postMat);
+      post.position.set(rx, cy + 0.44, z);
       world.add(post);
     }
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.22, segLen), railMat);
-    rail.position.set(midX + 6.0, midY + 0.85, midZ);
-    rail.rotation.y = yaw;
-    world.add(rail);
+
+    // Crisp dashed yellow centerline quad segments directly aligned to spline
+    if (sampleIdx % 4 === 0 && z - step >= -132) {
+      const z2 = z - step * 1.65;
+      const cx2 = roadCenterX(z2);
+      const cy2 = roadSlopeY(z2) + 0.13;
+      dashVerts.push(
+        cx - 0.13, cy + 0.04, z,
+        cx + 0.13, cy + 0.04, z,
+        cx2 - 0.13, cy2, z2,
+        cx2 + 0.13, cy2, z2
+      );
+      dashIdx.push(vDash, vDash + 2, vDash + 1, vDash + 1, vDash + 2, vDash + 3);
+      vDash += 4;
+    }
+    sampleIdx++;
   }
 
+  const roadGeo = new THREE.BufferGeometry();
+  roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadVerts, 3));
+  roadGeo.setIndex(roadIdx);
+  roadGeo.computeVertexNormals();
+  const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+  roadMesh.receiveShadow = true;
+  world.add(roadMesh);
+
+  const dashGeo = new THREE.BufferGeometry();
+  dashGeo.setAttribute('position', new THREE.Float32BufferAttribute(dashVerts, 3));
+  dashGeo.setIndex(dashIdx);
+  world.add(new THREE.Mesh(dashGeo, dashMat));
+
+  const railGeo = new THREE.BufferGeometry();
+  railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railVerts, 3));
+  railGeo.setIndex(railIdx);
+  railGeo.computeVertexNormals();
+  world.add(new THREE.Mesh(railGeo, railMat));
+
   // Concrete jersey blast barriers staggered along road for crouched/prone blast cover
+  const barriers = [];
   const barrierZs = [110, 68, 52, 16, 2, -32, -50, -86, -100];
   barrierZs.forEach((bz, i) => {
     const side = i % 2 === 0 ? -4.0 : 3.4;
@@ -393,7 +445,7 @@ function addHighwayRoadAndDetails(world, H) {
 
   // Painted milepost stones
   [120, 48, -42, -118].forEach((mz) => {
-    const mx = roadCenterX(mz) + 5.3;
+    const mx = roadCenterX(mz) + 5.2;
     const stone = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.1, 0.35), postMat);
     stone.position.set(mx, H(mx, mz) + 0.5, mz);
     stone.castShadow = true;
@@ -401,6 +453,20 @@ function addHighwayRoadAndDetails(world, H) {
   });
 
   return barriers;
+}
+
+function syncTruckColliders(t, H) {
+  if (!t || !t.colliders) return;
+  const yaw = t.mesh.rotation.y;
+  const fx = Math.sin(yaw);
+  const fz = Math.cos(yaw);
+  const offsets = [2.1, 0.0, -2.0]; // Front cab, mid cargo, rear bed
+  t.colliders.forEach((col, i) => {
+    const off = offsets[i];
+    col.x = t.mesh.position.x + fx * off;
+    col.z = t.mesh.position.z + fz * off;
+    col.y = H(col.x, col.z);
+  });
 }
 
 const CH2_MAP_SVG = `
@@ -542,8 +608,13 @@ export default {
     const flag = placeOnTerrain(createAsset('flag'), H, roadCenterX(-123) + 5.8, -123, 0);
     world.add(flag);
     this._flag = flag;
+    // Warm camp lantern light so Dras Transit Camp tent & flag stay warmly lit at sunset!
+    const campLamp = new THREE.PointLight(0xffb86c, 9.5, 24);
+    campLamp.position.set(roadCenterX(-122) - 4.2, H(roadCenterX(-122) - 4.2, -122) + 2.6, -122);
+    world.add(campLamp);
+    this._campLamp = campLamp;
 
-    // 3 Active Detailed Convoy Trucks
+    // 3 Active Detailed Convoy Trucks WITH solid metal collision & bullet/LOS-blocking colliders!
     const variants = ['ammo', 'med', 'mail'];
     this._trucks = variants.map((v, idx) => {
       const mesh = createConvoyTruck(v);
@@ -552,7 +623,14 @@ export default {
       mesh.position.set(xStart, H(xStart, zStart), zStart);
       mesh.rotation.y = Math.PI;
       world.add(mesh);
-      return {
+
+      // 3 overlapping metal cylinder colliders per truck (front cab, mid cargo, rear bed)
+      const colliders = [0, 1, 2].map(() => {
+        const col = { x: xStart, z: zStart, r: 1.48, h: 3.15, y: H(xStart, zStart), blocksLOS: true, material: 'metal' };
+        obstacles.push(col);
+        return col;
+      });
+      const truckObj = {
         id: `truck-${idx}`,
         variant: v,
         mesh,
@@ -560,7 +638,10 @@ export default {
         speed: 0,
         disabled: false,
         wheelSpin: 0,
+        colliders,
       };
+      syncTruckColliders(truckObj, H);
+      return truckObj;
     });
     this._convoyIntegrity = 100;
 
@@ -593,7 +674,8 @@ export default {
       grenades: 2,
     });
     player.smokeGrenades = 3;
-    player.reset({ x: roadCenterX(134), z: 134, yaw: 0.0 });
+    // Spawn clearly on open highway shoulder beside Rao & Imran (NOT inside Truck 2!)
+    player.reset({ x: roadCenterX(136) + 3.8, z: 136, yaw: 0.08 });
     player.smokeGrenades = 3;
 
     // Wire RL-1 Rocket Launcher firing hook straight into HelicopterFeature!
@@ -887,9 +969,36 @@ export default {
     this.phase = 'ending';
     this.artillery.clearShells();
     this.artillery.setEnabled(false);
-    const { cutscene, atmosphere, quality } = ctx;
+    const { cutscene, atmosphere } = ctx;
 
-    atmosphere.apply('dusk', { heightAt: this._H, quality, fogDensityOverride: 0.0042 });
+    // Smooth gradual golden-hour sunset fade (NO abrupt black night snap!)
+    const startSunCol = atmosphere.sunLight ? atmosphere.sunLight.color.clone() : new THREE.Color(0xfff3dc);
+    const endSunCol = new THREE.Color(0xffb478);
+    const startFogCol = atmosphere.scene.fog ? atmosphere.scene.fog.color.clone() : new THREE.Color(0xb8c3cc);
+    const endFogCol = new THREE.Color(0x8a7d90);
+    const startBgCol = atmosphere.scene.background ? atmosphere.scene.background.clone() : new THREE.Color(0x8ca4bc);
+    const endBgCol = new THREE.Color(0x5b5d74);
+    const startSunInt = atmosphere.sunLight ? atmosphere.sunLight.intensity : 3.1;
+    const startHemiInt = atmosphere.hemiLight ? atmosphere.hemiLight.intensity : 1.1;
+
+    const fadeLighting = (totalT) => {
+      const u = Math.min(1, totalT / 6.5);
+      const s = u * u * (3 - 2 * u);
+      if (atmosphere.sunLight) {
+        atmosphere.sunLight.color.copy(startSunCol).lerp(endSunCol, s);
+        atmosphere.sunLight.intensity = THREE.MathUtils.lerp(startSunInt, 2.05, s);
+      }
+      if (atmosphere.hemiLight) {
+        atmosphere.hemiLight.intensity = THREE.MathUtils.lerp(startHemiInt, 0.88, s);
+      }
+      if (atmosphere.scene.fog) {
+        atmosphere.scene.fog.color.copy(startFogCol).lerp(endFogCol, s);
+      }
+      if (atmosphere.scene.background && atmosphere.scene.background.isColor) {
+        atmosphere.scene.background.copy(startBgCol).lerp(endBgCol, s);
+      }
+    };
+
     const gx = roadCenterX(-122);
     const gy = this._H(gx, -122);
 
@@ -905,6 +1014,7 @@ export default {
           speaker: 'Imran (Radio)',
           text: '[STATIC] Convoy is inside Dras! Ammunition and rations unloaded — mailbag came through too, Arjun.',
           onStart: () => ctx.audio.play('radioCall'),
+          onUpdate: (totalT) => fadeLighting(totalT),
         },
         {
           duration: 3.8,
@@ -915,6 +1025,7 @@ export default {
           toLook: new THREE.Vector3(gx - 1.5, gy + 1.25, -120.5),
           speaker: 'Sepoy Arjun Singh',
           text: 'A letter… from Chandigarh. Priya tied it with red thread.',
+          onUpdate: (totalT) => fadeLighting(totalT),
         },
         {
           duration: 4.4,
@@ -925,6 +1036,7 @@ export default {
           toLook: new THREE.Vector3(-14, 34, -205),
           speaker: 'Sepoy Arjun Singh',
           text: 'Everything is ready for the wedding. Come home soon, Arjun.',
+          onUpdate: (totalT) => fadeLighting(totalT),
         },
         {
           duration: 4.6,
@@ -935,6 +1047,7 @@ export default {
           toLook: new THREE.Vector3(-16, 56, -220),
           speaker: 'Havildar Thapa',
           text: 'Keep it dry, lad. Look up there — Tololing is next.',
+          onUpdate: (totalT) => fadeLighting(totalT),
         },
       ],
       {
@@ -995,6 +1108,7 @@ export default {
       const bounce = t.speed > 0 ? Math.sin(this.time * 11 + idx * 1.4) * 0.04 : 0;
       t.mesh.position.set(nx, this._H(nx, t.z) + bounce, t.z);
       t.mesh.rotation.y = Math.atan2(nx2 - nx, -2.0);
+      syncTruckColliders(t, this._H);
       if (t.speed > 0 && t.mesh.userData.wheels) {
         t.wheelSpin += t.speed * dt * 1.9;
         for (const w of t.mesh.userData.wheels) w.rotation.x = t.wheelSpin;
@@ -1178,6 +1292,7 @@ export default {
         t.z = data.truckZs[i] ?? t.z;
         const nx = roadCenterX(t.z);
         t.mesh.position.set(nx, this._H(nx, t.z), t.z);
+        syncTruckColliders(t, this._H);
       });
     }
     if (this.artillery) {

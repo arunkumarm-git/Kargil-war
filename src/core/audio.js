@@ -35,18 +35,18 @@ export class AudioSystem {
   async _probeSamples() {
     if (this._samplesProbed || !this.ctx) return;
     this._samplesProbed = true;
-    // Optional drop-in CC0 sound files (e.g., Kenney Impact Sounds / OpenGameArt CC0 shots)
+    // Load shipped layered .wav clips first (zero 404 console spam!); swap .wav files in assets/audio/ anytime.
     const manifest = {
-      shot: ['assets/audio/shot_insas.ogg', 'assets/audio/shot_insas.wav'],
-      enemyShot: ['assets/audio/shot_enemy.ogg', 'assets/audio/shot_enemy.wav'],
-      impactRock: ['assets/audio/impact_rock.ogg', 'assets/audio/impact_rock.wav'],
-      impactWood: ['assets/audio/impact_wood.ogg', 'assets/audio/impact_wood.wav'],
-      impactMetal: ['assets/audio/impact_metal.ogg', 'assets/audio/impact_metal.wav'],
-      impactDirt: ['assets/audio/impact_dirt.ogg', 'assets/audio/impact_dirt.wav'],
-      step: ['assets/audio/step_snow.ogg', 'assets/audio/step_snow.wav', 'assets/audio/step_rock.ogg'],
-      explosion: ['assets/audio/explosion.ogg', 'assets/audio/explosion.wav'],
-      grenadeBoom: ['assets/audio/explosion.ogg', 'assets/audio/explosion.wav'],
-      reload: ['assets/audio/reload.ogg', 'assets/audio/reload.wav'],
+      shot: ['assets/audio/shot_insas.wav'],
+      enemyShot: ['assets/audio/shot_enemy.wav'],
+      impactRock: ['assets/audio/impact_rock.wav'],
+      impactWood: ['assets/audio/impact_wood.wav'],
+      impactMetal: ['assets/audio/impact_metal.wav'],
+      impactDirt: ['assets/audio/impact_dirt.wav'],
+      step: ['assets/audio/step_snow.wav'],
+      explosion: ['assets/audio/explosion.wav'],
+      grenadeBoom: ['assets/audio/explosion.wav'],
+      reload: ['assets/audio/reload.wav'],
     };
     for (const [key, urls] of Object.entries(manifest)) {
       for (const url of urls) {
