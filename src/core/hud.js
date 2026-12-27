@@ -100,6 +100,7 @@ export class HudSystem {
               <span>Unlock all playable chapters (dev mode)</span>
             </label>
             <div class="toolbar-right">
+              <button id="menu-diff-btn" class="pill-btn">Difficulty: Kargil Hard</button>
               <button id="menu-gfx-btn" class="pill-btn">Graphics: Medium</button>
               <button id="menu-mute-btn" class="pill-btn">Audio: On</button>
               <a class="pill-btn link-btn" href="index.html">Asset Viewer</a>
@@ -161,6 +162,7 @@ export class HudSystem {
           <div class="kicker">CHAPTER COMPLETE</div>
           <h2 id="complete-title"></h2>
           <p id="complete-line"></p>
+          <div id="complete-note" class="historical-note hidden"></div>
           <div class="card-actions">
             <button id="btn-next-chapter" class="primary-btn">Next Chapter</button>
             <button id="btn-replay-chapter" class="ghost-btn">Replay</button>
@@ -208,14 +210,18 @@ export class HudSystem {
       chkDevUnlock: q('chk-dev-unlock'),
       menuGfxBtn: q('menu-gfx-btn'),
       menuMuteBtn: q('menu-mute-btn'),
+      menuDiffBtn: q('menu-diff-btn'),
       pauseOverlay: q('pause-overlay'),
       pauseTitle: q('pause-title'),
       deathOverlay: q('death-overlay'),
       completeOverlay: q('complete-overlay'),
       completeTitle: q('complete-title'),
       completeLine: q('complete-line'),
+      completeNote: q('complete-note'),
       btnNextChapter: q('btn-next-chapter'),
     };
+
+    q('menu-diff-btn').onclick = () => this.cb.onToggleDifficulty && this.cb.onToggleDifficulty();
 
     q('btn-quality').onclick = () => this.cb.onCycleQuality && this.cb.onCycleQuality();
     q('menu-gfx-btn').onclick = () => this.cb.onCycleQuality && this.cb.onCycleQuality();
@@ -268,6 +274,11 @@ export class HudSystem {
   setMuteLabel(muted) {
     this.els.btnMute.textContent = muted ? 'SFX: OFF' : 'SFX: ON';
     this.els.menuMuteBtn.textContent = muted ? 'Audio: Off' : 'Audio: On';
+  }
+
+  setDifficultyLabel(mode) {
+    this.els.menuDiffBtn.textContent =
+      mode === 'standard' ? 'Difficulty: Standard' : 'Difficulty: Kargil Hard';
   }
 
   renderChapterGrid(chapters, progress) {
@@ -370,9 +381,15 @@ export class HudSystem {
     this.showScreen('pause');
   }
 
-  showComplete(title, endingLine, hasNextPlayable) {
+  showComplete(title, endingLine, hasNextPlayable, historicalNote = '') {
     this.els.completeTitle.textContent = title;
     this.els.completeLine.textContent = endingLine || '';
+    if (historicalNote) {
+      this.els.completeNote.textContent = historicalNote;
+      this.els.completeNote.classList.remove('hidden');
+    } else {
+      this.els.completeNote.classList.add('hidden');
+    }
     this.els.btnNextChapter.classList.toggle('hidden', !hasNextPlayable);
     this.showScreen('complete');
   }

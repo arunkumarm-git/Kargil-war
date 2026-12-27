@@ -916,3 +916,81 @@ kbd {
   border-radius: 3px;
   white-space: nowrap;
 }
+
+/* Chapter 1 v2 HUD additions: Altitude breath, Exposure risk, Compass, Historical Note */
+#altitude-hud {
+  position: fixed;
+  left: 18px;
+  bottom: 108px;
+  width: 210px;
+  padding: 7px 10px;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  backdrop-filter: blur(5px);
+}
+
+#exposure-hud {
+  position: fixed;
+  left: 50%;
+  top: 64px;
+  width: 210px;
+  transform: translateX(-50%);
+  padding: 7px 10px;
+  background: rgba(18, 20, 24, 0.84);
+  border: 1px solid rgba(255, 190, 100, 0.45);
+  border-radius: 6px;
+}
+
+.alt-row {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  font-weight: 700;
+}
+
+.alt-track {
+  margin-top: 5px;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+#alt-fill,
+#exp-fill {
+  height: 100%;
+  width: 100%;
+  background: #85c7de;
+  transition: width 0.08s linear;
+}
+
+#bino-compass {
+  position: fixed;
+  left: 50%;
+  top: 52px;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: #cfecc4;
+  background: rgba(8, 12, 10, 0.78);
+  border: 1px solid rgba(180, 220, 170, 0.42);
+  border-radius: 4px;
+}
+
+.historical-note {
+  margin: -6px 0 16px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.48;
+  color: #d9d0be;
+  background: rgba(255, 218, 160, 0.08);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  text-align: left;
+}

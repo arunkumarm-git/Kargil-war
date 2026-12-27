@@ -1,41 +1,107 @@
-/* Chapter 1: The Shepherd's Warning (May 1999)
-   Complete 5-scene flow:
-   1. Opening Cutscene — Local Shepherd warns Thapa, Rao, Imran & Arjun at village trailhead (with grazing goats!)
-   2. Patrol Climb — Switchback mountain ascent with Thapa leading & loose rolling physics pebbles
-   3. Overlook & Spotting (New feature: Binoculars [B]) — Mark 3 fortified enemy positions
-   4. Ambush & Radio Reinforcement Call — Micro-cutscene flare, suppression, tactical cover/crouch/flank combat
-   5. Fighting Retreat & Ending Cutscene — "Those bunkers were not built in a day." */
+/* Chapter 1 v2: The Shepherd's Warning (May 1999)
+   Inspired respectfully by Tashi Namgyal's 3 May 1999 Batalik/Garkhon sighting
+   and the early-May reconnaissance patrols that uncovered entrenched ridge bunkers.
+   Fictional squad (Arjun, Thapa, Rao, Imran) per story.txt.
+
+   5-Act Real-Scale Mission (340m x 340m mountain map):
+   Act I   — Opening Cutscene: Shepherd with yak & goats arrives at valley outpost (zero enemies visible!)
+   Act II  — Battalion HQ Radio Order Cutscene + Interactive Outpost Prep ([E] Radio/Map & Ammo/Binos)
+   Act III — Long Switchback Ascent with Altitude Stamina & 2 Inspectable Clues (north-only tracks & ration tin)
+   Act IV  — High Recon Spur: Long-range Binoculars [B] across 58m gorge to locate 4 hidden positions
+   Act V   — Plunging Fire Ambush, Flank Pincers at Stream Bridge, Mortar Warnings, Friendly Covering Fire & Ending */
 import { THREE } from '../core/three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, placeOnTerrain } from '../core/model-loader.js';
-import { createTacticalSoldier, createShepherd, createMountainGoat } from '../core/characters.js';
+import {
+  createTacticalSoldier,
+  createShepherd,
+  createMountainGoat,
+  createYak,
+  createPrayerCairn,
+  createClueMarker,
+} from '../core/characters.js';
 import { SpottingFeature } from '../features/spotting.js';
+import { AltitudeStamina } from '../features/altitude.js';
 
-function createChapter1HeightFn() {
+function trailCenterX(z) {
+  if (z > 90) return 0;
+  if (z < -26) return 0;
+  return Math.sin((z - 90) * 0.052) * 10.5;
+}
+
+function createRealScaleHeightFn() {
   return (x, z, ridged) => {
-    // Village trailhead terrace at z = +34..+46 -> switchback climb -> overlook at z = +4 -> valley gap -> bunker ridge at z = -34
-    let base = 0;
-    if (z > 28) {
-      base = 1.4;
-    } else if (z > 4) {
-      const t = (28 - z) / 24;
-      base = 1.4 + t * t * 6.4;
-    } else if (z > -10) {
-      // Slight saddle dip before enemy ridge
-      const s = (4 - z) / 14;
-      base = 7.8 - Math.sin(s * Math.PI) * 1.4;
+    // 1. Base elevation profile (valley outpost -> stream ravine -> switchback climb -> recon spur -> deep gorge -> fortified heights)
+    let base = 2.0;
+    if (z >= 96) {
+      base = 2.0;
+    } else if (z >= 62) {
+      const t = (96 - z) / 34;
+      base = 2.0 + t * 6.0;
+      // Subtle Jubbar stream channel cut around z = +68
+      base -= Math.exp(-Math.pow((z - 68) / 5.5, 2)) * 1.4;
+    } else if (z >= -10) {
+      const t = (62 - z) / 72;
+      base = 8.0 + Math.pow(t, 1.08) * 23.0;
+    } else if (z >= -26) {
+      base = 31.2; // High Recon Spur plateau
+    } else if (z >= -78) {
+      // Dramatic 52m mountain gorge separating Arjun from the enemy heights!
+      const s = (-26 - z) / 52;
+      base = 31.2 - Math.sin(s * Math.PI) * 15.5 + s * 11.5;
+    } else if (z >= -126) {
+      const r = (-78 - z) / 48;
+      base = 42.7 + r * 14.5;
     } else {
-      const r = Math.min(1, (-10 - z) / 28);
-      base = 7.8 + r * 8.2;
+      const back = (-126 - z) / 44;
+      base = 57.2 + Math.pow(back, 1.2) * 26.0;
     }
 
-    const trailFlat = Math.exp(-Math.pow(x - Math.sin(z * 0.08) * 5.0, 2) / 130);
-    const walls = Math.pow(Math.max(0, Math.abs(x) - 22) / 30, 2) * 20;
-    const farPeaks = z < -36 ? Math.pow((-36 - z) / 24, 1.7) * 28 : 0;
-    const backWall = z > 46 ? Math.pow((z - 46) / 16, 2) * 12 : 0;
-    const crags = (ridged(x * 0.04 + 6.2, z * 0.04 + 2.8) - 0.32) * (3.8 * (1 - trailFlat * 0.65));
-    return Math.max(0, base + walls + farPeaks + backWall + crags);
+    // 2. Flatten walkable trail & overlook & outpost terrace
+    const tx = trailCenterX(z);
+    const onTrail = z > -26 && z < 130 ? Math.exp(-Math.pow(x - tx, 2) / 140) : 0;
+    const onOutpost = z > 96 && z < 132 ? Math.exp(-(x * x) / 360) : 0;
+    const onRidge = z < -78 && z > -120 ? Math.exp(-(x * x) / 1800) : 0;
+
+    // 3. Natural valley walls framing the climb & high flank ledges
+    const sideStart = z > 95 ? 26 : z < -70 ? 48 : 34;
+    const sideWalls = Math.pow(Math.max(0, Math.abs(x) - sideStart) / 42, 2) * 26;
+    const backWall = z > 132 ? Math.pow((z - 132) / 24, 2) * 18 : 0;
+
+    // 4. Visual blind shoulder obscuring the heights from the lower outpost
+    const blindShoulder = Math.exp(-Math.pow((z - 32) / 14, 2)) * Math.exp(-Math.pow((x - 16) / 18, 2)) * 8.5;
+
+    const crags =
+      (ridged(x * 0.028 + 4.1, z * 0.028 + 9.2) - 0.34) *
+      (7.5 * (1 - Math.max(onTrail * 0.85, onOutpost * 0.92, onRidge * 0.6)));
+
+    return Math.max(0, base + sideWalls + backWall + blindShoulder + crags);
   };
+}
+
+function addBridge(world, H, x, z) {
+  const g = new THREE.Group();
+  const y = Math.max(H(x, z - 5), H(x, z + 5)) + 0.15;
+  const plankMat = new THREE.MeshStandardMaterial({ color: 0x5d4329, roughness: 0.94 });
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x3f2e1d, roughness: 0.95 });
+  for (let i = -5; i <= 5; i++) {
+    const p = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.18, 0.88), plankMat);
+    p.position.set(x, y, z + i * 0.96);
+    p.castShadow = p.receiveShadow = true;
+    g.add(p);
+  }
+  [-2.1, 2.1].forEach((ox) => {
+    [-4.8, 0, 4.8].forEach((oz) => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.3, 0.18), postMat);
+      post.position.set(x + ox, y + 0.55, z + oz);
+      post.castShadow = true;
+      g.add(post);
+    });
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 10.2), postMat);
+    rail.position.set(x + ox, y + 1.12, z);
+    g.add(rail);
+  });
+  world.add(g);
 }
 
 export default {
@@ -43,300 +109,407 @@ export default {
   label: 'CH 1',
   title: "The Shepherd's Warning",
   date: 'May 1999',
-  atmosphere: 'sunset',
-  windLevel: 0.05,
-  windFreq: 340,
+  atmosphere: 'dawn',
+  fogDensityOverride: 0.0038,
+  windLevel: 0.055,
+  windFreq: 350,
   allowEnemyFire: false,
   endingLine: 'Havildar Thapa: "Those bunkers were not built in a day."',
+  historicalNote:
+    'Historical Context: Inspired by the 3 May 1999 sighting in the Batalik/Garkhon sector by local shepherd Tashi Namgyal — who alerted an Indian Army outpost after spotting armed men building stone positions with no tracks from the Indian side — and the early May reconnaissance patrols that uncovered the fortified intrusion ahead of Operation Vijay. The squad shown here (Arjun, Thapa, Rao, Imran) is fictional.',
 
   init(ctx) {
     const { world, player, combat, physics, checkpoints, hud, atmosphere, quality, cutscene, featureHud, camera, input, audio } = ctx;
 
-    const segs = quality === 'low' ? 100 : quality === 'high' ? 168 : 136;
-    const land = KargilGraphics.terrain(170, 30, segs, {
-      snowLine: 14.5,
-      erosionSteps: quality === 'low' ? 8 : 18,
-      heightFn: createChapter1HeightFn(),
+    const segs = quality === 'low' ? 112 : quality === 'high' ? 184 : 148;
+    const land = KargilGraphics.terrain(340, 62, segs, {
+      snowLine: 26,
+      erosionSteps: quality === 'low' ? 6 : 14,
+      heightFn: createRealScaleHeightFn(),
       usePbr: quality !== 'low',
     });
     world.add(land);
     const H = land.userData.heightAt;
     this._H = H;
 
-    atmosphere.apply('sunset', { heightAt: H, quality });
+    atmosphere.apply('dawn', {
+      heightAt: H,
+      quality,
+      fogDensityOverride: this.fogDensityOverride,
+    });
 
     const obstacles = [];
     const addObstacle = (x, z, r, h = 2.0, blocksLOS = true, material = 'rock') => {
       obstacles.push({ x, z, r, h, y: H(x, z), blocksLOS, material });
     };
 
-    const excludeTrail = (x, z) => Math.abs(x - Math.sin(z * 0.08) * 5.0) < 6.5 && z > -34 && z < 44;
-    const grassCount = quality === 'low' ? 500 : quality === 'medium' ? 1500 : 2600;
-    const treeCount = quality === 'low' ? 20 : quality === 'medium' ? 40 : 58;
-    world.add(KargilGraphics.grass(H, grassCount, 105, 8.5, excludeTrail));
-    world.add(KargilGraphics.junipers(H, treeCount, 118, 7.5, excludeTrail));
+    // Foliage kept down in the lower valley & ravine (barren rocky heights above snowline!)
+    const excludeTrail = (x, z) =>
+      Math.abs(x - trailCenterX(z)) < 8.5 || z < 26 || (z > 98 && Math.abs(x) < 18);
+    const grassCount = quality === 'low' ? 450 : quality === 'medium' ? 1200 : 2100;
+    const treeCount = quality === 'low' ? 18 : quality === 'medium' ? 38 : 56;
+    world.add(KargilGraphics.grass(H, grassCount, 180, 14, excludeTrail));
+    world.add(KargilGraphics.junipers(H, treeCount, 195, 13, excludeTrail));
 
-    // === SCENE 1 PROPS: Village edge / trailhead (z ~ +34..+41) ===
-    const truck = placeOnTerrain(createAsset('truck'), H, 7.2, 39.5, -2.15);
+    // === ACT I & II: VALLEY OUTPOST (z ~ +108..+122, zero sightline to enemy!) ===
+    const truck = placeOnTerrain(createAsset('truck'), H, 10.5, 118, -2.05);
     world.add(truck);
-    addObstacle(7.2, 39.5, 2.3, 2.4, true, 'metal');
-    world.add(placeOnTerrain(createAsset('tent'), H, -8.0, 40.5, 0.7));
-    addObstacle(-8.0, 40.5, 2.0, 2.1, true, 'dirt');
-    world.add(placeOnTerrain(createAsset('sandbagWall', 6, 2), H, -3.5, 34.0, 0.2));
-    addObstacle(-3.5, 34.0, 1.5, 0.85, true, 'dirt');
+    addObstacle(10.5, 118, 2.4, 2.4, true, 'metal');
 
-    // Cast at trailhead
-    const shepherd = placeOnTerrain(createShepherd(), H, -1.8, 35.8, 2.3);
+    world.add(placeOnTerrain(createAsset('tent'), H, -9.8, 117.5, 0.95));
+    addObstacle(-9.8, 117.5, 2.0, 2.1, true, 'dirt');
+
+    // Outpost perimeter sandbag wall (where Rao & Imran fire covering bursts in Act V!)
+    world.add(placeOnTerrain(createAsset('sandbagWall', 8, 3), H, -3.5, 104.5, 0.08));
+    addObstacle(-3.5, 104.5, 2.2, 1.0, true, 'dirt');
+    world.add(placeOnTerrain(createAsset('sandbagWall', 7, 3), H, 4.8, 104.2, -0.1));
+    addObstacle(4.8, 104.2, 1.9, 1.0, true, 'dirt');
+
+    // Field Radio & Briefing Table (interactive prep prop #1)
+    const radioTable = placeOnTerrain(createAsset('crate'), H, -4.4, 114.2, 0.15);
+    const radioProp = placeOnTerrain(createAsset('radio'), H, -4.4, 114.2, 0.15, 0.45);
+    world.add(radioTable, radioProp);
+    this._radioPos = new THREE.Vector3(-4.4, H(-4.4, 114.2), 114.2);
+
+    // Supply Crate for Binoculars & Extra Ammo (interactive prep prop #2)
+    const kitCrate = placeOnTerrain(createAsset('crate'), H, 3.6, 113.4, -0.3);
+    const binoProp = placeOnTerrain(createAsset('binoculars'), H, 3.6, 113.4, -0.3, 0.52);
+    world.add(kitCrate, binoProp);
+    this._kitPos = new THREE.Vector3(3.6, H(3.6, 113.4), 113.4);
+
+    // Cast at Outpost
+    const shepherd = placeOnTerrain(createShepherd(), H, -1.6, 111.5, 2.5);
     world.add(shepherd);
     this._shepherd = shepherd;
 
-    const thapa = placeOnTerrain(createTacticalSoldier('thapa'), H, 1.4, 36.2, -1.2);
+    const thapa = placeOnTerrain(createTacticalSoldier('thapa'), H, 1.5, 111.8, -1.6);
     world.add(thapa);
     this._thapa = thapa;
 
-    const rao = placeOnTerrain(createTacticalSoldier('rao'), H, 3.3, 38.2, -2.5);
-    rao.userData.setPose('idle', 0.4, 0.1);
+    const rao = placeOnTerrain(createTacticalSoldier('rao'), H, -2.9, 113.2, -0.8);
     world.add(rao);
-    const imran = placeOnTerrain(createTacticalSoldier('imran'), H, 5.0, 37.8, -2.3);
-    imran.userData.setPose('idle', 1.1, 0.1);
-    world.add(imran);
+    this._rao = rao;
 
-    // Shepherd's grazing mountain goat herd!
-    this._goats = [];
-    const goatSpots = [
-      { x: -5.4, z: 36.5, ry: 0.9, col: 0xd9d2c4 },
-      { x: -6.8, z: 35.2, ry: 2.1, col: 0xb7aa98 },
-      { x: -4.2, z: 37.8, ry: -0.4, col: 0xe3dcd0 },
-      { x: -7.5, z: 37.5, ry: 0.4, col: 0x8b7e70 },
-    ];
-    goatSpots.forEach((g, idx) => {
+    const imran = placeOnTerrain(createTacticalSoldier('imran'), H, -5.1, 113.9, 0.6);
+    world.add(imran);
+    this._imran = imran;
+
+    // Herd: Dark Ladakhi Yak + Mountain Goats
+    this._animals = [];
+    const yak = placeOnTerrain(createYak(), H, -6.2, 110.2, 1.1);
+    world.add(yak);
+    this._animals.push({ mesh: yak, seed: 0.4 });
+    [
+      { x: -8.2, z: 111.8, ry: 0.6, col: 0xd9d2c4 },
+      { x: -7.1, z: 108.5, ry: 2.3, col: 0xb7aa98 },
+      { x: -9.0, z: 109.6, ry: -0.5, col: 0xe3dcd0 },
+    ].forEach((g, idx) => {
       const goat = placeOnTerrain(createMountainGoat(g.col), H, g.x, g.z, g.ry);
       world.add(goat);
-      this._goats.push({ mesh: goat, seed: idx * 1.7 });
+      this._animals.push({ mesh: goat, seed: idx * 1.9 + 1.0 });
     });
 
-    // Subtle trail cairns & cover boulders ascending from z=32 to z=4 (Overlook)
-    const rockMat = KargilGraphics.rockMaterial(14.5, quality !== 'low');
+    // === ACT III: JUBBAR STREAM BRIDGE, CAIRNS, CLUES & CLIMB COVER ===
+    addBridge(world, H, trailCenterX(68), 68);
+    const bridgeAmmo = placeOnTerrain(createAsset('crate'), H, trailCenterX(68) + 2.8, 72.5, 0.25);
+    world.add(bridgeAmmo);
+    this._bridgeAmmoPos = new THREE.Vector3(trailCenterX(68) + 2.8, H(trailCenterX(68) + 2.8, 72.5), 72.5);
+
+    this._cairns = [];
+    [
+      { x: trailCenterX(86) - 4.2, z: 86 },
+      { x: trailCenterX(48) + 4.8, z: 48 },
+      { x: trailCenterX(16) - 4.5, z: 16 },
+      { x: trailCenterX(-12) + 5.2, z: -12 },
+    ].forEach((cp) => {
+      const cairn = placeOnTerrain(createPrayerCairn(), H, cp.x, cp.z, cp.z * 0.1);
+      world.add(cairn);
+      this._cairns.push(cairn);
+    });
+
+    // Inspectable Environmental Clues
+    this._clues = [
+      {
+        id: 'clue-tracks',
+        label: 'North-Only Boot Prints',
+        pos: new THREE.Vector3(trailCenterX(28) + 1.8, H(trailCenterX(28) + 1.8, 28), 28),
+        inspected: false,
+        mesh: createClueMarker('tracks'),
+        line: 'Fresh snow-cleared boot prints coming down from the north crest — none climbed from our side.',
+      },
+      {
+        id: 'clue-ration',
+        label: 'Discarded Ration Tin & Rope Stake',
+        pos: new THREE.Vector3(trailCenterX(2) - 2.0, H(trailCenterX(2) - 2.0, 2), 2),
+        inspected: false,
+        mesh: createClueMarker('ration'),
+        line: 'Weathered tins and cut climbing stakes. They have been up here for weeks — not days.',
+      },
+    ];
+    this._clues.forEach((c) => {
+      c.mesh.position.copy(c.pos);
+      world.add(c.mesh);
+    });
+
+    // Cover boulders lining the switchback & gorge spur
+    const rockMat = KargilGraphics.rockMaterial(26, quality !== 'low');
     const coverLayout = [
-      { x: 2.5, z: 26.0, r: 1.5 },
-      { x: -3.2, z: 20.5, r: 1.7 },
-      { x: 4.5, z: 14.5, r: 1.8 },
-      { x: -4.8, z: 9.0, r: 1.6 },
-      { x: 1.5, z: 4.8, r: 1.2 }, // Overlook rock
-      { x: -2.4, z: 4.2, r: 1.1 }, // Overlook rock
-      // Saddle & retreat cover
-      { x: 5.5, z: -2.5, r: 1.7 },
-      { x: -6.0, z: -5.5, r: 1.8 },
-      { x: 0.8, z: -11.0, r: 1.5 },
-      // Flank rocks near enemy bunkers
-      { x: -13.5, z: -17.5, r: 2.1 },
-      { x: 13.8, z: -16.5, r: 2.2 },
+      { x: trailCenterX(84) + 3.2, z: 84, r: 1.8 },
+      { x: trailCenterX(60) - 4.4, z: 60, r: 2.0 },
+      { x: trailCenterX(44) + 4.2, z: 44, r: 1.9 },
+      { x: trailCenterX(30) - 4.2, z: 30, r: 2.1 },
+      { x: trailCenterX(14) + 4.0, z: 14, r: 2.0 },
+      { x: -3.5, z: -8.0, r: 1.8 },
+      { x: 4.5, z: -12.0, r: 1.9 },
+      // Recon Spur low rocks for crouched spotting
+      { x: -3.2, z: -21.0, r: 1.35 },
+      { x: 3.4, z: -21.5, r: 1.45 },
+      // Flank ravine cover
+      { x: -24, z: 48, r: 2.2 },
+      { x: 24, z: 46, r: 2.2 },
     ];
     for (const b of coverLayout) {
-      world.add(placeOnTerrain(KargilGraphics.boulder(b.r, rockMat), H, b.x, b.z, b.x * 0.4, b.r * 0.28));
+      world.add(placeOnTerrain(KargilGraphics.boulder(b.r, rockMat), H, b.x, b.z, b.x * 0.3, b.r * 0.28));
       addObstacle(b.x, b.z, b.r * 0.85, b.r * 1.1, true, 'rock');
     }
 
-    // Overlook sandbag ledge
-    world.add(placeOnTerrain(createAsset('sandbagWall', 6, 2), H, -0.5, 5.2, 0.05));
-    addObstacle(-0.5, 5.2, 1.5, 0.9, true, 'dirt');
+    // Overlook low sandbag parapet
+    world.add(placeOnTerrain(createAsset('sandbagWall', 7, 2), H, 0, -21.8, 0));
+    addObstacle(0, -21.8, 1.9, 0.9, true, 'dirt');
 
-    // === ENEMY FORTIFIED POSITIONS (z ~ -18..-27) ===
-    // Position 1: Left Sentry Nest
-    world.add(placeOnTerrain(createAsset('sandbagWall', 5, 3), H, -10.5, -19.5, 0.28));
-    addObstacle(-10.5, -19.5, 1.4, 1.0, true, 'dirt');
-    // Position 2: Center Command Bunker (Radio Caller + Gunner!)
-    world.add(placeOnTerrain(createAsset('bunker'), H, 0.0, -24.5, 0));
-    addObstacle(-1.9, -24.5, 1.3, 1.8, true, 'dirt');
-    addObstacle(1.9, -24.5, 1.3, 1.8, true, 'dirt');
-    // Position 3: Right Ridge Watch Post
-    world.add(placeOnTerrain(createAsset('sandbagWall', 5, 3), H, 10.2, -21.0, -0.32));
-    addObstacle(10.2, -21.0, 1.4, 1.0, true, 'dirt');
+    // === ACT IV & V: FORTIFIED ENEMY HEIGHTS (z = -84..-118, ~70-95m across gorge!) ===
+    // 1. Left Sangar (smoke plume!)
+    world.add(placeOnTerrain(createAsset('sandbagWall', 6, 3), H, -26, -86, 0.22));
+    addObstacle(-26, -86, 1.7, 1.1, true, 'dirt');
+    // 2. Center Command Bunker & Radio Mast
+    world.add(placeOnTerrain(createAsset('bunker'), H, 0, -91, 0));
+    const enemyRadio = placeOnTerrain(createAsset('radio'), H, 2.2, -91.5, 0, 1.4);
+    world.add(enemyRadio);
+    addObstacle(-2.0, -91, 1.3, 1.8, true, 'dirt');
+    addObstacle(2.0, -91, 1.3, 1.8, true, 'dirt');
+    // 3. Right Overwatch Trench (binocular glint!)
+    world.add(placeOnTerrain(createAsset('sandbagWall', 6, 3), H, 25, -85, -0.25));
+    addObstacle(25, -85, 1.7, 1.1, true, 'dirt');
+    // 4. Upper Hidden Nest on snow crest
+    world.add(placeOnTerrain(createAsset('bunker'), H, -8, -111, 0.08));
+    addObstacle(-8, -111, 1.8, 1.8, true, 'dirt');
 
-    // Physics world + destructible crates on both trail & enemy ridge
+    // Physics + destructible crates
     physics.configure({
       heightAt: H,
       obstacles,
       onExplosion: (pos, radius, dmg) => combat.applyExplosionDamage(pos, radius, dmg, player),
     });
     [
-      { id: 'c1-1', x: -10.0, z: -21.2, ry: 0.2 },
-      { id: 'c1-2', x: 2.8, z: -23.5, ry: -0.3 },
-      { id: 'c1-3', x: 9.0, z: -22.2, ry: 0.15 },
-      { id: 'c1-4', x: -1.4, z: 35.0, ry: 0.4 },
+      { id: 'c1-b1', x: -24.5, z: -87.5, ry: 0.2 },
+      { id: 'c1-b2', x: 3.1, z: -90.2, ry: -0.3 },
+      { id: 'c1-b3', x: 23.6, z: -86.5, ry: 0.1 },
+      { id: 'c1-o1', x: -1.8, z: -20.5, ry: 0.4 },
     ].forEach((c) => physics.addDestructibleCrate(c));
 
-    // Player spawn facing up the ridge
+    // Player recon loadout (tighter ammo to reward disciplined bursts & headshots!)
     player.configureWorld({
       heightAt: H,
       obstacles,
-      bounds: { minX: -24, maxX: 24, minZ: -32, maxZ: 44 },
+      bounds: { minX: -40, maxX: 40, minZ: -120, maxZ: 128 },
       maxHealth: 100,
       magSize: 20,
-      reserve: 120,
-      grenades: 2,
+      reserve: 40, // +20 picked up during Outpost Prep!
+      grenades: 1, // +1 picked up during Outpost Prep!
     });
-    player.reset({ x: 0.0, z: 37.8, yaw: 0.08 });
+    player.reset({ x: 0, z: 112.8, yaw: 0.08 });
 
-    // Configure Tactical AI + Reinforcement Flanks
+    // Configure Tactical AI + Flank Intercepts + Ambient Ridge Tells (Smoke & Glint!)
     const coverNodes = combat.autoCoverFromObstacles(obstacles, 1);
     combat.configure({
       heightAt: H,
       obstacles,
       coverNodes,
       reinforcementSpawns: [
-        { x: -14, z: -29 },
-        { x: 14, z: -29 },
-        { x: 0, z: -30 },
+        { x: -30, z: -98 },
+        { x: 28, z: -96 },
+        { x: -6, z: -116 },
       ],
       maxReinforcementWaves: 2,
     });
+    combat.setDifficulty(ctx.difficulty || 'kargil');
 
-    // Enemy squad living naturally before ambush!
+    // Visual reconnaissance clues across the gorge!
+    combat.addSmokeWisp(new THREE.Vector3(-26, H(-26, -88) + 0.6, -88));
+    combat.addGlintPoint(new THREE.Vector3(25, H(25, -85) + 1.9, -85), 3.6, 0.2);
+    combat.addGlintPoint(new THREE.Vector3(-8, H(-8, -110) + 2.2, -110), 4.8, 1.5);
+
+    // 9 Base Hostiles (outnumbered!)
     combat.spawnEnemy({
       id: 'ch1-l1',
       role: 'rifleman',
-      x: -10.5,
-      z: -21.4,
-      ry: 0.25,
+      x: -26,
+      z: -88,
+      range: 115,
       patrolPoints: [
-        { x: -12.0, z: -21.4 },
-        { x: -8.6, z: -21.4 },
+        { x: -29, z: -88 },
+        { x: -23, z: -88 },
       ],
     });
-    combat.spawnEnemy({ id: 'ch1-c1', role: 'caller', x: 0.0, z: -22.6, ry: 0 });
-    combat.spawnEnemy({ id: 'ch1-c2', role: 'gunner', x: -1.2, z: -26.2, ry: 0 });
-    combat.spawnEnemy({ id: 'ch1-r1', role: 'flanker', x: 10.2, z: -22.6, ry: -0.25 });
-    combat.spawnEnemy({ id: 'ch1-r2', role: 'rifleman', x: 8.6, z: -23.5, ry: -0.2 });
+    combat.spawnEnemy({ id: 'ch1-l2', role: 'rifleman', x: -24, z: -89, range: 115 });
+    combat.spawnEnemy({ id: 'ch1-c1', role: 'caller', x: 0, z: -89.5, range: 115 });
+    combat.spawnEnemy({ id: 'ch1-c2', role: 'gunner', x: -1.4, z: -92.5, range: 120 });
+    combat.spawnEnemy({ id: 'ch1-c3', role: 'rifleman', x: 2.0, z: -90, range: 115 });
+    combat.spawnEnemy({ id: 'ch1-r1', role: 'flanker', x: 25, z: -87, range: 115 });
+    combat.spawnEnemy({ id: 'ch1-r2', role: 'rifleman', x: 23, z: -87.8, range: 115 });
+    combat.spawnEnemy({ id: 'ch1-u1', role: 'gunner', x: -8, z: -109.5, range: 130 });
+    const flankA = combat.spawnEnemy({ id: 'ch1-f1', role: 'flanker', x: -32, z: -74, range: 105 });
+    const flankB = combat.spawnEnemy({ id: 'ch1-f2', role: 'flanker', x: 32, z: -74, range: 105 });
+    this._flankers = [flankA, flankB];
 
-    // Binoculars spotting feature
+    // Features: Altitude Stamina + Upgraded Spotting Recon (4 hidden positions + Exposure!)
+    this.altitude = new AltitudeStamina(featureHud, player, audio);
     this.spotting = new SpottingFeature(featureHud, camera, player, input, hud, audio);
     this.spotting.setTargets(
       [
-        { id: 'spot-left', label: 'LEFT SENTRY NEST', pos: new THREE.Vector3(-10.5, H(-10.5, -20.5) + 1.5, -20.5) },
-        { id: 'spot-center', label: 'CENTER BUNKER & RADIO', pos: new THREE.Vector3(0.0, H(0, -23.8) + 1.7, -23.8) },
-        { id: 'spot-right', label: 'RIGHT WATCH POST', pos: new THREE.Vector3(10.2, H(10.2, -21.8) + 1.5, -21.8) },
+        { id: 'spot-left', label: 'LEFT SANGAR (SMOKE)', pos: new THREE.Vector3(-26, H(-26, -86) + 1.8, -86) },
+        { id: 'spot-center', label: 'CENTER BUNKER & RADIO', pos: new THREE.Vector3(0, H(0, -91) + 2.2, -91) },
+        { id: 'spot-right', label: 'RIGHT TRENCH (GLINT)', pos: new THREE.Vector3(25, H(25, -85) + 1.9, -85) },
+        { id: 'spot-upper', label: 'UPPER CREST NEST', pos: new THREE.Vector3(-8, H(-8, -111) + 2.2, -111) },
       ],
       {
-        onAllSpotted: () => this._triggerAmbush(ctx),
+        exposureEnabled: true,
+        exposureRate: ctx.difficulty === 'standard' ? 7 : 11,
+        onAllSpotted: () => this._triggerAmbush(ctx, false),
+        onExposed: () => this._triggerAmbush(ctx, true),
       }
     );
 
     // Checkpoints
-    checkpoints.add({ id: 'cp-trailhead', label: 'Village Trailhead', x: 0, z: 37.8, heightAt: H, isStart: true });
-    checkpoints.add({ id: 'cp-overlook', label: 'Ridge Overlook', x: -0.5, z: 7.2, radius: 4.0, heightAt: H });
-    this._retreatCp = checkpoints.add({ id: 'cp-retreat', label: 'Ambush Overlook', x: -0.5, z: 6.2, radius: 0.1, heightAt: H });
-    checkpoints.captureSnapshot('cp-trailhead', player, combat, this.getCheckpointData());
+    checkpoints.add({ id: 'cp-outpost', label: 'Valley Outpost', x: 0, z: 102, heightAt: H, isStart: true });
+    checkpoints.add({ id: 'cp-switchback', label: 'Switchback Cairns', x: trailCenterX(32), z: 32, radius: 4.5, heightAt: H });
+    checkpoints.add({ id: 'cp-spur', label: 'High Recon Spur', x: 0, z: -12, radius: 4.5, heightAt: H });
+    checkpoints.add({ id: 'cp-bridge', label: 'Jubbar Stream Bridge', x: trailCenterX(68), z: 62, radius: 4.5, heightAt: H });
+    checkpoints.captureSnapshot('cp-outpost', player, combat, this.getCheckpointData());
 
     // State
-    this.phase = 'intro'; // intro | climb | spot | ambush | retreat | ending | done
+    this.phase = 'intro'; // intro | prep | climb | spot | ambush | retreat | ending | done
+    this.prepDone = { radio: false, kit: false };
+    this.bridgeAmmoUsed = false;
     this.allowEnemyFire = false;
     this.time = 0;
-    this.pebbleTimer = 2.0;
-    this.shepherdPose = 'point';
+    this.pebbleTimer = 2.8;
+    this.mortarTimer = 4.5;
+    this.coverFireTimer = 0.35;
+    this.shepherdPose = 'warn';
 
-    hud.setChapterMeta('CH 1 · THE SHEPHERD\'S WARNING', 'Follow the trail up to the ridge overlook.', '');
+    hud.setChapterMeta('CH 1 · THE SHEPHERD\'S WARNING', 'Valley Outpost — 3 May 1999', '');
 
-    // === SCENE 1: OPENING SHEPHERD WARNING CUTSCENE ===
-    const sy = H(-1.8, 35.8);
-    const ty = H(1.4, 36.2);
+    // === ACT I + ACT II: OPENING SHEPHERD + HQ RADIO ORDER CUTSCENES ===
+    const sy = H(-1.6, 111.5);
+    const ry = H(-4.4, 114.2);
     cutscene.play(
       [
         {
-          duration: 4.2,
-          fov: 48,
-          fromPos: new THREE.Vector3(-8.5, sy + 2.8, 41.5),
-          toPos: new THREE.Vector3(-3.2, sy + 2.1, 39.2),
-          fromLook: new THREE.Vector3(-4.2, sy + 0.9, 36.2),
-          toLook: new THREE.Vector3(-1.4, sy + 1.4, 35.8),
+          duration: 4.5,
+          fov: 50,
+          fromPos: new THREE.Vector3(-10.2, sy + 2.8, 115.2),
+          toPos: new THREE.Vector3(-4.2, sy + 2.2, 114.5),
+          fromLook: new THREE.Vector3(-6.2, sy + 1.0, 110.2),
+          toLook: new THREE.Vector3(-1.4, sy + 1.5, 111.5),
           speaker: 'Local Shepherd',
-          text: 'Huzoor — stop your patrol. Men with heavy rifles are up above the snow line.',
+          text: 'Sahib, listen! I went looking for my yak above the Jubbar stream — men are digging stone walls up in the snow.',
           onStart: () => {
             this.shepherdPose = 'warn';
-            audio.setWind(0.085, 420);
+            audio.setWind(0.07, 360);
           },
         },
         {
           duration: 4.4,
           fov: 46,
-          fromPos: new THREE.Vector3(2.8, ty + 2.0, 39.5),
-          toPos: new THREE.Vector3(1.2, ty + 1.9, 38.6),
-          fromLook: new THREE.Vector3(-1.8, sy + 1.5, 35.8),
-          toLook: new THREE.Vector3(-1.8, sy + 1.6, 30.0),
+          fromPos: new THREE.Vector3(2.8, sy + 2.1, 114.4),
+          toPos: new THREE.Vector3(1.1, sy + 2.0, 113.8),
+          fromLook: new THREE.Vector3(-1.6, sy + 1.5, 111.5),
+          toLook: new THREE.Vector3(-1.6, sy + 2.5, 92.0),
           speaker: 'Local Shepherd',
-          text: 'I saw them before dawn while grazing the herd. Not lost hunters — they are digging stone walls.',
+          text: 'They had heavy rifles and wore no army mark I know. And there are NO footprints leading up from our side.',
           onStart: () => {
             this.shepherdPose = 'point';
-            shepherd.rotation.y = Math.PI; // Points straight up the ridge!
+            shepherd.rotation.y = Math.PI;
           },
         },
         {
-          duration: 3.8,
-          fov: 44,
-          fromPos: new THREE.Vector3(-0.2, ty + 2.2, 34.4),
-          toPos: new THREE.Vector3(0.5, ty + 2.1, 35.0),
-          fromLook: new THREE.Vector3(0.8, ty + 1.5, 36.2),
-          toLook: new THREE.Vector3(1.4, ty + 1.5, 36.2),
-          speaker: 'Havildar Thapa',
-          text: 'Stay here with the herd, baba. Rao, hold the radio down here with Imran.',
+          duration: 4.6,
+          fov: 42,
+          fromPos: new THREE.Vector3(-6.5, ry + 1.9, 116.8),
+          toPos: new THREE.Vector3(-3.8, ry + 1.95, 116.2),
+          fromLook: new THREE.Vector3(-4.6, ry + 1.2, 113.9),
+          toLook: new THREE.Vector3(-3.4, ry + 1.35, 113.5),
+          speaker: 'Battalion HQ (Radio)',
+          text: '[STATIC] Copy your report. Expect 4 to 6 winter infiltrators. Send a light recon patrol to verify and log coordinates.',
           onStart: () => {
-            thapa.userData.setPose('aim', 0, 0.1);
-            thapa.rotation.y = -2.2;
+            audio.play('radioCall');
+            imran.userData.setPose('radio', 0, 0.1);
+            rao.rotation.y = -1.2;
           },
         },
         {
-          duration: 3.8,
-          fov: 52,
-          fromPos: new THREE.Vector3(2.2, ty + 2.3, 41.2),
-          toPos: new THREE.Vector3(0.4, ty + 2.35, 42.2),
-          fromLook: new THREE.Vector3(0.0, ty + 1.5, 30.0),
-          toLook: new THREE.Vector3(0.0, H(0, 6) + 2.2, 6.0),
-          speaker: 'Havildar Thapa',
-          text: 'Arjun — grab your binoculars. We climb, count how many, and fall back. Move!',
+          duration: 4.0,
+          fov: 48,
+          fromPos: new THREE.Vector3(1.8, sy + 2.2, 117.5),
+          toPos: new THREE.Vector3(0.4, sy + 2.35, 118.2),
+          fromLook: new THREE.Vector3(0.0, sy + 1.6, 102.0),
+          toLook: new THREE.Vector3(0.0, sy + 7.5, 58.0),
+          speaker: 'Lt. Sameer Rao',
+          text: 'Do NOT get pinned in a frontal fight. Check the radio map and kit crate, Arjun — then follow Thapa north.',
           onStart: () => {
-            thapa.rotation.y = Math.PI;
+            imran.userData.setPose('idle', 0, 0.1);
+            rao.rotation.y = 0.2;
           },
         },
       ],
       {
         onComplete: () => {
-          this.phase = 'climb';
+          this.phase = 'prep';
           this.shepherdPose = 'idle';
-          hud.showIntro('CH 1', "The Shepherd's Warning", 'May 1999');
-          hud.setObjective('Climb the ridge with Havildar Thapa to the Overlook.', '');
+          hud.showIntro('CH 1', "The Shepherd's Warning", '3 May 1999 · Batalik Sector');
+          hud.setObjective('Prepare at Outpost: inspect Radio/Map & pick up Recon Kit, then exit Gate.', 'PREP: 0 / 2');
         },
       }
     );
   },
 
-  _triggerAmbush(ctx) {
+  _triggerAmbush(ctx, wasExposed) {
+    if (this.phase === 'ambush' || this.phase === 'retreat' || this.phase === 'ending' || this.phase === 'done') return;
     const { combat, cutscene, hud, player, checkpoints, audio } = ctx;
     this.phase = 'ambush';
     this.allowEnemyFire = true;
-    const by = this._H(0, -24);
+    this.spotting.setEnabled(false);
 
-    // Capture retreat checkpoint safely before bullets start flying
-    checkpoints.captureSnapshot('cp-retreat', player, combat, {
+    const by = this._H(0, -91);
+    checkpoints.captureSnapshot('cp-spur-retreat', player, combat, {
       phase: 'retreat',
       allowEnemyFire: true,
-      spotting: { allFired: true, spottedIds: ['spot-left', 'spot-center', 'spot-right'] },
+      prepDone: this.prepDone,
+      spotting: { allFired: true, spottedIds: ['spot-left', 'spot-center', 'spot-right', 'spot-upper'] },
     });
 
     cutscene.play(
       [
         {
-          duration: 2.6,
-          fov: 38,
-          fromPos: new THREE.Vector3(0.6, this._H(0, 6) + 2.4, 7.2),
-          toPos: new THREE.Vector3(-0.2, by + 3.8, -14.5),
-          fromLook: new THREE.Vector3(0, by + 1.8, -24.5),
-          toLook: new THREE.Vector3(0, by + 1.6, -24.0),
-          speaker: 'Havildar Thapa',
-          text: 'Lens glint! DOWN, ARJUN — they have heavy bunkers and a radio caller!',
+          duration: 3.1,
+          fov: 32,
+          fromPos: new THREE.Vector3(0.6, this._H(0, -18) + 2.6, -15.5),
+          toPos: new THREE.Vector3(-0.4, by + 4.8, -68.0),
+          fromLook: new THREE.Vector3(0, by + 2.2, -91.0),
+          toLook: new THREE.Vector3(0, by + 2.0, -91.0),
+          speaker: wasExposed ? 'Havildar Thapa' : 'Imran (Radio)',
+          text: wasExposed
+            ? 'We are spotted! Red flare up — break contact and sprint back down to the outpost!'
+            : '[STATIC] Coordinates logged — WAIT, that is a full platoon! Break contact NOW!',
           onStart: () => {
             audio.play('enemyShot');
-            combat.spawnFlare(new THREE.Vector3(0, by, -22.6));
+            combat.spawnFlare(new THREE.Vector3(0, by, -90));
             combat.alertAll(player.position);
+            // Send flankers rushing down canyon to cut off Jubbar Stream Bridge!
+            this._flankers.forEach((f, i) => {
+              if (f && f.alive) combat.sendInterceptOrder(f, trailCenterX(68) + (i === 0 ? -4 : 4), 63);
+            });
           },
         },
       ],
@@ -344,12 +517,9 @@ export default {
         onComplete: () => {
           this.phase = 'retreat';
           this.allowEnemyFire = true;
-          this.spotting.setEnabled(false);
-          hud.setObjective(
-            'FALL BACK under fire to the extraction truck! (Suppress the Radio Caller or use G grenades)',
-            'DISTANCE TO TRUCK'
-          );
-          hud.showToast('AMBUSH! Retreat downhill to the truck!', 3.2);
+          this.mortarTimer = 2.4;
+          hud.showToast('AMBUSH! Break contact back to the Valley Outpost!', 3.6);
+          hud.queueSubtitle('Havildar Thapa', 'Flankers moving for the stream bridge! Move rock to rock — Rao will cover the gate!', 4.5);
           ctx.input.requestPointerLock();
         },
       }
@@ -360,35 +530,35 @@ export default {
     if (this.phase === 'ending' || this.phase === 'done') return;
     this.phase = 'ending';
     this.allowEnemyFire = false;
-    const { cutscene, hud, combat } = ctx;
-    const ey = this._H(0, 35.5);
+    const { cutscene, combat } = ctx;
+    const ey = this._H(0, 106.5);
 
-    this._thapa.position.set(1.8, this._H(1.8, 35.8), 35.8);
+    this._thapa.position.set(1.6, this._H(1.6, 106.5), 106.5);
     this._thapa.rotation.y = Math.PI;
-    this._thapa.userData.setPose('aim', 0, 0.1);
+    this._thapa.userData.setPose('crouchAim', 0, 0.1);
 
     cutscene.play(
       [
         {
           duration: 4.5,
-          fov: 46,
-          fromPos: new THREE.Vector3(3.5, ey + 2.4, 39.2),
-          toPos: new THREE.Vector3(1.2, ey + 2.9, 41.2),
-          fromLook: new THREE.Vector3(0, this._H(0, -24) + 2.0, -24.0),
-          toLook: new THREE.Vector3(0, this._H(0, -24) + 3.0, -26.0),
+          fov: 48,
+          fromPos: new THREE.Vector3(4.5, ey + 2.8, 112.5),
+          toPos: new THREE.Vector3(1.5, ey + 3.6, 115.0),
+          fromLook: new THREE.Vector3(0, this._H(0, -91) + 2.0, -91),
+          toLook: new THREE.Vector3(0, this._H(0, -91) + 5.0, -95),
           speaker: 'Sepoy Arjun Singh',
-          text: 'How many were up there, Havildar sahib? That was not a handful of men.',
+          text: 'The whole ridge is dug in… They were waiting for us. That was no patrol of five or six men.',
           onStart: () => {
-            combat.spawnFlare(new THREE.Vector3(0, this._H(0, -24), -24));
+            combat.spawnFlare(new THREE.Vector3(0, this._H(0, -91), -91));
           },
         },
         {
-          duration: 4.5,
+          duration: 4.8,
           fov: 42,
-          fromPos: new THREE.Vector3(0.1, ey + 1.85, 34.4),
-          toPos: new THREE.Vector3(0.8, ey + 1.9, 34.0),
-          fromLook: new THREE.Vector3(1.8, ey + 1.55, 35.8),
-          toLook: new THREE.Vector3(1.8, ey + 1.55, 35.8),
+          fromPos: new THREE.Vector3(-0.2, ey + 1.8, 104.2),
+          toPos: new THREE.Vector3(0.4, ey + 1.85, 103.6),
+          fromLook: new THREE.Vector3(1.6, ey + 1.35, 106.5),
+          toLook: new THREE.Vector3(1.6, ey + 1.35, 106.5),
           speaker: 'Havildar Thapa',
           text: 'Those bunkers were not built in a day.',
         },
@@ -396,74 +566,202 @@ export default {
       {
         onComplete: () => {
           this.phase = 'done';
-          ctx.completeChapter(this.endingLine);
+          ctx.completeChapter(this.endingLine, this.historicalNote);
         },
       }
     );
   },
 
   update(dt, ctx) {
-    const { player, hud, physics, combat, cutscene } = ctx;
+    const { player, hud, physics, combat, cutscene, input, audio } = ctx;
     this.time += dt;
 
-    // Animate shepherd & grazing mountain goats
     if (this._shepherd) this._shepherd.userData.setPose(this.shepherdPose, this.time);
-    for (const g of this._goats) g.mesh.userData.update(this.time, g.seed);
-
-    // Loose mountain pebbles rolling downhill for atmosphere & physics life
-    this.pebbleTimer -= dt;
-    if (this.pebbleTimer <= 0 && !cutscene.active && player.position.z < 30 && player.position.z > -10) {
-      this.pebbleTimer = 3.2 + Math.random() * 2.5;
-      physics.spawnLoosePebble(
-        player.position.x + (Math.random() > 0.5 ? 5 : -5),
-        player.position.z - 6,
-        { x: (Math.random() - 0.5) * 1.4, y: 0.4, z: 3.2 }
-      );
+    for (const a of this._animals) a.mesh.userData.update(this.time, a.seed);
+    for (const c of this._cairns) c.userData.update(this.time);
+    for (const cl of this._clues) {
+      if (!cl.inspected) cl.mesh.userData.ring.scale.setScalar(1 + Math.sin(this.time * 4) * 0.1);
     }
 
-    // Thapa dynamically leads Arjun up to the overlook during climb!
-    if (this._thapa && !cutscene.active && this.phase === 'climb') {
-      const targetZ = Math.max(7.2, Math.min(34, player.position.z - 3.6));
-      const targetX = Math.sin(targetZ * 0.08) * 3.0 + 1.4;
+    if (this.altitude) {
+      this.altitude.update(dt, {
+        active: !cutscene.active && (this.phase === 'climb' || this.phase === 'retreat'),
+      });
+    }
+
+    // Loose mountain pebbles on climb
+    this.pebbleTimer -= dt;
+    if (this.pebbleTimer <= 0 && !cutscene.active && player.position.z < 75 && player.position.z > -18) {
+      this.pebbleTimer = 3.5 + Math.random() * 2.5;
+      physics.spawnLoosePebble(player.position.x + (Math.random() > 0.5 ? 6 : -6), player.position.z - 8, {
+        x: (Math.random() - 0.5) * 1.4,
+        y: 0.4,
+        z: 3.8,
+      });
+    }
+
+    // Dynamic Thapa leading up the mountain during Act III
+    if (this._thapa && !cutscene.active && (this.phase === 'prep' || this.phase === 'climb')) {
+      const targetZ = this.phase === 'prep' ? 99 : Math.max(-16.5, player.position.z - 4.6);
+      const targetX = trailCenterX(targetZ) + 1.5;
       const dx = targetX - this._thapa.position.x;
       const dz = targetZ - this._thapa.position.z;
       const d = Math.hypot(dx, dz);
-      if (d > 0.5) {
-        this._thapa.position.x += (dx / d) * 4.4 * dt;
-        this._thapa.position.z += (dz / d) * 4.4 * dt;
+      if (d > 0.6) {
+        this._thapa.position.x += (dx / d) * 4.9 * dt;
+        this._thapa.position.z += (dz / d) * 4.9 * dt;
         this._thapa.position.y = this._H(this._thapa.position.x, this._thapa.position.z);
         this._thapa.rotation.y = Math.atan2(dx, dz);
-        this._thapa.userData.setPose('sprint', this.time * 1.1, dt);
+        this._thapa.userData.setPose('sprint', this.time * 1.15, dt);
       } else {
         this._thapa.rotation.y = Math.PI;
         this._thapa.userData.setPose('crouchAim', this.time, dt);
       }
     }
 
-    if (this.spotting && !cutscene.active) this.spotting.update(dt);
+    if (cutscene.active) return;
 
-    // Phase transitions
-    if (this.phase === 'climb' && player.position.z <= 11.5) {
-      this.phase = 'spot';
-      this.spotting.setEnabled(true);
-      hud.setObjective('Press [B] for Binoculars. Mark all 3 enemy positions on the heights.', 'MARKED: 0 / 3');
-      hud.showToast('Press B to raise Binoculars', 3.4);
-      hud.queueSubtitle('Havildar Thapa', 'Heads down. Use your binoculars — count their positions before anyone sees us.', 4.6);
-    } else if (this.phase === 'spot') {
+    // === ACT II: OUTPOST PREP ===
+    if (this.phase === 'prep') {
+      const dRadio = Math.hypot(player.position.x - this._radioPos.x, player.position.z - this._radioPos.z);
+      const dKit = Math.hypot(player.position.x - this._kitPos.x, player.position.z - this._kitPos.z);
+      let prompt = '';
+      if (!this.prepDone.radio && dRadio < 3.0) {
+        prompt = '[E] Check Battalion HQ Map & Radio';
+        if (input.consumeJustPressed('KeyE')) {
+          this.prepDone.radio = true;
+          audio.play('radioCall');
+          hud.showToast('Map logged: Jubbar Spur north across the ravine', 2.6);
+          hud.queueSubtitle('Lt. Sameer Rao', 'Stay low on the spur. Log all four bearings if you spot more than a camp.', 4.0);
+        }
+      } else if (!this.prepDone.kit && dKit < 3.0) {
+        prompt = '[E] Collect Binoculars, +20 Ammo & +1 Grenade';
+        if (input.consumeJustPressed('KeyE')) {
+          this.prepDone.kit = true;
+          player.addAmmo(20);
+          player.grenades = Math.min(player.maxGrenades + 1, player.grenades + 1);
+          audio.play('reload');
+          hud.showToast('Recon Kit collected (+20 rounds, +1 grenade)', 2.4);
+        }
+      }
+      hud.setPrompt(prompt);
+      const doneCount = (this.prepDone.radio ? 1 : 0) + (this.prepDone.kit ? 1 : 0);
+      hud.setObjective(
+        doneCount < 2
+          ? 'Prepare at Outpost: check Radio/Map & pick up Recon Kit, then exit Gate.'
+          : 'Step past the Outpost sandbags to begin the climb with Thapa.',
+        `PREP: ${doneCount} / 2`
+      );
+      if (player.position.z < 101.5) {
+        this.phase = 'climb';
+        hud.setPrompt('');
+        hud.queueSubtitle('Havildar Thapa', 'Pace your breathing up the switchbacks. Keep eyes on the snow.', 4.2);
+      }
+      return;
+    }
+
+    // === ACT III: ASCENT & CLUES ===
+    if (this.phase === 'climb') {
+      let prompt = '';
+      for (const cl of this._clues) {
+        if (!cl.inspected && Math.hypot(player.position.x - cl.pos.x, player.position.z - cl.pos.z) < 3.4) {
+          prompt = `[E] Inspect: ${cl.label}`;
+          if (input.consumeJustPressed('KeyE')) {
+            cl.inspected = true;
+            cl.mesh.userData.ring.visible = false;
+            audio.play('spotLock');
+            hud.showToast(`Clue found: ${cl.label}`, 2.6);
+            hud.queueSubtitle('Havildar Thapa', cl.line, 4.8);
+          }
+        }
+      }
+      hud.setPrompt(prompt);
+      const distSpur = Math.max(0, Math.round(player.position.z - -15));
+      const found = this._clues.filter((c) => c.inspected).length;
+      hud.setObjective(`Climb with Thapa to the High Recon Spur. (Clues: ${found}/2)`, `SPUR: ${distSpur}m`);
+
+      if (player.position.z <= -10) {
+        this.phase = 'spot';
+        this.spotting.setEnabled(true);
+        hud.setPrompt('');
+        hud.showToast('Press B for Binoculars · Crouch (C) behind rocks!', 3.8);
+        hud.queueSubtitle(
+          'Havildar Thapa',
+          'Stay crouched behind the stone ledge! Scan the ridge across the gorge for smoke, radio masts, and glint.',
+          5.2
+        );
+      }
+      return;
+    }
+
+    // === ACT IV: LONG-RANGE BINOCULAR RECON ===
+    if (this.phase === 'spot') {
+      this.spotting.update(dt, { isExposedZone: player.position.z < -15 });
       const count = this.spotting.spottedCount();
       hud.setObjective(
-        'Press [B] for Binoculars. Mark all 3 fortified positions.',
-        `MARKED: ${count} / 3`
+        'Press [B] for Binoculars. Locate all 4 hidden positions across the gorge (stay crouched!).',
+        `LOCATED: ${count} / 4`
       );
-      // If player opens fire early before spotting all 3, ambush triggers immediately!
       if (combat.blackboard.squadAlerted && !this.spotting.allFired) {
         this.spotting.allFired = true;
-        this._triggerAmbush(ctx);
+        this._triggerAmbush(ctx, true);
       }
-    } else if (this.phase === 'retreat' && !cutscene.active) {
-      const dist = Math.round(Math.hypot(player.position.x - 2.0, player.position.z - 35.5));
-      hud.setObjective('FALL BACK under fire to the extraction truck!', `EXTRACT: ${dist}m · HOSTILES: ${combat.aliveCount()}`);
-      if (player.position.z >= 32.5) {
+      return;
+    }
+
+    // === ACT V: PLUNGING FIRE, MORTAR WARNINGS, FLANK AMBUSH & FRIENDLY COVERING FIRE ===
+    if (this.phase === 'retreat') {
+      // Fallback ammo crate at Jubbar Stream Bridge
+      let prompt = '';
+      if (!this.bridgeAmmoUsed && Math.hypot(player.position.x - this._bridgeAmmoPos.x, player.position.z - this._bridgeAmmoPos.z) < 3.4) {
+        prompt = '[E] Emergency Ammo Cache (+40 rounds, +1 grenade)';
+        if (input.consumeJustPressed('KeyE')) {
+          this.bridgeAmmoUsed = true;
+          player.addAmmo(40);
+          player.grenades += 1;
+          audio.play('reload');
+          hud.showToast('Resupplied at Bridge Cache!', 2.2);
+        }
+      }
+      hud.setPrompt(prompt);
+
+      // Periodic incoming mortar warnings on open trail!
+      this.mortarTimer -= dt;
+      if (this.mortarTimer <= 0 && player.position.z < 92) {
+        this.mortarTimer = ctx.difficulty === 'standard' ? 6.8 : 4.6;
+        const aheadZ = player.position.z + 5.5 + Math.random() * 6.0;
+        const aheadX = player.position.x + (Math.random() - 0.5) * 6.5;
+        combat.spawnIncomingMortar(new THREE.Vector3(aheadX, 0, aheadZ), 2.15, player);
+      }
+
+      // Friendly covering fire from Rao & Imran as Arjun sprints into the outpost!
+      if (player.position.z > 56 && this._rao && this._imran) {
+        this.coverFireTimer -= dt;
+        this._rao.rotation.y = Math.PI;
+        this._rao.userData.setPose('crouchAim', this.time, dt);
+        this._imran.rotation.y = Math.PI;
+        this._imran.userData.setPose('aim', this.time, dt);
+        if (this.coverFireTimer <= 0) {
+          this.coverFireTimer = 0.28 + Math.random() * 0.22;
+          const shooter = Math.random() > 0.5 ? this._rao : this._imran;
+          const from = shooter.position.clone().add(new THREE.Vector3(0, 1.35, -0.8));
+          const to = new THREE.Vector3(
+            (Math.random() - 0.5) * 28,
+            this._H(0, -88) + 2 + Math.random() * 6,
+            -88
+          );
+          combat.spawnFriendlyTracer(from, to);
+        }
+      }
+
+      const distOutpost = Math.max(0, Math.round(player.position.z < 103 ? 103 - player.position.z : 0));
+      hud.setObjective(
+        player.position.z > 56
+          ? 'Almost there! Rao & Imran are laying covering fire — dive behind the outpost wall!'
+          : 'FALL BACK under plunging fire to the Jubbar Bridge & Valley Outpost!',
+        `OUTPOST: ${distOutpost}m · HOSTILES: ${combat.aliveCount()}`
+      );
+      if (player.position.z >= 102.5) {
         this._playEndingScene(ctx);
       }
     }
@@ -473,6 +771,9 @@ export default {
     return {
       phase: this.phase,
       allowEnemyFire: this.allowEnemyFire,
+      prepDone: { ...this.prepDone },
+      bridgeAmmoUsed: this.bridgeAmmoUsed,
+      clues: this._clues ? this._clues.map((c) => c.inspected) : [],
       spotting: this.spotting ? this.spotting.getState() : null,
     };
   },
@@ -481,6 +782,15 @@ export default {
     if (!data) return;
     this.phase = data.phase || 'climb';
     this.allowEnemyFire = !!data.allowEnemyFire || this.phase === 'retreat';
+    this.prepDone = data.prepDone || { radio: false, kit: false };
+    this.bridgeAmmoUsed = !!data.bridgeAmmoUsed;
+    if (Array.isArray(data.clues) && this._clues) {
+      this._clues.forEach((c, idx) => {
+        c.inspected = !!data.clues[idx];
+        c.mesh.userData.ring.visible = !c.inspected;
+      });
+    }
+    if (this.altitude) this.altitude.reset();
     if (this.spotting) {
       this.spotting.restoreState(data.spotting);
       this.spotting.setEnabled(this.phase === 'spot');
@@ -492,9 +802,18 @@ export default {
       this.spotting.dispose();
       this.spotting = null;
     }
+    if (this.altitude) {
+      this.altitude.dispose();
+      this.altitude = null;
+    }
     this._shepherd = null;
     this._thapa = null;
-    this._goats = [];
+    this._rao = null;
+    this._imran = null;
+    this._animals = [];
+    this._cairns = [];
+    this._clues = [];
+    this._flankers = [];
     this._H = null;
   },
 };

@@ -22,6 +22,10 @@ export class CombatSystem {
     this.reinforcementSpawns = []; // [{ x, z, role }]
     this.explosions = [];
     this.flares = []; // Rising red signal flares
+    this.smokeWisps = []; // Distant camp smoke puffs
+    this.glintPoints = []; // Periodic binocular glint flashes
+    this.mortars = []; // Incoming plunging shell warnings
+    this.difficulty = 'kargil'; // standard | kargil
 
     this.heightAt = () => 0;
     this.obstacles = [];
@@ -48,6 +52,16 @@ export class CombatSystem {
 
   attachTagsContainer(el) {
     this.tagsContainer = el;
+  }
+
+  setDifficulty(mode) {
+    this.difficulty = mode === 'standard' ? 'standard' : 'kargil';
+  }
+
+  getDifficultyScale() {
+    return this.difficulty === 'kargil'
+      ? { dmg: 1.45, spread: 0.72, speed: 1.18, grenadeCd: 0.78 }
+      : { dmg: 1.0, spread: 1.0, speed: 1.0, grenadeCd: 1.0 };
   }
 
   configure({
@@ -292,6 +306,82 @@ export class CombatSystem {
     this.audio.play('flare');
   }
 
+  addSmokeWisp(pos) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xc2c6cc,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    });
+    const puffs = [];
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45 + Math.random() * 0.35, 1), mat.clone());
+      m.position.set(pos.x + (Math.random() - 0.5) * 0.8, pos.y + i * 1.15, pos.z + (Math.random() - 0.5) * 0.8);
+      this.worldGroup.add(m);
+      puffs.push({ mesh: m, age: i * 0.45, origin: pos.clone() });
+    }
+    this.smokeWisps.push(...puffs);
+  }
+
+  addGlintPoint(pos, period = 4.2, phase = 0) {
+    const mesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.32, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 })
+    );
+    mesh.position.copy(pos);
+    this.worldGroup.add(mesh);
+    this.glintPoints.push({ mesh, period, phase, time: phase });
+  }
+
+  spawnFriendlyTracer(from, to) {
+    this.ballistics.fire({
+      origin: from.clone(),
+      visualOrigin: from.clone(),
+      direction: to.clone().sub(from).normalize(),
+      speed: 200,
+      damage: 0,
+      gravityScale: 0.25,
+      owner: 'friendly',
+      color: 0xffe885,
+      maxDist: 160,
+    });
+    this.audio.play('enemyShot');
+  }
+
+  spawnIncomingMortar(targetPos, warningSec = 2.1, player = null) {
+    const gy = this.heightAt(targetPos.x, targetPos.z);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(1.1, 4.6, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xff4633,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(targetPos.x, gy + 0.14, targetPos.z);
+    this.worldGroup.add(ring);
+    this.audio.play('mortarWhistle');
+    this.mortars.push({
+      pos: new THREE.Vector3(targetPos.x, gy + 0.2, targetPos.z),
+      ring,
+      age: 0,
+      warningSec,
+      player,
+    });
+  }
+
+  sendInterceptOrder(enemy, tx, tz) {
+    if (!enemy || !enemy.alive) return;
+    this._releaseCover(enemy);
+    enemy.alerted = true;
+    enemy.state = 'intercept';
+    enemy.moveTarget = { x: tx, z: tz };
+    this._say(enemy, 'CUT THEM OFF!', 2.2);
+  }
+
   applyExplosionDamage(center, radius, maxDamage, player) {
     this.spawnExplosion(center.x, center.y, center.z);
 
@@ -480,10 +570,11 @@ export class CombatSystem {
   }
 
   _fireEnemyRound(e, pPos) {
+    const diff = this.getDifficultyScale();
     e.ammo -= 1;
     e.muzzleTimer = 0.075;
     e.mesh.userData.muzzlePoint.getWorldPosition(this._v2);
-    const spread = e.role === 'gunner' ? 0.085 : 0.068;
+    const spread = (e.role === 'gunner' ? 0.082 : 0.062) * diff.spread;
     const dir = pPos
       .clone()
       .sub(this._v2)
@@ -497,12 +588,12 @@ export class CombatSystem {
       origin: this._v2.clone(),
       visualOrigin: this._v2.clone(),
       direction: dir,
-      speed: 145,
-      damage: e.damage,
-      gravityScale: 0.3,
+      speed: 175,
+      damage: Math.round(e.damage * diff.dmg),
+      gravityScale: 0.28,
       owner: 'enemy',
       color: 0xff8552,
-      maxDist: 105,
+      maxDist: 165,
     });
     this.audio.play('enemyShot');
   }
@@ -614,9 +705,28 @@ export class CombatSystem {
           e.walkCycle += dt * 1.4;
           e.stateTimer -= dt;
           if (e.moveTarget) {
-            this._stepMoveToward(e, e.moveTarget.x, e.moveTarget.z, 6.2, dt);
+            this._stepMoveToward(e, e.moveTarget.x, e.moveTarget.z, 6.2 * this.getDifficultyScale().speed, dt);
           }
           if (e.stateTimer <= 0) e.state = 'seekCover';
+          break;
+        }
+        case 'intercept': {
+          pose = 'sprint';
+          e.walkCycle += dt * 1.5;
+          if (e.moveTarget) {
+            const arrived = this._stepMoveToward(
+              e,
+              e.moveTarget.x,
+              e.moveTarget.z,
+              6.2 * this.getDifficultyScale().speed,
+              dt
+            );
+            if (arrived || distToPlayer < 14) {
+              e.state = 'seekCover';
+            }
+          } else {
+            e.state = 'seekCover';
+          }
           break;
         }
         case 'seekCover': {
@@ -777,10 +887,55 @@ export class CombatSystem {
       }
     }
 
+    this._updateAmbientTells(dt, player);
     this._renderWorldTags(camera);
   }
 
+  _updateAmbientTells(dt, player) {
+    // Rising wood-smoke wisps over enemy sangars
+    for (const puff of this.smokeWisps) {
+      puff.age += dt;
+      const cycle = (puff.age % 4.0) / 4.0;
+      puff.mesh.position.set(
+        puff.origin.x + Math.sin(puff.age * 1.3) * 0.9 + cycle * 2.2,
+        puff.origin.y + cycle * 10.5,
+        puff.origin.z + Math.cos(puff.age * 0.9) * 0.5
+      );
+      puff.mesh.scale.setScalar(0.75 + cycle * 2.6);
+      puff.mesh.material.opacity = Math.sin(cycle * Math.PI) * 0.36;
+    }
+
+    // Periodic white glint sparkle from distant enemy scope/binoculars
+    for (const gl of this.glintPoints) {
+      gl.time += dt;
+      const mod = gl.time % gl.period;
+      const flash = mod < 0.24 ? Math.sin((mod / 0.24) * Math.PI) : 0;
+      gl.mesh.material.opacity = flash;
+      gl.mesh.scale.setScalar(0.6 + flash * 1.6);
+    }
+
+    // Incoming mortar shell warnings
+    for (let i = this.mortars.length - 1; i >= 0; i--) {
+      const m = this.mortars[i];
+      m.age += dt;
+      const u = Math.min(1, m.age / m.warningSec);
+      const pulse = 0.72 + (1 - u) * 0.35 + Math.sin(m.age * 18) * 0.08;
+      m.ring.scale.set(pulse, pulse, 1);
+      m.ring.material.opacity = 0.28 + u * 0.52;
+      if (m.age >= m.warningSec) {
+        this.worldGroup.remove(m.ring);
+        m.ring.geometry.dispose();
+        m.ring.material.dispose();
+        this.mortars.splice(i, 1);
+        this.audio.play('grenadeBoom');
+        if (this.physics) this.physics.applyRadialImpulse(m.pos, 10, 14);
+        this.applyExplosionDamage(m.pos, 7.2, 85, m.player || player);
+      }
+    }
+  }
+
   updateEffectsOnly(dt) {
+    this._updateAmbientTells(dt, { position: new THREE.Vector3(0, -999, 0), dead: true, damage() {}, addShake() {}, applyKnockback() {} });
     for (let i = this.explosions.length - 1; i >= 0; i--) {
       const exp = this.explosions[i];
       exp.userData.update(dt);
@@ -929,6 +1084,24 @@ export class CombatSystem {
       disposeObject(fl.mesh);
     }
     this.flares = [];
+    for (const puff of this.smokeWisps) {
+      this.worldGroup.remove(puff.mesh);
+      puff.mesh.geometry.dispose();
+      puff.mesh.material.dispose();
+    }
+    this.smokeWisps = [];
+    for (const gl of this.glintPoints) {
+      this.worldGroup.remove(gl.mesh);
+      gl.mesh.geometry.dispose();
+      gl.mesh.material.dispose();
+    }
+    this.glintPoints = [];
+    for (const m of this.mortars) {
+      this.worldGroup.remove(m.ring);
+      m.ring.geometry.dispose();
+      m.ring.material.dispose();
+    }
+    this.mortars = [];
     if (this.ballistics) this.ballistics.clear();
     if (this.tagsContainer) this.tagsContainer.innerHTML = '';
   }

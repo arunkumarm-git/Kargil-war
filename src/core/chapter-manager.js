@@ -33,12 +33,14 @@ export class ChapterManager {
 
     this.player = new PlayerController(this.engine.scene, this.engine.camera, this.input, this.audio);
     this.combat = new CombatSystem(this.engine.worldGroup, this.audio, this.physics, this.ballistics);
+    this.combat.setDifficulty(this.progress.difficulty);
     this.checkpoints = new CheckpointSystem(this.engine.worldGroup, this.audio);
 
     this.hud = new HudSystem(hudRoot, {
       onSelectChapter: (id) => this.startChapter(id),
       onCycleQuality: () => this.cycleQuality(),
       onToggleMute: () => this.toggleMute(),
+      onToggleDifficulty: () => this.toggleDifficulty(),
       onPause: () => this.pause(),
       onResume: () => this.resume(),
       onRestartCheckpoint: () => this.restartCheckpoint(),
@@ -57,6 +59,7 @@ export class ChapterManager {
 
     this.hud.setQualityLabel(this.engine.quality);
     this.hud.setMuteLabel(this.audio.muted);
+    this.hud.setDifficultyLabel(this.progress.difficulty);
 
     // Wire combat <-> physics <-> player callbacks
     this.player.onShot = (origin, dir, muzzlePos) => this.combat.handlePlayerShot(origin, dir, muzzlePos);
@@ -175,7 +178,8 @@ export class ChapterManager {
       hud: this.hud,
       featureHud: this.hud.getFeatureContainer(),
       quality: this.engine.quality,
-      completeChapter: (endingLine) => this.completeChapter(endingLine),
+      completeChapter: (endingLine, historicalNote = '') => this.completeChapter(endingLine, historicalNote),
+      difficulty: this.progress.difficulty,
     };
   }
 
@@ -276,7 +280,7 @@ export class ChapterManager {
     else this.input.requestPointerLock();
   }
 
-  completeChapter(endingLine) {
+  completeChapter(endingLine, historicalNote = '') {
     if (this.mode === 'complete') return;
     this.cutscene.stop(false);
     this.mode = 'complete';
@@ -289,7 +293,7 @@ export class ChapterManager {
     this.audio.play('checkpoint');
     const hasNext = !!this._findNextPlayable();
     const title = this.activeMeta ? `${this.activeMeta.label}: ${this.activeMeta.title}` : 'Complete';
-    this.hud.showComplete(title, endingLine, hasNext);
+    this.hud.showComplete(title, endingLine, hasNext, historicalNote || this.activeChapter?.historicalNote || '');
   }
 
   _findNextPlayable() {
@@ -316,8 +320,20 @@ export class ChapterManager {
 
     const heightAt = this.menuBackdrop ? this.menuBackdrop.H : this.player.heightAt || (() => 0);
     const preset = this.activeChapter?.atmosphere || 'sunset';
-    this.engine.atmosphere.apply(preset, { heightAt, quality: tier });
+    this.engine.atmosphere.apply(preset, {
+      heightAt,
+      quality: tier,
+      fogDensityOverride: this.activeChapter?.fogDensityOverride ?? null,
+    });
     this.hud.showToast(`Graphics: ${tier.toUpperCase()}`, 1.5);
+  }
+
+  toggleDifficulty() {
+    this.progress.difficulty = this.progress.difficulty === 'kargil' ? 'standard' : 'kargil';
+    saveProgress(this.progress);
+    this.combat.setDifficulty(this.progress.difficulty);
+    this.hud.setDifficultyLabel(this.progress.difficulty);
+    this.audio.play('uiClick');
   }
 
   toggleMute() {

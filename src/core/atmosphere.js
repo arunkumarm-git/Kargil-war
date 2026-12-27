@@ -232,7 +232,7 @@ export class AtmosphereSystem {
     );
   }
 
-  apply(presetName = 'sunset', { heightAt = () => 0, quality = 'medium', snowOverride = null } = {}) {
+  apply(presetName = 'sunset', { heightAt = () => 0, quality = 'medium', snowOverride = null, fogDensityOverride = null } = {}) {
     this.clear();
     const token = ++this._applyToken;
     const p = ATMOSPHERE_PRESETS[presetName] || ATMOSPHERE_PRESETS.sunset;
@@ -246,7 +246,7 @@ export class AtmosphereSystem {
 
     this.renderer.toneMappingExposure = p.exposure;
     this.scene.background = new THREE.Color(p.bgColor);
-    this.scene.fog = new THREE.FogExp2(p.fogColor, p.fogDensity);
+    this.scene.fog = new THREE.FogExp2(p.fogColor, fogDensityOverride !== null ? fogDensityOverride : p.fogDensity);
 
     if (p.useSky) {
       const sky = new Sky();

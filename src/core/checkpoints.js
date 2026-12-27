@@ -13,6 +13,7 @@ export function loadProgress() {
         unlockAllDev: true,
         quality: 'medium',
         muted: false,
+        difficulty: 'kargil',
       };
     }
     const parsed = JSON.parse(raw);
@@ -21,9 +22,10 @@ export function loadProgress() {
       unlockAllDev: parsed.unlockAllDev !== undefined ? !!parsed.unlockAllDev : true,
       quality: ['low', 'medium', 'high'].includes(parsed.quality) ? parsed.quality : 'medium',
       muted: !!parsed.muted,
+      difficulty: parsed.difficulty === 'standard' ? 'standard' : 'kargil',
     };
   } catch {
-    return { completed: [], unlockAllDev: true, quality: 'medium', muted: false };
+    return { completed: [], unlockAllDev: true, quality: 'medium', muted: false, difficulty: 'kargil' };
   }
 }
 

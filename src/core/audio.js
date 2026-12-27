@@ -221,6 +221,12 @@ export class AudioSystem {
       case 'whistle':
         this._tone(2200, 500, 1.3, 0.12, 'sine');
         break;
+      case 'breath':
+        this._noise(0.38, 920, 0.12, 1.6, 'bandpass');
+        break;
+      case 'mortarWhistle':
+        this._tone(1950, 360, 1.55, 0.13, 'sine');
+        break;
       default:
         break;
     }

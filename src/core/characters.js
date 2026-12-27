@@ -388,3 +388,117 @@ export function createMountainGoat(colorHex = 0xd9d2c5) {
   };
   return g;
 }
+
+/* Dark woolly Ladakhi yak for Chapter 1 shepherd opening scene. */
+export function createYak() {
+  const g = grp();
+  const wool = smat(0x2d241e, 0.96, 0.02);
+  const skirt = smat(0x1f1914, 0.98, 0.02);
+  const hornMat = smat(0xcbc0aa, 0.65, 0.1);
+
+  const body = box(g, 0.78, 0.68, 1.48, wool, 0, 0.95, 0);
+  box(body, 0.84, 0.34, 1.38, skirt, 0, -0.32, 0); // Long shaggy belly skirt
+  box(body, 0.66, 0.24, 0.52, wool, 0, 0.4, 0.28); // Shoulder hump
+
+  const head = grp(body, 0, 0.08, 0.84);
+  box(head, 0.42, 0.38, 0.46, wool, 0, 0, 0.12);
+  const muzzle = box(head, 0.28, 0.22, 0.2, smat(0x40362e, 0.9), 0, -0.06, 0.36);
+  muzzle.rotation.x = 0.2;
+  const hL = cyl(head, 0.04, 0.44, hornMat, -0.25, 0.18, 0.04, 0.015, 7);
+  hL.rotation.z = 0.95;
+  hL.rotation.x = -0.35;
+  const hR = cyl(head, 0.04, 0.44, hornMat, 0.25, 0.18, 0.04, 0.015, 7);
+  hR.rotation.z = -0.95;
+  hR.rotation.x = -0.35;
+
+  const tail = cyl(body, 0.045, 0.52, skirt, 0, -0.1, -0.82, 0.09, 6);
+  tail.rotation.x = 0.35;
+
+  [
+    [-0.28, 0.36, 0.48],
+    [0.28, 0.36, 0.48],
+    [-0.28, 0.36, -0.48],
+    [0.28, 0.36, -0.48],
+  ].forEach(([x, y, z]) => box(g, 0.16, 0.68, 0.16, skirt, x, y, z));
+
+  g.userData.update = (t, seed = 0) => {
+    head.rotation.x = 0.25 + Math.sin(t * 0.9 + seed) * 0.14;
+    tail.rotation.z = Math.sin(t * 2.1 + seed) * 0.18;
+    body.position.y = 0.95 + Math.sin(t * 1.6 + seed) * 0.015;
+  };
+  return g;
+}
+
+/* Stacked Ladakhi stone prayer cairn with wind-whipped cloth flags. */
+export function createPrayerCairn() {
+  const g = grp();
+  const stoneCols = [0x787066, 0x676057, 0x898074];
+  let y = 0;
+  [0.42, 0.32, 0.24, 0.17, 0.11].forEach((r, i) => {
+    const s = cyl(g, r * 0.85, 0.16, stoneCols[i % 3], (i % 2 ? 0.02 : -0.02), y + 0.08, 0, r, 7);
+    s.rotation.y = i * 1.1;
+    y += 0.14;
+  });
+  cyl(g, 0.018, 1.35, smat(0x523c28, 0.9), 0, y + 0.55, 0, 0.012, 5);
+
+  const colors = [0x2f6cb0, 0xebe6d9, 0xba382e, 0x3b7a45, 0xe0b53f];
+  const flags = colors.map((col, idx) => {
+    const f = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.18, 0.22),
+      new THREE.MeshStandardMaterial({ color: col, side: THREE.DoubleSide, roughness: 0.92 })
+    );
+    f.position.set(0.12 + idx * 0.19, y + 1.05 - idx * 0.05, 0);
+    g.add(f);
+    return f;
+  });
+  g.userData.update = (t) => {
+    flags.forEach((f, i) => {
+      f.rotation.y = 0.25 + Math.sin(t * 5.2 + i * 0.8) * 0.38;
+      f.rotation.z = Math.cos(t * 3.8 + i) * 0.12;
+    });
+  };
+  return g;
+}
+
+/* Environmental clue props for Chapter 1 ascent (north-only footprints & discarded ration tin). */
+export function createClueMarker(kind = 'tracks') {
+  const g = grp();
+  if (kind === 'tracks') {
+    const bootPrintMat = new THREE.MeshBasicMaterial({
+      color: 0x3a322c,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 6; i++) {
+      const p = new THREE.Mesh(new THREE.CircleGeometry(0.14, 8), bootPrintMat);
+      p.scale.set(0.75, 1.4, 1);
+      p.rotation.x = -Math.PI / 2;
+      p.position.set((i % 2 ? 0.18 : -0.18), 0.05, -i * 0.55 + 1.2);
+      g.add(p);
+    }
+  } else {
+    // Discarded ration tin + coiled climbing stake
+    cyl(g, 0.11, 0.12, smat(0x707578, 0.45, 0.7), -0.22, 0.06, 0.1, 0.11, 10);
+    cyl(g, 0.09, 0.08, smat(0x885c3a, 0.65, 0.35), 0.18, 0.04, -0.1, 0.09, 8);
+    const rope = cyl(g, 0.025, 0.65, smat(0xbda16a, 0.9), 0, 0.03, 0.26, 0.025, 6);
+    rope.rotation.z = Math.PI / 2;
+  }
+
+  // Subtle glowing amber ground ring so clue is clearly readable
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.65, 0.82, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xffc866,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.08;
+  g.add(ring);
+  g.userData.ring = ring;
+  return g;
+}

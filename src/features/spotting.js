@@ -1,5 +1,8 @@
-/* Chapter 1 Feature Module: Binoculars zoom, mil-dot overlay, rangefinder,
-   and enemy-position spotting/marking with persistent diamond tags. */
+/* Upgraded Binoculars Spotting & Recon Feature (Chapter 1 v2):
+   - 10x zoom with mil-dot reticle, compass bearing (000°-359°), rangefinder
+   - Stealth / Exposure meter: standing upright on the skyline draws enemy attention;
+     crouching behind rock (C) keeps Arjun concealed while locating hidden positions!
+   - Lock-on diamond tags + onAllSpotted / onExposed callbacks. */
 import { THREE } from '../core/three-global.js';
 
 export class SpottingFeature {
@@ -12,13 +15,18 @@ export class SpottingFeature {
     this.audio = audio;
 
     this.enabled = false;
-    this.active = false; // Binoculars up
+    this.active = false;
     this.targets = []; // { id, label, pos: Vector3, progress, spotted }
-    this.lockTime = 1.05;
+    this.lockTime = 1.15;
     this.onAllSpotted = null;
+    this.onExposed = null;
     this.allFired = false;
+    this.exposure = 0; // 0..100
+    this.exposureEnabled = false;
+    this.exposureRate = 12; // per second when standing exposed
 
     this._proj = new THREE.Vector3();
+    this._dir = new THREE.Vector3();
     this._buildDom();
   }
 
@@ -28,26 +36,35 @@ export class SpottingFeature {
     this.wrap.innerHTML = `
       <div id="bino-overlay" class="hidden">
         <div class="bino-mask"></div>
+        <div id="bino-compass">HDG 000° N</div>
         <div class="bino-reticle">
           <div class="bino-h"></div>
           <div class="bino-v"></div>
           <div class="bino-ring"></div>
-          <div id="bino-lock-bar"><span id="bino-lock-fill"></span></div>
+          <div id="bino-lock-bar" class="hidden"><span id="bino-lock-fill"></span></div>
           <div id="bino-range">RNG ---m · 10×</div>
         </div>
-        <div id="bino-hint">Hold crosshair on enemy position to mark · Press <kbd>B</kbd> to lower</div>
+        <div id="bino-hint">Scan ridge for smoke, antenna &amp; glint · Stay crouched (<kbd>C</kbd>) · <kbd>B</kbd> lower</div>
+      </div>
+      <div id="exposure-hud" class="hidden">
+        <div class="alt-row"><span>SPOTTED RISK</span><span id="exp-pct">0%</span></div>
+        <div class="alt-track"><div id="exp-fill"></div></div>
       </div>
       <div id="spot-markers"></div>
     `;
     this.mountEl.appendChild(this.wrap);
     this.overlay = this.wrap.querySelector('#bino-overlay');
+    this.compassEl = this.wrap.querySelector('#bino-compass');
     this.rangeEl = this.wrap.querySelector('#bino-range');
     this.lockBar = this.wrap.querySelector('#bino-lock-bar');
     this.lockFill = this.wrap.querySelector('#bino-lock-fill');
     this.markersEl = this.wrap.querySelector('#spot-markers');
+    this.expHud = this.wrap.querySelector('#exposure-hud');
+    this.expPct = this.wrap.querySelector('#exp-pct');
+    this.expFill = this.wrap.querySelector('#exp-fill');
   }
 
-  setTargets(list, { onAllSpotted = null } = {}) {
+  setTargets(list, { onAllSpotted = null, onExposed = null, exposureEnabled = true, exposureRate = 12 } = {}) {
     this.targets = list.map((t) => ({
       id: t.id,
       label: t.label,
@@ -56,20 +73,27 @@ export class SpottingFeature {
       spotted: false,
     }));
     this.onAllSpotted = onAllSpotted;
+    this.onExposed = onExposed;
+    this.exposureEnabled = exposureEnabled;
+    this.exposureRate = exposureRate;
+    this.exposure = 0;
     this.allFired = false;
   }
 
   setEnabled(flag) {
     this.enabled = !!flag;
-    if (!this.enabled) this.setActive(false);
+    if (!this.enabled) {
+      this.setActive(false);
+      this.expHud.classList.add('hidden');
+    }
   }
 
   setActive(flag) {
     this.active = !!flag && this.enabled;
     this.overlay.classList.toggle('hidden', !this.active);
     this.hud.setCrosshairVisible(!this.active);
-    this.player.overrideFov = this.active ? 19 : null;
-    this.player.lookSensScale = this.active ? 0.34 : 1;
+    this.player.overrideFov = this.active ? 17 : null;
+    this.player.lookSensScale = this.active ? 0.3 : 1;
     this.player.canShoot = !this.active;
   }
 
@@ -82,6 +106,7 @@ export class SpottingFeature {
   getState() {
     return {
       allFired: this.allFired,
+      exposure: this.exposure,
       spottedIds: this.targets.filter((t) => t.spotted).map((t) => t.id),
     };
   }
@@ -89,6 +114,7 @@ export class SpottingFeature {
   restoreState(state) {
     if (!state) return;
     this.allFired = !!state.allFired;
+    this.exposure = state.exposure || 0;
     const set = new Set(state.spottedIds || []);
     for (const t of this.targets) {
       t.spotted = set.has(t.id);
@@ -96,10 +122,48 @@ export class SpottingFeature {
     }
   }
 
-  update(dt) {
+  _compassLabel() {
+    this.camera.getWorldDirection(this._dir);
+    let deg = Math.round((Math.atan2(this._dir.x, -this._dir.z) * 180) / Math.PI);
+    if (deg < 0) deg += 360;
+    const cardinals = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const c = cardinals[Math.round(deg / 45) % 8];
+    return `HDG ${String(deg).padStart(3, '0')}° ${c}`;
+  }
+
+  update(dt, { isExposedZone = true } = {}) {
     if (this.enabled && this.input.consumeJustPressed('KeyB')) {
       this.setActive(!this.active);
       this.audio.play('uiClick');
+    }
+
+    // Exposure / stealth risk when scanning the heights
+    if (this.enabled && this.exposureEnabled && !this.allFired) {
+      this.expHud.classList.remove('hidden');
+      const rate = isExposedZone
+        ? this.player.crouching
+          ? this.active
+            ? -2.5
+            : -8
+          : this.active
+          ? this.exposureRate * 1.15
+          : this.exposureRate * 0.65
+        : -14;
+      this.exposure = Math.max(0, Math.min(100, this.exposure + rate * dt));
+      const pct = Math.round(this.exposure);
+      this.expPct.textContent = `${pct}%`;
+      this.expFill.style.width = `${pct}%`;
+      this.expFill.style.background = pct > 70 ? '#e2563a' : pct > 35 ? '#e6a84c' : '#7fc97f';
+
+      if (this.exposure >= 100 && !this.allFired) {
+        this.allFired = true;
+        this.setActive(false);
+        this.expHud.classList.add('hidden');
+        if (this.onExposed) this.onExposed();
+        return;
+      }
+    } else {
+      this.expHud.classList.add('hidden');
     }
 
     let lockingTarget = null;
@@ -115,28 +179,22 @@ export class SpottingFeature {
 
       if (this.active && inFront && !t.spotted) {
         const distPx = Math.hypot(sx - w * 0.5, sy - h * 0.5);
-        if (distPx < 95) {
-          lockingTarget = t;
-        }
+        if (distPx < 92) lockingTarget = t;
       }
 
-      if (inFront && (t.spotted || this.active)) {
+      // Only reveal locked targets outside binoculars (no cheap spoilers!)
+      if (inFront && t.spotted) {
         const distM = Math.round(this.camera.position.distanceTo(t.pos));
-        if (t.spotted) {
-          markerHtml += `<div class="spot-diamond is-locked" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px">
-            <span class="spot-shape"></span>
-            <span class="spot-label">${t.label} · ${distM}m</span>
-          </div>`;
-        } else if (this.active) {
-          markerHtml += `<div class="spot-diamond is-unmarked" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px">
-            <span class="spot-shape"></span>
-          </div>`;
-        }
+        markerHtml += `<div class="spot-diamond is-locked" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px">
+          <span class="spot-shape"></span>
+          <span class="spot-label">${t.label} · ${distM}m</span>
+        </div>`;
       }
     }
     this.markersEl.innerHTML = markerHtml;
 
     if (this.active) {
+      this.compassEl.textContent = this._compassLabel();
       if (lockingTarget) {
         const distM = Math.round(this.camera.position.distanceTo(lockingTarget.pos));
         this.rangeEl.textContent = `RNG ${distM}m · LOCKING`;
@@ -151,10 +209,14 @@ export class SpottingFeature {
         if (lockingTarget.progress >= 1 && !lockingTarget.spotted) {
           lockingTarget.spotted = true;
           this.audio.play('spotLock');
-          this.hud.showToast(`Marked: ${lockingTarget.label} (${this.spottedCount()}/${this.targets.length})`, 2.0);
+          this.hud.showToast(
+            `Located: ${lockingTarget.label} (${this.spottedCount()}/${this.targets.length})`,
+            2.2
+          );
           if (this.spottedCount() === this.targets.length && !this.allFired) {
             this.allFired = true;
             this.setActive(false);
+            this.expHud.classList.add('hidden');
             if (this.onAllSpotted) this.onAllSpotted();
           }
         }
@@ -167,8 +229,6 @@ export class SpottingFeature {
 
   dispose() {
     this.setActive(false);
-    if (this.wrap && this.wrap.parentNode) {
-      this.wrap.parentNode.removeChild(this.wrap);
-    }
+    if (this.wrap && this.wrap.parentNode) this.wrap.parentNode.removeChild(this.wrap);
   }
 }
