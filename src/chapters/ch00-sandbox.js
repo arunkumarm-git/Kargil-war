@@ -54,6 +54,8 @@ export default {
     const treeCount = quality === 'low' ? 20 : quality === 'medium' ? 40 : 58;
     world.add(KargilGraphics.grass(H, grassCount, 95, 9, excludeLane));
     world.add(KargilGraphics.junipers(H, treeCount, 110, 8, excludeLane));
+    world.add(KargilGraphics.horizonPeaks(290, 125));
+    world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 120 : 320, 110));
 
     // Base camp props
     world.add(placeOnTerrain(createAsset('tent'), H, -6.5, 22, 0.8));

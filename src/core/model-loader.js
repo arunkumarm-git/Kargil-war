@@ -113,7 +113,7 @@ export function disposeObject(root) {
       if (!mat || disposedMats.has(mat)) continue;
       disposedMats.add(mat);
       for (const value of Object.values(mat)) {
-        if (value && value.isTexture && !disposedTexs.has(value)) {
+        if (value && value.isTexture && !value.userData?.shared && !disposedTexs.has(value)) {
           disposedTexs.add(value);
           value.dispose();
         }

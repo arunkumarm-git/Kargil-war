@@ -1,6 +1,14 @@
-/* Sub-stepped physical ballistics: velocity + gravity drop + tracer tails,
-   hit zones (head/torso/limb), surface-aware impacts, and COD-style suppression. */
+/* Sub-stepped physical ballistics (Three.js enhanced):
+   - 3D glowing tapered tracer beam meshes (clearly visible on Windows/ANGLE unlike 1px lines!)
+   - Gravity drop + wind drift
+   - Hit zones (head/torso/limb)
+   - Soft billowing Sprite dust/smoke impacts + additive sparks
+   - COD-style bullet whiz suppression */
 import { THREE } from './three-global.js';
+import { KargilGraphics } from '../kargil-graphics.js';
+
+const SHARED_TRACER_GEO = new THREE.CylinderGeometry(0.022, 0.008, 1.0, 5);
+SHARED_TRACER_GEO.rotateX(Math.PI / 2); // Align axis along +Z for lookAt()
 
 export class BallisticsSystem {
   constructor(worldGroup, audio, physics) {
@@ -13,9 +21,9 @@ export class BallisticsSystem {
     this.obstacles = [];
     this.windX = 0;
 
-    this._p = new THREE.Vector3();
     this._prev = new THREE.Vector3();
     this._seg = new THREE.Vector3();
+    this._mid = new THREE.Vector3();
   }
 
   configure({ heightAt, obstacles = [], windX = 0 }) {
@@ -37,10 +45,16 @@ export class BallisticsSystem {
   }) {
     const dir = direction.clone().normalize();
     const vel = dir.multiplyScalar(speed);
-    const geo = new THREE.BufferGeometry().setFromPoints([visualOrigin.clone(), visualOrigin.clone()]);
-    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 });
-    const line = new THREE.Line(geo, mat);
-    this.worldGroup.add(line);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const beam = new THREE.Mesh(SHARED_TRACER_GEO, mat);
+    beam.position.copy(visualOrigin);
+    this.worldGroup.add(beam);
 
     this.projectiles.push({
       pos: origin.clone(),
@@ -51,7 +65,7 @@ export class BallisticsSystem {
       owner,
       dist: 0,
       maxDist,
-      line,
+      beam,
       suppressedPlayer: false,
       suppressedEnemies: new Set(),
     });
@@ -59,37 +73,44 @@ export class BallisticsSystem {
 
   spawnImpact(pos, surface = 'rock') {
     const conf = {
-      rock: { col: 0x999084, spark: 0xffd088, n: 4, sfx: 'impactRock' },
-      dirt: { col: 0x8d7656, spark: null, n: 5, sfx: 'impactDirt' },
-      wood: { col: 0x7c5c36, spark: null, n: 5, sfx: 'impactWood' },
-      metal: { col: 0xffcc66, spark: 0xfff0aa, n: 5, sfx: 'impactMetal' },
-      flesh: { col: 0xc24832, spark: null, n: 3, sfx: null },
+      rock: { col: 0xa69d92, spark: 0xffd27a, n: 4, sfx: 'impactRock' },
+      dirt: { col: 0x998060, spark: null, n: 5, sfx: 'impactDirt' },
+      wood: { col: 0x8a673c, spark: null, n: 4, sfx: 'impactWood' },
+      metal: { col: 0xffcc66, spark: 0xfff3ba, n: 5, sfx: 'impactMetal' },
+      flesh: { col: 0xba4530, spark: null, n: 3, sfx: null },
     }[surface] || { col: 0x999084, spark: null, n: 3, sfx: null };
 
     if (conf.sfx) this.audio.play(conf.sfx);
+    const smokeTex = KargilGraphics.softSmokeTexture();
+
     for (let i = 0; i < conf.n; i++) {
-      const mesh = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(surface === 'dirt' ? 0.14 : 0.085, 0),
-        new THREE.MeshBasicMaterial({
-          color: conf.spark && i === 0 ? conf.spark : conf.col,
-          transparent: true,
-          opacity: 0.92,
-        })
-      );
-      mesh.position.copy(pos);
-      this.worldGroup.add(mesh);
+      const isSpark = !!conf.spark && i < 2;
+      const mat = new THREE.SpriteMaterial({
+        map: isSpark ? KargilGraphics.starFlareTexture() : smokeTex,
+        color: isSpark ? conf.spark : conf.col,
+        transparent: true,
+        opacity: isSpark ? 0.95 : 0.72,
+        blending: isSpark ? THREE.AdditiveBlending : THREE.NormalBlending,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.position.copy(pos);
+      const baseScale = isSpark ? 0.45 : 0.65;
+      sprite.scale.setScalar(baseScale);
+      this.worldGroup.add(sprite);
       this.particles.push({
-        mesh,
-        vx: (Math.random() - 0.5) * 4.5,
-        vy: 1.5 + Math.random() * 3.5,
-        vz: (Math.random() - 0.5) * 4.5,
+        mesh: sprite,
+        vx: (Math.random() - 0.5) * (isSpark ? 7.5 : 3.2),
+        vy: (isSpark ? 2.5 : 1.4) + Math.random() * 2.8,
+        vz: (Math.random() - 0.5) * (isSpark ? 7.5 : 3.2),
         age: 0,
-        life: 0.25 + Math.random() * 0.22,
+        life: isSpark ? 0.16 : 0.42 + Math.random() * 0.28,
+        baseScale,
+        isSpark,
       });
     }
   }
 
-  /* Distance squared between point C and segment A→B */
   _distToSegmentSq(p, a, b) {
     const abx = b.x - a.x;
     const aby = b.y - a.y;
@@ -121,7 +142,6 @@ export class BallisticsSystem {
 
       let dead = pr.dist >= pr.maxDist;
 
-      // 1. Check terrain impact
       const gy = this.heightAt(pr.pos.x, pr.pos.z);
       if (!dead && pr.pos.y <= gy) {
         pr.pos.y = gy + 0.04;
@@ -129,7 +149,6 @@ export class BallisticsSystem {
         dead = true;
       }
 
-      // 2. Check destructible wooden crates
       if (!dead && this.physics?.crates) {
         for (const cr of this.physics.crates) {
           if (!cr.alive) continue;
@@ -143,7 +162,6 @@ export class BallisticsSystem {
         }
       }
 
-      // 3. Check static cover obstacles
       if (!dead) {
         for (let j = 0; j < this.obstacles.length; j++) {
           const o = this.obstacles[j];
@@ -160,7 +178,6 @@ export class BallisticsSystem {
         }
       }
 
-      // 4. Hit & suppression checks
       if (!dead && pr.owner === 'player') {
         const shotDir = pr.vel.clone().normalize();
         for (const e of enemies) {
@@ -214,36 +231,34 @@ export class BallisticsSystem {
         }
       }
 
-      // Update glowing tracer segment
-      const tailLen = Math.min(pr.dist, 8.5);
+      // Position & stretch 3D tracer beam along flight direction
+      const tailLen = Math.min(pr.dist, 9.5);
       const dirN = this._seg.copy(pr.vel).normalize();
       pr.tail.copy(pr.pos).addScaledVector(dirN, -tailLen);
-      const attr = pr.line.geometry.attributes.position;
-      attr.setXYZ(0, pr.tail.x, pr.tail.y, pr.tail.z);
-      attr.setXYZ(1, pr.pos.x, pr.pos.y, pr.pos.z);
-      attr.needsUpdate = true;
+      this._mid.lerpVectors(pr.tail, pr.pos, 0.5);
+      pr.beam.position.copy(this._mid);
+      pr.beam.scale.set(1.0, 1.0, Math.max(0.5, tailLen));
+      pr.beam.lookAt(pr.pos);
 
       if (dead) {
-        this.worldGroup.remove(pr.line);
-        pr.line.geometry.dispose();
-        pr.line.material.dispose();
+        this.worldGroup.remove(pr.beam);
+        pr.beam.material.dispose();
         this.projectiles.splice(i, 1);
       }
     }
 
-    // Update impact dust/sparks
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
       pt.age += dt;
-      pt.vy -= 12 * dt;
+      pt.vy -= (pt.isSpark ? 14 : 2.5) * dt;
       pt.mesh.position.x += pt.vx * dt;
       pt.mesh.position.y += pt.vy * dt;
       pt.mesh.position.z += pt.vz * dt;
-      pt.mesh.scale.setScalar(1 + pt.age * 3.5);
-      pt.mesh.material.opacity = Math.max(0, 1 - pt.age / pt.life);
+      const u = pt.age / pt.life;
+      pt.mesh.scale.setScalar(pt.baseScale * (pt.isSpark ? 1 - u * 0.5 : 1 + u * 2.4));
+      pt.mesh.material.opacity = Math.max(0, (pt.isSpark ? 0.95 : 0.72) * (1 - u));
       if (pt.age >= pt.life) {
         this.worldGroup.remove(pt.mesh);
-        pt.mesh.geometry.dispose();
         pt.mesh.material.dispose();
         this.particles.splice(i, 1);
       }
@@ -252,14 +267,12 @@ export class BallisticsSystem {
 
   clear() {
     for (const pr of this.projectiles) {
-      this.worldGroup.remove(pr.line);
-      pr.line.geometry.dispose();
-      pr.line.material.dispose();
+      this.worldGroup.remove(pr.beam);
+      pr.beam.material.dispose();
     }
     this.projectiles = [];
     for (const pt of this.particles) {
       this.worldGroup.remove(pt.mesh);
-      pt.mesh.geometry.dispose();
       pt.mesh.material.dispose();
     }
     this.particles = [];

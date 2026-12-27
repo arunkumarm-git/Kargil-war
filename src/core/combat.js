@@ -8,7 +8,8 @@
    - 2D screen-space AI callout barks & cancelable reinforcement countdown rings */
 import { THREE } from './three-global.js';
 import { createTacticalSoldier } from './characters.js';
-import { getKargilAssets, disposeObject } from './model-loader.js';
+import { disposeObject } from './model-loader.js';
+import { KargilGraphics } from '../kargil-graphics.js';
 
 export class CombatSystem {
   constructor(worldGroup, audio, physics, ballistics) {
@@ -48,6 +49,11 @@ export class CombatSystem {
     this._v2 = new THREE.Vector3();
     this._proj = new THREE.Vector3();
     this.tagsContainer = null;
+
+    // One pooled dynamic muzzle light jumps to whichever enemy fired most recently (fast on laptops!)
+    this.enemyMuzzleLight = new THREE.PointLight(0xff9c48, 0, 12);
+    this.worldGroup.add(this.enemyMuzzleLight);
+    this._enemyLightTimer = 0;
   }
 
   attachTagsContainer(el) {
@@ -72,6 +78,10 @@ export class CombatSystem {
     maxReinforcementWaves = 2,
     windX = 0,
   }) {
+    if (!this.enemyMuzzleLight.parent) {
+      this.worldGroup.add(this.enemyMuzzleLight);
+    }
+    this.enemyMuzzleLight.intensity = 0;
     this.heightAt = heightAt || (() => 0);
     this.obstacles = obstacles;
     this.reinforcementSpawns = reinforcementSpawns;
@@ -286,11 +296,95 @@ export class CombatSystem {
   }
 
   spawnExplosion(x, y, z) {
-    const A = getKargilAssets();
-    const exp = A.explosion();
-    exp.position.set(x, y, z);
-    this.worldGroup.add(exp);
-    this.explosions.push(exp);
+    const group = new THREE.Group();
+    group.position.set(x, y + 0.5, z);
+    const smokeTex = KargilGraphics.softSmokeTexture();
+    const flareTex = KargilGraphics.starFlareTexture();
+    const items = [];
+
+    // Bright core blast flash
+    const flash = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: flareTex,
+        color: 0xffd27a,
+        transparent: true,
+        opacity: 1,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    flash.scale.setScalar(4.8);
+    group.add(flash);
+
+    const light = new THREE.PointLight(0xff8c32, 16, 26);
+    group.add(light);
+
+    // Expanding billowing fire + dark smoke plumes
+    for (let i = 0; i < 14; i++) {
+      const isFire = i < 6;
+      const sp = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: smokeTex,
+          color: isFire ? (i % 2 ? 0xff7b28 : 0xffbe48) : 0x3f3c38,
+          transparent: true,
+          opacity: isFire ? 0.9 : 0.72,
+          blending: isFire ? THREE.AdditiveBlending : THREE.NormalBlending,
+          depthWrite: false,
+        })
+      );
+      const scale = isFire ? 2.2 : 2.6;
+      sp.scale.setScalar(scale);
+      group.add(sp);
+      items.push({
+        sp,
+        vx: (Math.random() - 0.5) * 6.5,
+        vy: 2.0 + Math.random() * 5.8,
+        vz: (Math.random() - 0.5) * 6.5,
+        base: scale,
+        isFire,
+      });
+    }
+
+    // Shockwave ring expanding on ground
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.4, 1.0, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xd9cbb8,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = -0.35;
+    group.add(ring);
+
+    let age = 0;
+    const maxAge = 2.0;
+    group.userData.update = (dt) => {
+      age += dt;
+      const u = Math.min(1, age / maxAge);
+      flash.scale.setScalar(4.8 + u * 5.0);
+      flash.material.opacity = Math.max(0, 1 - age * 4.5);
+      light.intensity = Math.max(0, 16 * (1 - age * 3.2));
+      ring.scale.setScalar(1 + u * 9.5);
+      ring.material.opacity = Math.max(0, 0.65 * (1 - u * 1.6));
+      for (const it of items) {
+        it.vy -= (it.isFire ? 2.5 : 1.0) * dt;
+        it.sp.position.x += it.vx * dt;
+        it.sp.position.y += it.vy * dt;
+        it.sp.position.z += it.vz * dt;
+        it.vx *= Math.pow(0.25, dt);
+        it.vz *= Math.pow(0.25, dt);
+        it.sp.scale.setScalar(it.base * (1 + u * (it.isFire ? 1.8 : 3.2)));
+        it.sp.material.opacity = Math.max(0, (it.isFire ? 0.9 : 0.72) * (1 - Math.pow(u, it.isFire ? 0.7 : 1.2)));
+      }
+      group.userData.done = age >= maxAge;
+    };
+
+    this.worldGroup.add(group);
+    this.explosions.push(group);
   }
 
   spawnFlare(pos) {
@@ -307,16 +401,20 @@ export class CombatSystem {
   }
 
   addSmokeWisp(pos) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xc2c6cc,
-      transparent: true,
-      opacity: 0.36,
-      depthWrite: false,
-    });
+    const tex = KargilGraphics.softSmokeTexture();
     const puffs = [];
-    for (let i = 0; i < 8; i++) {
-      const m = new THREE.Mesh(new THREE.IcosahedronGeometry(0.45 + Math.random() * 0.35, 1), mat.clone());
-      m.position.set(pos.x + (Math.random() - 0.5) * 0.8, pos.y + i * 1.15, pos.z + (Math.random() - 0.5) * 0.8);
+    for (let i = 0; i < 10; i++) {
+      const m = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: tex,
+          color: 0xd0d4da,
+          transparent: true,
+          opacity: 0.38,
+          depthWrite: false,
+        })
+      );
+      m.position.set(pos.x + (Math.random() - 0.5) * 0.9, pos.y + i * 1.15, pos.z + (Math.random() - 0.5) * 0.9);
+      m.scale.setScalar(2.4);
       this.worldGroup.add(m);
       puffs.push({ mesh: m, age: i * 0.45, origin: pos.clone() });
     }
@@ -324,13 +422,20 @@ export class CombatSystem {
   }
 
   addGlintPoint(pos, period = 4.2, phase = 0) {
-    const mesh = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.32, 0),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 })
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: KargilGraphics.starFlareTexture(),
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
     );
-    mesh.position.copy(pos);
-    this.worldGroup.add(mesh);
-    this.glintPoints.push({ mesh, period, phase, time: phase });
+    sprite.position.copy(pos);
+    sprite.scale.setScalar(2.2);
+    this.worldGroup.add(sprite);
+    this.glintPoints.push({ mesh: sprite, period, phase, time: phase });
   }
 
   spawnFriendlyTracer(from, to) {
@@ -595,10 +700,17 @@ export class CombatSystem {
       color: 0xff8552,
       maxDist: 165,
     });
+    this.enemyMuzzleLight.position.copy(this._v2);
+    this.enemyMuzzleLight.intensity = 6.0;
+    this._enemyLightTimer = 0.06;
     this.audio.play('enemyShot');
   }
 
   update(dt, player, camera, { allowEnemyFire = true } = {}) {
+    if (this._enemyLightTimer > 0) {
+      this._enemyLightTimer -= dt;
+      if (this._enemyLightTimer <= 0) this.enemyMuzzleLight.intensity = 0;
+    }
     const pPos = player.getCenterWorldPos(this._v);
     const threats = this.physics ? this.physics.getActiveGrenadeThreats() : [];
 
@@ -901,17 +1013,17 @@ export class CombatSystem {
         puff.origin.y + cycle * 10.5,
         puff.origin.z + Math.cos(puff.age * 0.9) * 0.5
       );
-      puff.mesh.scale.setScalar(0.75 + cycle * 2.6);
-      puff.mesh.material.opacity = Math.sin(cycle * Math.PI) * 0.36;
+      puff.mesh.scale.setScalar(1.8 + cycle * 6.2);
+      puff.mesh.material.opacity = Math.sin(cycle * Math.PI) * 0.34;
     }
 
     // Periodic white glint sparkle from distant enemy scope/binoculars
     for (const gl of this.glintPoints) {
       gl.time += dt;
       const mod = gl.time % gl.period;
-      const flash = mod < 0.24 ? Math.sin((mod / 0.24) * Math.PI) : 0;
+      const flash = mod < 0.28 ? Math.sin((mod / 0.28) * Math.PI) : 0;
       gl.mesh.material.opacity = flash;
-      gl.mesh.scale.setScalar(0.6 + flash * 1.6);
+      gl.mesh.scale.setScalar(1.1 + flash * 3.8);
     }
 
     // Incoming mortar shell warnings
@@ -1086,13 +1198,11 @@ export class CombatSystem {
     this.flares = [];
     for (const puff of this.smokeWisps) {
       this.worldGroup.remove(puff.mesh);
-      puff.mesh.geometry.dispose();
       puff.mesh.material.dispose();
     }
     this.smokeWisps = [];
     for (const gl of this.glintPoints) {
       this.worldGroup.remove(gl.mesh);
-      gl.mesh.geometry.dispose();
       gl.mesh.material.dispose();
     }
     this.glintPoints = [];

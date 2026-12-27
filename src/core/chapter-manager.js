@@ -123,6 +123,8 @@ export class ChapterManager {
     const grassN = this.engine.quality === 'low' ? 400 : 1400;
     this.engine.worldGroup.add(KargilGraphics.grass(H, grassN, 85, 8));
     this.engine.worldGroup.add(KargilGraphics.junipers(H, 32, 95, 7));
+    this.engine.worldGroup.add(KargilGraphics.horizonPeaks(290, 125));
+    this.engine.worldGroup.add(KargilGraphics.screeRocks(H, this.engine.quality === 'low' ? 120 : 280, 95));
 
     const flag = placeOnTerrain(createAsset('flag'), H, 4.2, Z - 2);
     this.engine.worldGroup.add(flag);

@@ -150,6 +150,9 @@ export default {
     const treeCount = quality === 'low' ? 18 : quality === 'medium' ? 38 : 56;
     world.add(KargilGraphics.grass(H, grassCount, 180, 14, excludeTrail));
     world.add(KargilGraphics.junipers(H, treeCount, 195, 13, excludeTrail));
+    world.add(KargilGraphics.horizonPeaks(360, 165));
+    world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 160 : 480, 240));
+    world.add(KargilGraphics.mountainStream(H, -95, 95, 68, 9.5));
 
     // === ACT I & II: VALLEY OUTPOST (z ~ +108..+122, zero sightline to enemy!) ===
     const truck = placeOnTerrain(createAsset('truck'), H, 10.5, 118, -2.05);
@@ -158,6 +161,36 @@ export default {
 
     world.add(placeOnTerrain(createAsset('tent'), H, -9.8, 117.5, 0.95));
     addObstacle(-9.8, 117.5, 2.0, 2.1, true, 'dirt');
+
+    // Warm flickering outpost campfire/brazier + gentle smoke wisp
+    const fireX = -5.8;
+    const fireZ = 115.6;
+    const fireY = H(fireX, fireZ);
+    const brazier = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.35, 0.25, 8),
+      new THREE.MeshStandardMaterial({ color: 0x3b3530, roughness: 0.9 })
+    );
+    brazier.position.set(fireX, fireY + 0.12, fireZ);
+    world.add(brazier);
+    const ember = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: KargilGraphics.starFlareTexture(),
+        color: 0xff8c2b,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    ember.position.set(fireX, fireY + 0.48, fireZ);
+    ember.scale.setScalar(1.3);
+    world.add(ember);
+    const fireLight = new THREE.PointLight(0xff8e36, 5.5, 14);
+    fireLight.position.set(fireX, fireY + 0.75, fireZ);
+    world.add(fireLight);
+    this._fireLight = fireLight;
+    this._ember = ember;
+    combat.addSmokeWisp(new THREE.Vector3(fireX, fireY + 0.55, fireZ));
 
     // Outpost perimeter sandbag wall (where Rao & Imran fire covering bursts in Act V!)
     world.add(placeOnTerrain(createAsset('sandbagWall', 8, 3), H, -3.5, 104.5, 0.08));
@@ -579,6 +612,11 @@ export default {
     if (this._shepherd) this._shepherd.userData.setPose(this.shepherdPose, this.time);
     for (const a of this._animals) a.mesh.userData.update(this.time, a.seed);
     for (const c of this._cairns) c.userData.update(this.time);
+    if (this._fireLight) {
+      const f = 0.85 + Math.sin(this.time * 13) * 0.12 + Math.cos(this.time * 21) * 0.08;
+      this._fireLight.intensity = 5.5 * f;
+      if (this._ember) this._ember.scale.setScalar(1.15 + f * 0.3);
+    }
     for (const cl of this._clues) {
       if (!cl.inspected) cl.mesh.userData.ring.scale.setScalar(1 + Math.sin(this.time * 4) * 0.1);
     }
@@ -814,6 +852,8 @@ export default {
     this._cairns = [];
     this._clues = [];
     this._flankers = [];
+    this._fireLight = null;
+    this._ember = null;
     this._H = null;
   },
 };

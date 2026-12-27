@@ -195,6 +195,7 @@ export class AtmosphereSystem {
 
     this.sunDir = new THREE.Vector3(0, 1, 0);
     this.sunLight = null;
+    this.rimLight = null;
     this.hemiLight = null;
     this.mist = null;
     this.snow = null;
@@ -297,6 +298,12 @@ export class AtmosphereSystem {
     this.group.add(this.sunLight);
     this.group.add(this.sunLight.target);
 
+    // Subtle cool sky-bounce rim light separating silhouettes cleanly from rocky slopes
+    this.rimLight = new THREE.DirectionalLight(0x8cb4eb, 0.62);
+    this.rimLight.position.set(-this.sunDir.x * 55, 28, -this.sunDir.z * 55);
+    this.rimLight.castShadow = false;
+    this.group.add(this.rimLight);
+
     if (quality === 'high' && p.useSky) {
       this.clouds = KargilGraphics.clouds(this.sunDir);
       this.group.add(this.clouds);
@@ -350,6 +357,7 @@ export class AtmosphereSystem {
     }
     this.scene.environment = null;
     this.sunLight = null;
+    this.rimLight = null;
     this.hemiLight = null;
     this.mist = null;
     this.snow = null;

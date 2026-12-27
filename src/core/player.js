@@ -4,6 +4,7 @@
    and clean checkpoint reset. */
 import { THREE } from './three-global.js';
 import { createTacticalSoldier } from './characters.js';
+import { KargilGraphics } from '../kargil-graphics.js';
 
 const GRAVITY = 22;
 
@@ -18,12 +19,22 @@ export class PlayerController {
     this.mesh.name = 'player-arjun';
     this.scene.add(this.mesh);
 
-    // Muzzle flash anchored directly on rifle muzzle
-    this.muzzle = new THREE.Mesh(
-      new THREE.SphereGeometry(0.11, 6, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffd175, transparent: true, opacity: 0 })
+    // Additive star-flare muzzle flash + dynamic PointLight illuminating nearby cover!
+    this.muzzle = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: KargilGraphics.starFlareTexture(),
+        color: 0xffd275,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
     );
+    this.muzzle.scale.setScalar(0.75);
     this.mesh.userData.muzzlePoint.add(this.muzzle);
+
+    this.muzzleLight = new THREE.PointLight(0xffb452, 0, 10);
+    this.mesh.userData.muzzlePoint.add(this.muzzleLight);
 
     // Grenade throw arc preview line
     const arcGeo = new THREE.BufferGeometry().setFromPoints(
@@ -337,7 +348,10 @@ export class PlayerController {
 
     if (this.muzzleTimer > 0) {
       this.muzzleTimer -= dt;
-      this.muzzle.material.opacity = this.muzzleTimer > 0 ? 0.95 : 0;
+      const on = this.muzzleTimer > 0;
+      this.muzzle.material.opacity = on ? 0.95 : 0;
+      this.muzzle.material.rotation = Math.random() * Math.PI;
+      this.muzzleLight.intensity = on ? 5.5 : 0;
     }
 
     if (this.dead) {
