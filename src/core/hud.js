@@ -1,5 +1,5 @@
-/* Shared HUD, Chapter Select, Pause, Subtitles, Death/Complete overlays.
-   Exposes #feature-hud mount point so later chapter mechanics stay isolated. */
+/* Shared HUD, Chapter Select, Pause, Subtitles, Suppression, AI World Tags,
+   Cutscene Letterbox Bars, Death & Complete overlays. */
 export class HudSystem {
   constructor(root, callbacks = {}) {
     this.root = root;
@@ -16,7 +16,16 @@ export class HudSystem {
   _buildDom() {
     this.root.innerHTML = `
       <div id="damage-vignette"></div>
+      <div id="suppression-vignette"></div>
+      <div id="ai-tags-layer"></div>
       <div id="feature-hud"></div>
+
+      <!-- Cutscene Letterbox Bars -->
+      <div id="cutscene-bars" class="hidden">
+        <div class="cs-bar cs-top"></div>
+        <div class="cs-bar cs-bottom"></div>
+        <div id="cs-skip-hint">Press <kbd>Space</kbd> or <kbd>E</kbd> to skip</div>
+      </div>
 
       <!-- Gameplay HUD -->
       <div id="gameplay-hud" class="hidden">
@@ -44,10 +53,6 @@ export class HudSystem {
 
         <div id="hud-prompt" class="hidden"></div>
         <div id="hud-toast" class="hidden"></div>
-        <div id="hud-subtitles" class="hidden">
-          <span id="sub-speaker"></span>
-          <span id="sub-text"></span>
-        </div>
 
         <div id="hud-bottom-left">
           <div class="stat-label">HEALTH</div>
@@ -55,21 +60,27 @@ export class HudSystem {
           <div id="stance-badges">
             <span id="badge-crouch" class="hidden">CROUCH</span>
             <span id="badge-reload" class="hidden">RELOADING</span>
+            <span id="badge-supp" class="hidden">SUPPRESSED</span>
           </div>
         </div>
 
         <div id="hud-bottom-right">
-          <div class="weapon-name">INSAS 5.56</div>
+          <div class="weapon-name">INSAS 5.56 · <span id="grenade-count">G: 3</span></div>
           <div id="ammo-display"><span id="ammo-mag">20</span><span class="ammo-sep">/</span><span id="ammo-res">120</span></div>
           <div id="lock-hint">Click to lock aim · Drag to look · Esc pause</div>
         </div>
+      </div>
+
+      <!-- Subtitles (visible in both gameplay and cutscenes) -->
+      <div id="hud-subtitles" class="hidden">
+        <span id="sub-speaker"></span>
+        <span id="sub-text"></span>
       </div>
 
       <!-- Chapter Intro Card -->
       <div id="intro-card" class="hidden">
         <div id="intro-date"></div>
         <div id="intro-title"></div>
-        <div id="intro-sub"></div>
       </div>
 
       <!-- Main Menu / Chapter Select -->
@@ -79,7 +90,7 @@ export class HudSystem {
             <div class="kicker">MAY – JULY 1999 · HIGH-ALTITUDE THIRD-PERSON</div>
             <h1>KARGIL: RIDGE &amp; RESOLVE</h1>
             <p class="disclaimer">
-              A fictional squad's story inspired by the 1999 Kargil conflict. Placeholder 3D models are active until custom GLB assets are added.
+              A fictional squad's story inspired by the 1999 Kargil conflict. CC0 Poly Haven PBR terrain/HDRI active; character meshes use articulated procedural rigs until GLB swaps.
             </p>
           </header>
 
@@ -102,12 +113,13 @@ export class HudSystem {
             <span><kbd>WASD</kbd> Move</span>
             <span><kbd>Shift</kbd> Sprint</span>
             <span><kbd>C</kbd> Crouch</span>
-            <span><kbd>Space</kbd> Jump</span>
+            <span><kbd>Space</kbd> Jump/Vault</span>
             <span><kbd>LMB</kbd> Fire</span>
-            <span><kbd>RMB / V</kbd> Aim</span>
+            <span><kbd>RMB/V</kbd> Aim</span>
+            <span><kbd>G</kbd> Grenade</span>
+            <span><kbd>B</kbd> Binoculars</span>
             <span><kbd>R</kbd> Reload</span>
             <span><kbd>Q</kbd> Graphics</span>
-            <span><kbd>Esc</kbd> Pause</span>
           </footer>
         </div>
       </div>
@@ -124,8 +136,8 @@ export class HudSystem {
             <button id="btn-pause-menu" class="ghost-btn">Chapter Select</button>
           </div>
           <div class="pause-controls">
-            <kbd>WASD</kbd> Move · <kbd>Shift</kbd> Sprint · <kbd>C</kbd> Crouch · <kbd>Space</kbd> Jump ·
-            <kbd>LMB</kbd> Fire · <kbd>RMB/V</kbd> Aim · <kbd>R</kbd> Reload · <kbd>Q</kbd> Graphics
+            <kbd>WASD</kbd> Move · <kbd>Shift</kbd> Sprint · <kbd>C</kbd> Crouch · <kbd>Space</kbd> Jump/Vault ·
+            <kbd>LMB</kbd> Fire · <kbd>RMB/V</kbd> Aim · <kbd>G</kbd> Grenade · <kbd>B</kbd> Binoculars · <kbd>R</kbd> Reload · <kbd>Q</kbd> Graphics
           </div>
         </div>
       </div>
@@ -161,7 +173,10 @@ export class HudSystem {
     const q = (id) => this.root.querySelector(`#${id}`);
     this.els = {
       damageVignette: q('damage-vignette'),
+      suppressionVignette: q('suppression-vignette'),
+      aiTagsLayer: q('ai-tags-layer'),
       featureHud: q('feature-hud'),
+      cutsceneBars: q('cutscene-bars'),
       gameplayHud: q('gameplay-hud'),
       chapterTag: q('hud-chapter-tag'),
       objective: q('hud-objective'),
@@ -180,13 +195,14 @@ export class HudSystem {
       hpFill: q('hp-fill'),
       badgeCrouch: q('badge-crouch'),
       badgeReload: q('badge-reload'),
+      badgeSupp: q('badge-supp'),
+      grenadeCount: q('grenade-count'),
       ammoMag: q('ammo-mag'),
       ammoRes: q('ammo-res'),
       lockHint: q('lock-hint'),
       introCard: q('intro-card'),
       introDate: q('intro-date'),
       introTitle: q('intro-title'),
-      introSub: q('intro-sub'),
       menuOverlay: q('menu-overlay'),
       chapterGrid: q('chapter-grid'),
       chkDevUnlock: q('chk-dev-unlock'),
@@ -223,8 +239,23 @@ export class HudSystem {
     return this.els.featureHud;
   }
 
+  getAiTagsContainer() {
+    return this.els.aiTagsLayer;
+  }
+
   clearFeatureContainer() {
     this.els.featureHud.innerHTML = '';
+    this.els.aiTagsLayer.innerHTML = '';
+  }
+
+  setCutsceneMode(active) {
+    this.els.cutsceneBars.classList.toggle('hidden', !active);
+    this.els.gameplayHud.classList.toggle('hidden', active);
+    if (active) this.els.aiTagsLayer.innerHTML = '';
+  }
+
+  setCrosshairVisible(visible) {
+    this.els.crosshair.classList.toggle('hidden', !visible);
   }
 
   setQualityLabel(tier) {
@@ -254,13 +285,7 @@ export class HudSystem {
       card.className = `chapter-card ${playable ? 'is-playable' : 'is-planned'} ${completed ? 'is-done' : ''}`;
       card.disabled = !unlocked;
 
-      const statusLabel = !playable
-        ? 'NEXT UP'
-        : completed
-        ? 'COMPLETED'
-        : unlocked
-        ? 'PLAYABLE'
-        : 'LOCKED';
+      const statusLabel = !playable ? 'NEXT UP' : completed ? 'COMPLETED' : unlocked ? 'PLAYABLE' : 'LOCKED';
 
       card.innerHTML = `
         <div class="ch-meta">
@@ -272,9 +297,7 @@ export class HudSystem {
         <div class="ch-desc">${ch.synopsis}</div>
         ${ch.feature ? `<div class="ch-feature">Feature: ${ch.feature}</div>` : ''}
       `;
-      if (unlocked) {
-        card.onclick = () => this.cb.onSelectChapter && this.cb.onSelectChapter(ch.id);
-      }
+      if (unlocked) card.onclick = () => this.cb.onSelectChapter && this.cb.onSelectChapter(ch.id);
       this.els.chapterGrid.appendChild(card);
     });
   }
@@ -285,12 +308,15 @@ export class HudSystem {
     this.els.pauseOverlay.classList.toggle('hidden', mode !== 'pause');
     this.els.deathOverlay.classList.toggle('hidden', mode !== 'death');
     this.els.completeOverlay.classList.toggle('hidden', mode !== 'complete');
+    if (mode === 'menu') {
+      this.els.cutsceneBars.classList.add('hidden');
+      this.els.aiTagsLayer.innerHTML = '';
+    }
   }
 
   showIntro(label, title, date) {
     this.els.introDate.textContent = `${label} · ${date}`;
     this.els.introTitle.textContent = title;
-    this.els.introSub.textContent = '';
     this.els.introCard.classList.remove('hidden', 'fade-out');
     this.introTimer = 3.2;
   }
@@ -307,9 +333,8 @@ export class HudSystem {
   }
 
   setPrompt(text = '') {
-    if (!text) {
-      this.els.prompt.classList.add('hidden');
-    } else {
+    if (!text) this.els.prompt.classList.add('hidden');
+    else {
       this.els.prompt.textContent = text;
       this.els.prompt.classList.remove('hidden');
     }
@@ -323,6 +348,14 @@ export class HudSystem {
 
   queueSubtitle(speaker, text, duration = 4.0) {
     this.subtitleQueue.push({ speaker, text, duration });
+  }
+
+  setImmediateSubtitle(speaker, text, duration = 4.0) {
+    this.activeSubtitle = { speaker, text, duration };
+    this.subtitleTimer = duration;
+    this.els.subSpeaker.textContent = speaker;
+    this.els.subText.textContent = text;
+    this.els.subWrap.classList.remove('hidden');
   }
 
   clearSubtitles() {
@@ -347,34 +380,36 @@ export class HudSystem {
   update(dt, player, fps, pointerLocked) {
     const pct = Math.max(0, Math.min(100, (player.health / player.maxHealth) * 100));
     this.els.hpFill.style.width = `${pct}%`;
-    this.els.hpFill.style.background =
-      pct > 50 ? '#7fc97f' : pct > 25 ? '#e6a84c' : '#e2563a';
+    this.els.hpFill.style.background = pct > 50 ? '#7fc97f' : pct > 25 ? '#e6a84c' : '#e2563a';
 
     this.els.ammoMag.textContent = String(player.ammo);
     this.els.ammoRes.textContent = String(player.reserve);
+    this.els.grenadeCount.textContent = `G: ${player.grenades}`;
     this.els.badgeCrouch.classList.toggle('hidden', !player.crouching);
     this.els.badgeReload.classList.toggle('hidden', !player.reloading);
+    this.els.badgeSupp.classList.toggle('hidden', player.suppression < 0.35);
     this.els.fps.textContent = `${fps} FPS`;
 
     this.els.crosshair.classList.toggle('aiming', player.aiming);
     this.els.crosshair.classList.toggle('moving', player.sprinting);
     this.els.hitMarker.style.opacity = String(player.hitMarker);
-    this.els.damageVignette.style.opacity = String(player.damageFlash * 0.7);
+    this.els.hitMarker.style.borderColor = player.hitMarkerHead ? '#ffcf48' : '#ff6b4a';
+    this.els.damageVignette.style.opacity = String(player.damageFlash * 0.72);
+    this.els.suppressionVignette.style.opacity = String(player.suppression * 0.62);
+
     this.els.lockHint.textContent = pointerLocked
-      ? 'Aim locked · Esc to release & pause'
+      ? 'Aim locked · Esc pause · G grenade'
       : 'Click to lock aim · Drag to look · Esc pause';
 
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.els.toast.classList.add('hidden');
     }
-
     if (this.introTimer > 0) {
       this.introTimer -= dt;
       if (this.introTimer < 0.8) this.els.introCard.classList.add('fade-out');
       if (this.introTimer <= 0) this.els.introCard.classList.add('hidden');
     }
-
     if (this.activeSubtitle) {
       this.subtitleTimer -= dt;
       if (this.subtitleTimer <= 0) {

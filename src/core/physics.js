@@ -1,0 +1,555 @@
+/* cannon-es rigid-body physics synced to exact terrain heightAt(x,z).
+   Handles ragdolls, destructible crates, frag grenades, dropped helmets/rifles,
+   debris, and brass casings with per-quality-tier pooling caps. */
+import * as CANNON from 'cannon-es';
+import { THREE } from './three-global.js';
+import { disposeObject } from './model-loader.js';
+
+const TIER_LIMITS = {
+  low: { ragdolls: 2, debris: 12, casings: 8 },
+  medium: { ragdolls: 8, debris: 32, casings: 22 },
+  high: { ragdolls: 14, debris: 64, casings: 42 },
+};
+
+export class PhysicsSystem {
+  constructor(worldGroup, audio) {
+    this.worldGroup = worldGroup;
+    this.audio = audio;
+    this.quality = 'medium';
+    this.heightAt = () => 0;
+    this.obstacles = [];
+
+    this.world = new CANNON.World({
+      gravity: new CANNON.Vec3(0, -18.5, 0),
+    });
+    this.world.allowSleep = true;
+    this.world.broadphase = new CANNON.NaiveBroadphase();
+    this.world.solver.iterations = 6;
+
+    this.dynamicItems = []; // { body, mesh, radius, restitution, age, maxAge, bounceSfx }
+    this.ragdolls = []; // { bodies, meshes, constraints, age, maxAge }
+    this.crates = []; // { id, mesh, x, y, z, ry, hp, alive, maxHp }
+    this.grenades = []; // { body, mesh, ring, led, fuse, owner, age, lastBounce }
+    this.casings = []; // lightweight non-cannon visual shells
+    this.staticBodies = [];
+
+    this._accum = 0;
+    this._onExplosion = null;
+    this._scratchNormal = new THREE.Vector3();
+  }
+
+  setQuality(tier) {
+    this.quality = TIER_LIMITS[tier] ? tier : 'medium';
+  }
+
+  configure({ heightAt, obstacles = [], onExplosion = null }) {
+    this.clear();
+    this.heightAt = heightAt || (() => 0);
+    this.obstacles = obstacles;
+    this._onExplosion = onExplosion;
+
+    // Register major solid obstacles as static cannon bodies for grenades/debris bounce
+    for (const o of obstacles) {
+      const h = o.h || 1.6;
+      const body = new CANNON.Body({
+        mass: 0,
+        shape: new CANNON.Cylinder(o.r, o.r, h, 8),
+        position: new CANNON.Vec3(o.x, (o.y ?? this.heightAt(o.x, o.z)) + h * 0.5, o.z),
+      });
+      this.world.addBody(body);
+      this.staticBodies.push(body);
+    }
+  }
+
+  _groundNormal(x, z) {
+    const e = 0.45;
+    const hL = this.heightAt(x - e, z);
+    const hR = this.heightAt(x + e, z);
+    const hD = this.heightAt(x, z - e);
+    const hU = this.heightAt(x, z + e);
+    return this._scratchNormal.set(hL - hR, 2 * e, hD - hU).normalize();
+  }
+
+  _constrainToTerrain(body, radius, restitution = 0.25, friction = 0.82) {
+    const gy = this.heightAt(body.position.x, body.position.z);
+    if (body.position.y - radius < gy) {
+      body.position.y = gy + radius;
+      const n = this._groundNormal(body.position.x, body.position.z);
+      const vn = body.velocity.x * n.x + body.velocity.y * n.y + body.velocity.z * n.z;
+      if (vn < 0) {
+        const bounce = Math.abs(vn) > 1.4 ? restitution : 0;
+        body.velocity.x -= (1 + bounce) * vn * n.x;
+        body.velocity.y -= (1 + bounce) * vn * n.y;
+        body.velocity.z -= (1 + bounce) * vn * n.z;
+        body.velocity.x *= friction;
+        body.velocity.z *= friction;
+        body.angularVelocity.scale(friction * 0.9, body.angularVelocity);
+        return Math.abs(vn);
+      }
+    }
+    return 0;
+  }
+
+  /* Destructible wooden crate that shatters into tumbling planks! */
+  addDestructibleCrate({ id, x, z, ry = 0, hp = 35 }) {
+    const gy = this.heightAt(x, z);
+    const g = new THREE.Group();
+    const wood = new THREE.MeshStandardMaterial({ color: 0x6b5234, roughness: 0.9 });
+    const strap = new THREE.MeshStandardMaterial({ color: 0x2b2d22, roughness: 0.5, metalness: 0.65 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.62, 0.68), wood);
+    body.position.y = 0.31;
+    body.castShadow = body.receiveShadow = true;
+    g.add(body);
+    [-0.32, 0.32].forEach((ox) => {
+      const s = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.64, 0.7), strap);
+      s.position.set(ox, 0.31, 0);
+      s.castShadow = true;
+      g.add(s);
+    });
+    g.position.set(x, gy, z);
+    g.rotation.y = ry;
+    this.worldGroup.add(g);
+
+    const crate = { id: id || `crate-${this.crates.length}`, mesh: g, x, y: gy, z, ry, hp, maxHp: hp, alive: true };
+    this.crates.push(crate);
+    return crate;
+  }
+
+  damageCrate(crate, amount, hitPoint = null, dir = null) {
+    if (!crate || !crate.alive) return false;
+    crate.hp -= amount;
+    if (crate.hp <= 0) {
+      crate.alive = false;
+      crate.mesh.visible = false;
+      this.audio.play('crateBreak');
+      const cx = crate.x;
+      const cy = crate.y + 0.35;
+      const cz = crate.z;
+      const planks = this.quality === 'low' ? 4 : 8;
+      for (let i = 0; i < planks; i++) {
+        const w = 0.22 + Math.random() * 0.45;
+        const h = 0.06 + Math.random() * 0.06;
+        const d = 0.14 + Math.random() * 0.16;
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(w, h, d),
+          new THREE.MeshStandardMaterial({ color: i % 2 ? 0x6f5333 : 0x563f24, roughness: 0.92 })
+        );
+        mesh.castShadow = true;
+        const ix = (dir ? dir.x * 4 : 0) + (Math.random() - 0.5) * 6;
+        const iy = 2.6 + Math.random() * 4.5;
+        const iz = (dir ? dir.z * 4 : 0) + (Math.random() - 0.5) * 6;
+        this._spawnDebrisBody(
+          mesh,
+          hitPoint ? hitPoint.x : cx,
+          cy + Math.random() * 0.2,
+          hitPoint ? hitPoint.z : cz,
+          { x: ix, y: iy, z: iz },
+          0.12,
+          0.32,
+          7.5
+        );
+      }
+      return true;
+    }
+    return false;
+  }
+
+  _spawnDebrisBody(mesh, x, y, z, vel, radius = 0.12, restitution = 0.3, maxAge = 8) {
+    const cap = TIER_LIMITS[this.quality].debris;
+    while (this.dynamicItems.length >= cap) {
+      const old = this.dynamicItems.shift();
+      this.world.removeBody(old.body);
+      this.worldGroup.remove(old.mesh);
+      disposeObject(old.mesh);
+    }
+
+    mesh.position.set(x, y, z);
+    this.worldGroup.add(mesh);
+
+    const body = new CANNON.Body({
+      mass: 0.8,
+      shape: new CANNON.Sphere(radius),
+      position: new CANNON.Vec3(x, y, z),
+      velocity: new CANNON.Vec3(vel.x, vel.y, vel.z),
+      angularVelocity: new CANNON.Vec3(
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 14
+      ),
+      linearDamping: 0.18,
+      angularDamping: 0.25,
+    });
+    this.world.addBody(body);
+    this.dynamicItems.push({ body, mesh, radius, restitution, age: 0, maxAge });
+  }
+
+  spawnHelmetPop(pos, impulseDir, colorHex = 0x867e67) {
+    const geo = new THREE.SphereGeometry(0.175, 8, 6);
+    geo.scale(1, 0.7, 1);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.65, metalness: 0.2 }));
+    mesh.castShadow = true;
+    this._spawnDebrisBody(
+      mesh,
+      pos.x,
+      pos.y + 0.1,
+      pos.z,
+      {
+        x: impulseDir.x * 5 + (Math.random() - 0.5) * 2.5,
+        y: 5.5 + Math.random() * 2.2,
+        z: impulseDir.z * 5 + (Math.random() - 0.5) * 2.5,
+      },
+      0.16,
+      0.38,
+      10
+    );
+  }
+
+  spawnLoosePebble(x, z, vel = { x: 0, y: 0, z: 1.5 }) {
+    const r = 0.08 + Math.random() * 0.12;
+    const mesh = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(r, 0),
+      new THREE.MeshStandardMaterial({ color: 0x7b7166, roughness: 0.95 })
+    );
+    this._spawnDebrisBody(mesh, x, this.heightAt(x, z) + r + 0.1, z, vel, r, 0.35, 6);
+  }
+
+  /* Lightweight brass shell casing ejected from Arjun's rifle */
+  spawnShellCasing(pos, rightDir) {
+    const cap = TIER_LIMITS[this.quality].casings;
+    if (this.casings.length >= cap) {
+      const old = this.casings.shift();
+      this.worldGroup.remove(old.mesh);
+      old.mesh.geometry.dispose();
+      old.mesh.material.dispose();
+    }
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.011, 0.011, 0.045, 5),
+      new THREE.MeshStandardMaterial({ color: 0xd9b355, metalness: 0.85, roughness: 0.28 })
+    );
+    mesh.position.copy(pos);
+    this.worldGroup.add(mesh);
+    this.casings.push({
+      mesh,
+      vx: rightDir.x * (2.6 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.6,
+      vy: 2.1 + Math.random() * 0.9,
+      vz: rightDir.z * (2.6 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.6,
+      rx: (Math.random() - 0.5) * 18,
+      rz: (Math.random() - 0.5) * 18,
+      age: 0,
+      bounced: false,
+    });
+  }
+
+  /* 6-segment physics ragdoll on enemy death (head, torso, arms, legs) */
+  spawnRagdoll(pos, yaw, impulseVec, isHeadshot = false, isEnemy = true) {
+    const cap = TIER_LIMITS[this.quality].ragdolls;
+    while (this.ragdolls.length >= cap) {
+      const old = this.ragdolls.shift();
+      this._removeRagdoll(old);
+    }
+
+    const clothMat = new THREE.MeshStandardMaterial({
+      color: isEnemy ? 0x726a57 : 0x5f6840,
+      roughness: 0.94,
+    });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xa86f48, roughness: 0.85 });
+
+    const mkPart = (w, h, d, mass, lx, ly, lz, mat) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.castShadow = true;
+      const sin = Math.sin(yaw);
+      const cos = Math.cos(yaw);
+      const wx = pos.x + lx * cos + lz * sin;
+      const wy = pos.y + ly;
+      const wz = pos.z - lx * sin + lz * cos;
+      mesh.position.set(wx, wy, wz);
+      this.worldGroup.add(mesh);
+
+      const body = new CANNON.Body({
+        mass,
+        shape: new CANNON.Sphere(Math.max(w, d) * 0.55),
+        position: new CANNON.Vec3(wx, wy, wz),
+        linearDamping: 0.25,
+        angularDamping: 0.35,
+      });
+      this.world.addBody(body);
+      return { body, mesh, radius: Math.max(w, d) * 0.55 };
+    };
+
+    const torso = mkPart(0.44, 0.56, 0.26, 28, 0, 1.15, 0, clothMat);
+    const head = mkPart(0.26, 0.26, 0.26, 5, 0, 1.62, 0, skinMat);
+    const armL = mkPart(0.13, 0.52, 0.13, 4, -0.32, 1.18, 0, clothMat);
+    const armR = mkPart(0.13, 0.52, 0.13, 4, 0.32, 1.18, 0, clothMat);
+    const legL = mkPart(0.17, 0.72, 0.17, 8, -0.14, 0.52, 0, clothMat);
+    const legR = mkPart(0.17, 0.72, 0.17, 8, 0.14, 0.52, 0, clothMat);
+
+    const constraints = [
+      new CANNON.DistanceConstraint(torso.body, head.body, 0.48),
+      new CANNON.DistanceConstraint(torso.body, armL.body, 0.4),
+      new CANNON.DistanceConstraint(torso.body, armR.body, 0.4),
+      new CANNON.DistanceConstraint(torso.body, legL.body, 0.68),
+      new CANNON.DistanceConstraint(torso.body, legR.body, 0.68),
+    ];
+    constraints.forEach((c) => this.world.addConstraint(c));
+
+    // Apply dramatic knockback impulse!
+    const ix = impulseVec.x;
+    const iy = Math.max(1.2, impulseVec.y);
+    const iz = impulseVec.z;
+    const hitBody = isHeadshot ? head.body : torso.body;
+    hitBody.velocity.set(ix * (isHeadshot ? 1.45 : 1.0), iy + 1.5, iz * (isHeadshot ? 1.45 : 1.0));
+    torso.body.velocity.x += ix * 0.6;
+    torso.body.velocity.z += iz * 0.6;
+    torso.body.angularVelocity.set(iz * 1.4, (Math.random() - 0.5) * 4, -ix * 1.4);
+
+    this.ragdolls.push({
+      parts: [torso, head, armL, armR, legL, legR],
+      constraints,
+      age: 0,
+      maxAge: 20,
+    });
+  }
+
+  _removeRagdoll(rag) {
+    for (const c of rag.constraints) this.world.removeConstraint(c);
+    for (const p of rag.parts) {
+      this.world.removeBody(p.body);
+      this.worldGroup.remove(p.mesh);
+      disposeObject(p.mesh);
+    }
+  }
+
+  /* Frag grenade with bouncing physics & warning ring */
+  spawnGrenade({ origin, velocity, fuse = 2.6, owner = 'player' }) {
+    const mesh = new THREE.Group();
+    const bodyMesh = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.11, 1),
+      new THREE.MeshStandardMaterial({ color: 0x3a4a33, roughness: 0.55, metalness: 0.55 })
+    );
+    bodyMesh.castShadow = true;
+    mesh.add(bodyMesh);
+
+    const led = new THREE.Mesh(
+      new THREE.SphereGeometry(0.045, 6, 6),
+      new THREE.MeshBasicMaterial({ color: 0xff3b2f })
+    );
+    led.position.y = 0.12;
+    mesh.add(led);
+    mesh.position.copy(origin);
+    this.worldGroup.add(mesh);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.35, 0.52, 24),
+      new THREE.MeshBasicMaterial({
+        color: owner === 'player' ? 0xffb84d : 0xff3b2f,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    this.worldGroup.add(ring);
+
+    const body = new CANNON.Body({
+      mass: 0.45,
+      shape: new CANNON.Sphere(0.12),
+      position: new CANNON.Vec3(origin.x, origin.y, origin.z),
+      velocity: new CANNON.Vec3(velocity.x, velocity.y, velocity.z),
+      angularVelocity: new CANNON.Vec3(6, 3, -5),
+      linearDamping: 0.1,
+      angularDamping: 0.15,
+    });
+    this.world.addBody(body);
+
+    if (owner === 'player') this.audio.play('grenadePin');
+    this.grenades.push({ body, mesh, ring, led, fuse, age: 0, owner, lastBounce: 0 });
+  }
+
+  applyRadialImpulse(center, radius, strength) {
+    // Push ragdolls & debris dramatically outward!
+    const pushBody = (b) => {
+      const dx = b.position.x - center.x;
+      const dy = b.position.y - center.y;
+      const dz = b.position.z - center.z;
+      const d = Math.hypot(dx, dy, dz);
+      if (d > radius || d < 0.01) return;
+      const f = (1 - d / radius) * strength;
+      b.velocity.x += (dx / d) * f;
+      b.velocity.y += (dy / d + 0.55) * f;
+      b.velocity.z += (dz / d) * f;
+    };
+    for (const item of this.dynamicItems) pushBody(item.body);
+    for (const rag of this.ragdolls) for (const p of rag.parts) pushBody(p.body);
+  }
+
+  getActiveGrenadeThreats() {
+    return this.grenades.map((g) => ({
+      x: g.body.position.x,
+      y: g.body.position.y,
+      z: g.body.position.z,
+      owner: g.owner,
+      timeLeft: Math.max(0, g.fuse - g.age),
+    }));
+  }
+
+  resetCrates() {
+    for (const c of this.crates) {
+      c.alive = true;
+      c.hp = c.maxHp;
+      c.mesh.visible = true;
+    }
+  }
+
+  step(dt) {
+    const fixed = 1 / 60;
+    this._accum = Math.min(0.05, this._accum + dt);
+    let steps = 0;
+    while (this._accum >= fixed && steps < 3) {
+      this.world.step(fixed);
+      this._accum -= fixed;
+      steps++;
+    }
+
+    // Update debris
+    for (let i = this.dynamicItems.length - 1; i >= 0; i--) {
+      const item = this.dynamicItems[i];
+      item.age += dt;
+      this._constrainToTerrain(item.body, item.radius, item.restitution, 0.8);
+      item.mesh.position.set(item.body.position.x, item.body.position.y, item.body.position.z);
+      item.mesh.quaternion.set(
+        item.body.quaternion.x,
+        item.body.quaternion.y,
+        item.body.quaternion.z,
+        item.body.quaternion.w
+      );
+      if (item.age >= item.maxAge) {
+        this.world.removeBody(item.body);
+        this.worldGroup.remove(item.mesh);
+        disposeObject(item.mesh);
+        this.dynamicItems.splice(i, 1);
+      }
+    }
+
+    // Update ragdolls
+    for (let i = this.ragdolls.length - 1; i >= 0; i--) {
+      const rag = this.ragdolls[i];
+      rag.age += dt;
+      for (const p of rag.parts) {
+        this._constrainToTerrain(p.body, p.radius, 0.14, 0.78);
+        p.mesh.position.set(p.body.position.x, p.body.position.y, p.body.position.z);
+        p.mesh.quaternion.set(
+          p.body.quaternion.x,
+          p.body.quaternion.y,
+          p.body.quaternion.z,
+          p.body.quaternion.w
+        );
+      }
+      if (rag.age >= rag.maxAge) {
+        this._removeRagdoll(rag);
+        this.ragdolls.splice(i, 1);
+      }
+    }
+
+    // Update frag grenades
+    for (let i = this.grenades.length - 1; i >= 0; i--) {
+      const g = this.grenades[i];
+      g.age += dt;
+      const impact = this._constrainToTerrain(g.body, 0.12, 0.42, 0.76);
+      if (impact > 1.8 && g.age - g.lastBounce > 0.15) {
+        g.lastBounce = g.age;
+        this.audio.play('grenadeBounce');
+      }
+      g.mesh.position.set(g.body.position.x, g.body.position.y, g.body.position.z);
+      g.mesh.quaternion.set(
+        g.body.quaternion.x,
+        g.body.quaternion.y,
+        g.body.quaternion.z,
+        g.body.quaternion.w
+      );
+      const gy = this.heightAt(g.body.position.x, g.body.position.z);
+      g.ring.position.set(g.body.position.x, gy + 0.12, g.body.position.z);
+      const pulse = 1 + Math.sin(g.age * 20) * 0.18;
+      g.ring.scale.set(pulse, pulse, 1);
+      g.led.visible = Math.sin(g.age * 24) > 0;
+
+      if (g.age >= g.fuse) {
+        const pos = new THREE.Vector3(g.body.position.x, g.body.position.y, g.body.position.z);
+        this.world.removeBody(g.body);
+        this.worldGroup.remove(g.mesh);
+        this.worldGroup.remove(g.ring);
+        disposeObject(g.mesh);
+        disposeObject(g.ring);
+        this.grenades.splice(i, 1);
+        this.audio.play('grenadeBoom');
+        this.applyRadialImpulse(pos, 9.5, 13.5);
+        if (this._onExplosion) this._onExplosion(pos, 8.0, 120, g.owner);
+      }
+    }
+
+    // Update brass shell casings
+    for (let i = this.casings.length - 1; i >= 0; i--) {
+      const c = this.casings[i];
+      c.age += dt;
+      c.vy -= 14 * dt;
+      c.mesh.position.x += c.vx * dt;
+      c.mesh.position.y += c.vy * dt;
+      c.mesh.position.z += c.vz * dt;
+      c.mesh.rotation.x += c.rx * dt;
+      c.mesh.rotation.z += c.rz * dt;
+      const gy = this.heightAt(c.mesh.position.x, c.mesh.position.z) + 0.025;
+      if (c.mesh.position.y < gy) {
+        c.mesh.position.y = gy;
+        c.vy = Math.abs(c.vy) * 0.35;
+        c.vx *= 0.5;
+        c.vz *= 0.5;
+        if (!c.bounced) {
+          c.bounced = true;
+          this.audio.play('shell');
+        }
+      }
+      if (c.age > 3.5) {
+        this.worldGroup.remove(c.mesh);
+        c.mesh.geometry.dispose();
+        c.mesh.material.dispose();
+        this.casings.splice(i, 1);
+      }
+    }
+  }
+
+  clearDynamic() {
+    for (const item of this.dynamicItems) {
+      this.world.removeBody(item.body);
+      this.worldGroup.remove(item.mesh);
+      disposeObject(item.mesh);
+    }
+    this.dynamicItems = [];
+    for (const rag of this.ragdolls) this._removeRagdoll(rag);
+    this.ragdolls = [];
+    for (const g of this.grenades) {
+      this.world.removeBody(g.body);
+      this.worldGroup.remove(g.mesh);
+      this.worldGroup.remove(g.ring);
+      disposeObject(g.mesh);
+      disposeObject(g.ring);
+    }
+    this.grenades = [];
+    for (const c of this.casings) {
+      this.worldGroup.remove(c.mesh);
+      c.mesh.geometry.dispose();
+      c.mesh.material.dispose();
+    }
+    this.casings = [];
+  }
+
+  clear() {
+    this.clearDynamic();
+    for (const b of this.staticBodies) this.world.removeBody(b);
+    this.staticBodies = [];
+    for (const cr of this.crates) {
+      this.worldGroup.remove(cr.mesh);
+      disposeObject(cr.mesh);
+    }
+    this.crates = [];
+  }
+}

@@ -1,99 +1,243 @@
-/* Shared combat system: single enemy archetype (rifleman), tracers, impacts, explosions. */
+/* COD-style Tactical Squad AI + Physics Ragdolls + Ballistics Combat System.
+   Supports:
+   - Cover node graph (low crouch cover vs high peek cover, capacity-limited)
+   - States: patrol, idle, seekCover, inCover (crouched!), peek (burst fire),
+             flank, evadeGrenade, callingBackup (kneeling radio + 8s flare!), dead (ragdoll!)
+   - Roles: rifleman, flanker, caller (radio operator), gunner
+   - Shared squad blackboard (lastKnownPlayerPos, grenade threats, reinforcement waves)
+   - 2D screen-space AI callout barks & cancelable reinforcement countdown rings */
 import { THREE } from './three-global.js';
-import { createSoldier, getKargilAssets, disposeObject } from './model-loader.js';
+import { createTacticalSoldier } from './characters.js';
+import { getKargilAssets, disposeObject } from './model-loader.js';
 
 export class CombatSystem {
-  constructor(worldGroup, audio) {
+  constructor(worldGroup, audio, physics, ballistics) {
     this.worldGroup = worldGroup;
     this.audio = audio;
+    this.physics = physics;
+    this.ballistics = ballistics;
+
     this.enemies = [];
-    this.tracers = [];
+    this.coverNodes = []; // { id, x, z, y, normalX, normalZ, type:'low'|'high', occupant }
+    this.reinforcementSpawns = []; // [{ x, z, role }]
     this.explosions = [];
-    this.sparks = [];
+    this.flares = []; // Rising red signal flares
+
     this.heightAt = () => 0;
     this.obstacles = [];
+
+    // Shared squad blackboard
+    this.blackboard = {
+      lastKnownPlayerPos: null,
+      squadAlerted: false,
+      reinforcementWavesUsed: 0,
+      maxReinforcementWaves: 2,
+      reinforcementCooldown: 6,
+      reinforcementActiveId: null,
+      grenadeThrowCooldown: 9,
+    };
+
+    this.onReinforcementEvent = null; // (type, info) => void
+    this.onTagData = null; // callback optional
+
     this._v = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
-    this._v3 = new THREE.Vector3();
+    this._proj = new THREE.Vector3();
+    this.tagsContainer = null;
   }
 
-  configure({ heightAt, obstacles = [] }) {
+  attachTagsContainer(el) {
+    this.tagsContainer = el;
+  }
+
+  configure({
+    heightAt,
+    obstacles = [],
+    coverNodes = [],
+    reinforcementSpawns = [],
+    maxReinforcementWaves = 2,
+    windX = 0,
+  }) {
     this.heightAt = heightAt || (() => 0);
     this.obstacles = obstacles;
+    this.reinforcementSpawns = reinforcementSpawns;
+    this.blackboard = {
+      lastKnownPlayerPos: null,
+      squadAlerted: false,
+      reinforcementWavesUsed: 0,
+      maxReinforcementWaves,
+      reinforcementCooldown: 4.5,
+      reinforcementActiveId: null,
+      grenadeThrowCooldown: 11,
+    };
+
+    this.coverNodes = coverNodes.map((n, i) => ({
+      id: n.id || `cov-${i}`,
+      x: n.x,
+      z: n.z,
+      y: this.heightAt(n.x, n.z),
+      normalX: n.normalX ?? 0,
+      normalZ: n.normalZ ?? 1, // Points toward enemy threat / player
+      type: n.type || 'low',
+      occupant: null,
+    }));
+
+    if (this.ballistics) {
+      this.ballistics.configure({ heightAt: this.heightAt, obstacles, windX });
+    }
+  }
+
+  /* Helper: automatically generate cover nodes slightly uphill/behind obstacles */
+  autoCoverFromObstacles(obsList, towardPlayerZ = 1) {
+    const out = [];
+    obsList.forEach((o, i) => {
+      if ((o.h || 1.6) < 0.85 || !o.blocksLOS) return;
+      out.push({
+        id: `auto-${i}`,
+        x: o.x,
+        z: o.z - towardPlayerZ * (o.r + 0.85),
+        normalX: 0,
+        normalZ: towardPlayerZ,
+        type: (o.h || 1.6) < 1.35 ? 'low' : 'high',
+      });
+      if (o.r >= 1.2) {
+        out.push({
+          id: `auto-${i}-l`,
+          x: o.x - (o.r + 0.65),
+          z: o.z - towardPlayerZ * 0.4,
+          normalX: -0.5,
+          normalZ: towardPlayerZ,
+          type: 'high',
+        });
+        out.push({
+          id: `auto-${i}-r`,
+          x: o.x + (o.r + 0.65),
+          z: o.z - towardPlayerZ * 0.4,
+          normalX: 0.5,
+          normalZ: towardPlayerZ,
+          type: 'high',
+        });
+      }
+    });
+    return out;
   }
 
   spawnEnemy({
     id,
+    role = 'rifleman', // rifleman | flanker | caller | gunner
     x,
     z,
     y = null,
     ry = 0,
-    hp = 60,
-    range = 48,
-    fireRate = 1.65,
-    damage = 9,
-    accuracy = 0.48,
-    stationary = true,
+    hp = null,
+    range = 56,
+    damage = null,
+    accuracy = null,
     patrolPoints = null,
     alerted = false,
+    isReinforcement = false,
   }) {
-    const mesh = createSoldier('enemy');
+    const visualWho =
+      role === 'caller' ? 'caller' : role === 'flanker' ? 'flanker' : role === 'gunner' ? 'gunner' : 'enemy';
+    const mesh = createTacticalSoldier(visualWho);
     const gy = y !== null ? y : this.heightAt(x, z);
     mesh.position.set(x, gy, z);
     mesh.rotation.y = ry;
     this.worldGroup.add(mesh);
 
     const muzzle = new THREE.Mesh(
-      new THREE.SphereGeometry(0.14, 6, 6),
+      new THREE.SphereGeometry(0.13, 6, 6),
       new THREE.MeshBasicMaterial({ color: 0xffa838, transparent: true, opacity: 0 })
     );
-    muzzle.position.set(0.08, 1.18, 1.0);
-    mesh.add(muzzle);
+    mesh.userData.muzzlePoint.add(muzzle);
 
-    // Subtle HP bar floating above wounded enemy
-    const barBg = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.62, 0.08),
-      new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
-    );
-    const barFill = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.58, 0.05),
-      new THREE.MeshBasicMaterial({ color: 0xe2563a, side: THREE.DoubleSide })
-    );
-    barFill.position.z = 0.005;
-    barBg.add(barFill);
-    barBg.position.set(0, 2.18, 0);
-    barBg.visible = false;
-    mesh.add(barBg);
+    const roleHp = hp ?? (role === 'gunner' ? 105 : role === 'caller' ? 75 : role === 'flanker' ? 58 : 65);
+    const roleDmg = damage ?? (role === 'gunner' ? 8 : 10);
+    const roleAcc = accuracy ?? (role === 'gunner' ? 0.25 : 0.42);
 
     const enemy = {
-      id: id || `enemy-${this.enemies.length + 1}`,
+      id: id || `${role}-${this.enemies.length + 1}`,
+      role,
+      isReinforcement,
       mesh,
       muzzle,
-      barBg,
-      barFill,
-      hp,
-      maxHp: hp,
+      hp: roleHp,
+      maxHp: roleHp,
       alive: true,
       alerted,
+      state: alerted ? 'seekCover' : patrolPoints && patrolPoints.length > 1 ? 'patrol' : 'guard',
+      stateTimer: 1.5 + Math.random() * 1.5,
+      coverNode: null,
+      moveTarget: null,
+      peekSide: Math.random() > 0.5 ? 1 : -1,
+      crouchFactor: 0,
+      suppression: 0,
+      ammo: role === 'gunner' ? 24 : 10,
+      maxAmmo: role === 'gunner' ? 24 : 10,
+      burstLeft: 0,
+      burstCooldown: 0,
+      fireCooldown: 0.7 + Math.random() * 1.0,
+      muzzleTimer: 0,
+      radioTimer: 0,
+      radioDuration: 8.0,
       range,
-      fireRate,
-      damage,
-      accuracy,
-      stationary,
+      damage: roleDmg,
+      accuracy: roleAcc,
       patrolPoints,
       patrolIdx: 0,
-      cooldown: 0.6 + Math.random() * fireRate,
-      muzzleTimer: 0,
-      hitFlashTimer: 0,
-      baseX: x,
-      baseY: gy,
-      baseZ: z,
-      baseRy: ry,
-      walkCycle: 0,
-      awareness: alerted ? 1 : 0, // Used by Chapter 3 stealth
+      walkCycle: Math.random() * 6,
+      barkText: '',
+      barkTimer: 0,
+      spotted: false,
+      awareness: alerted ? 1 : 0,
     };
+
     this.enemies.push(enemy);
     return enemy;
+  }
+
+  _say(enemy, text, duration = 2.0) {
+    enemy.barkText = text;
+    enemy.barkTimer = duration;
+  }
+
+  _releaseCover(enemy) {
+    if (enemy.coverNode && enemy.coverNode.occupant === enemy.id) {
+      enemy.coverNode.occupant = null;
+    }
+    enemy.coverNode = null;
+  }
+
+  _pickBestCover(enemy, playerPos, preferFlank = false) {
+    let best = null;
+    let bestScore = -Infinity;
+    const ex = enemy.mesh.position.x;
+    const ez = enemy.mesh.position.z;
+
+    for (const node of this.coverNodes) {
+      if (node.occupant && node.occupant !== enemy.id) continue;
+      const distFromSelf = Math.hypot(node.x - ex, node.z - ez);
+      const distToPlayer = Math.hypot(node.x - playerPos.x, node.z - playerPos.z);
+      if (distToPlayer < 6 || distToPlayer > 52) continue;
+
+      let score = -distFromSelf * 0.45;
+      // Prefer elevated ground (high ridge advantage!)
+      score += (node.y - this.heightAt(playerPos.x, playerPos.z)) * 1.4;
+      // Ideal tactical engagement band
+      score -= Math.abs(distToPlayer - (preferFlank ? 16 : 24)) * 0.35;
+      // Flankers prefer lateral offset from center line
+      if (preferFlank) {
+        score += Math.abs(node.x - playerPos.x) * 0.65;
+      }
+      // Slight bias against staying in exact same node if suppressed
+      if (enemy.coverNode === node && enemy.suppression > 0.5) score -= 9;
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = node;
+      }
+    }
+    return best;
   }
 
   hasLineOfSight(a, b) {
@@ -103,7 +247,6 @@ export class CombatSystem {
     if (len < 0.5) return true;
     const nx = dx / len;
     const nz = dz / len;
-    // Terrain crest occlusion check
     const steps = Math.min(18, Math.max(4, Math.floor(len / 4)));
     for (let s = 1; s < steps; s++) {
       const t = s / steps;
@@ -112,7 +255,6 @@ export class CombatSystem {
       const sy = a.y + (b.y - a.y) * t;
       if (this.heightAt(sx, sz) > sy + 0.35) return false;
     }
-    // Obstacle occlusion check
     for (let i = 0; i < this.obstacles.length; i++) {
       const o = this.obstacles[i];
       if (!o.blocksLOS) continue;
@@ -123,28 +265,10 @@ export class CombatSystem {
       const perpSq = ox * ox + oz * oz - proj * proj;
       if (perpSq < o.r * o.r) {
         const rayY = a.y + (b.y - a.y) * (proj / len);
-        if (rayY < (o.y || this.heightAt(o.x, o.z)) + (o.h || 1.6)) return false;
+        if (rayY < (o.y ?? this.heightAt(o.x, o.z)) + (o.h || 1.6)) return false;
       }
     }
     return true;
-  }
-
-  spawnTracer(from, to, color = 0xffdd88, duration = 0.085) {
-    const geo = new THREE.BufferGeometry().setFromPoints([from.clone(), to.clone()]);
-    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 });
-    const line = new THREE.Line(geo, mat);
-    this.worldGroup.add(line);
-    this.tracers.push({ line, age: 0, duration });
-  }
-
-  spawnSpark(pos, color = 0xffb85c) {
-    const mesh = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.12, 0),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 })
-    );
-    mesh.position.copy(pos);
-    this.worldGroup.add(mesh);
-    this.sparks.push({ mesh, age: 0, duration: 0.22 });
   }
 
   spawnExplosion(x, y, z) {
@@ -153,78 +277,183 @@ export class CombatSystem {
     exp.position.set(x, y, z);
     this.worldGroup.add(exp);
     this.explosions.push(exp);
-    this.audio.play('explosion');
   }
 
-  /* Resolve player hitscan shot against alive enemies and return hit info. */
-  handlePlayerShot(origin, direction, muzzlePos, maxDist = 115, damage = 28) {
-    // Find closest enemy capsule hit along ray
-    let bestEnemy = null;
-    let bestT = maxDist;
-    let hitPoint = origin.clone().addScaledVector(direction, maxDist);
-
-    // Check terrain intersection approximation
-    for (let d = 2; d < maxDist; d += 1.5) {
-      const px = origin.x + direction.x * d;
-      const py = origin.y + direction.y * d;
-      const pz = origin.z + direction.z * d;
-      if (py <= this.heightAt(px, pz)) {
-        bestT = d;
-        hitPoint.set(px, py, pz);
-        break;
-      }
-    }
-
-    for (let i = 0; i < this.enemies.length; i++) {
-      const e = this.enemies[i];
-      if (!e.alive) continue;
-      const center = this._v.set(e.mesh.position.x, e.mesh.position.y + 1.0, e.mesh.position.z);
-      const toC = this._v2.subVectors(center, origin);
-      const proj = toC.dot(direction);
-      if (proj < 1.0 || proj > bestT) continue;
-      const closest = this._v3.copy(origin).addScaledVector(direction, proj);
-      const horizDist = Math.hypot(closest.x - center.x, closest.z - center.z);
-      const vertDist = Math.abs(closest.y - center.y);
-      if (horizDist <= 0.62 && vertDist <= 1.05) {
-        bestT = proj;
-        bestEnemy = e;
-        hitPoint = closest.clone();
-      }
-    }
-
-    this.spawnTracer(muzzlePos, hitPoint, 0xffe099, 0.08);
-    this.spawnSpark(hitPoint, bestEnemy ? 0xff6b44 : 0xd9cbb8);
-
-    if (bestEnemy) {
-      bestEnemy.hp -= damage;
-      bestEnemy.alerted = true;
-      bestEnemy.awareness = 1;
-      bestEnemy.hitFlashTimer = 0.14;
-      bestEnemy.barBg.visible = true;
-      const ratio = Math.max(0, bestEnemy.hp / bestEnemy.maxHp);
-      bestEnemy.barFill.scale.x = Math.max(0.01, ratio);
-      bestEnemy.barFill.position.x = -0.29 * (1 - ratio);
-
-      if (bestEnemy.hp <= 0) {
-        bestEnemy.alive = false;
-        bestEnemy.barBg.visible = false;
-        bestEnemy.muzzle.material.opacity = 0;
-        bestEnemy.mesh.rotation.x = Math.PI / 2;
-        bestEnemy.mesh.position.y = this.heightAt(bestEnemy.mesh.position.x, bestEnemy.mesh.position.z) + 0.18;
-      }
-      return { hitEnemy: true, killed: !bestEnemy.alive, enemy: bestEnemy, point: hitPoint };
-    }
-
-    return { hitEnemy: false, killed: false, enemy: null, point: hitPoint };
+  spawnFlare(pos) {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xff3b2f })
+    );
+    mesh.position.set(pos.x, pos.y + 1.8, pos.z);
+    this.worldGroup.add(mesh);
+    const light = new THREE.PointLight(0xff4422, 4, 24);
+    mesh.add(light);
+    this.flares.push({ mesh, age: 0, vy: 13.5, maxAge: 5.5 });
+    this.audio.play('flare');
   }
 
-  alertInRadius(pos, radius = 32) {
+  applyExplosionDamage(center, radius, maxDamage, player) {
+    this.spawnExplosion(center.x, center.y, center.z);
+
+    // Damage enemies + launch physics ragdolls!
     for (const e of this.enemies) {
       if (!e.alive) continue;
+      const ex = e.mesh.position.x;
+      const ey = e.mesh.position.y + 0.9;
+      const ez = e.mesh.position.z;
+      const d = Math.hypot(ex - center.x, ey - center.y, ez - center.z);
+      if (d <= radius) {
+        const falloff = 1 - d / radius;
+        const dir = new THREE.Vector3(ex - center.x, 0.7, ez - center.z).normalize();
+        this.damageEnemy(e, maxDamage * falloff, falloff > 0.65 ? 'head' : 'torso', new THREE.Vector3(ex, ey, ez), dir, true);
+      } else if (d <= radius * 2.2) {
+        e.suppression = 1;
+        this._say(e, 'TAKE COVER!', 1.8);
+      }
+    }
+
+    // Damage destructible crates
+    if (this.physics?.crates) {
+      for (const cr of this.physics.crates) {
+        if (!cr.alive) continue;
+        const d = Math.hypot(cr.x - center.x, cr.y - center.y, cr.z - center.z);
+        if (d <= radius * 0.95) {
+          const dir = new THREE.Vector3(cr.x - center.x, 0.5, cr.z - center.z).normalize();
+          this.physics.damageCrate(cr, 120, new THREE.Vector3(cr.x, cr.y + 0.4, cr.z), dir);
+        }
+      }
+    }
+
+    // Damage & knock back player
+    const pd = player.position.distanceTo(center);
+    if (pd <= radius && !player.dead) {
+      const f = 1 - pd / radius;
+      player.damage(Math.round(58 * f), 0.75 * f);
+      const push = player.position.clone().sub(center).setY(0).normalize().multiplyScalar(11 * f);
+      player.applyKnockback(push);
+    } else if (pd <= radius * 2.1) {
+      player.addShake(0.35 * (1 - pd / (radius * 2.1)));
+    }
+  }
+
+  damageEnemy(enemy, amount, zone = 'torso', hitPoint = null, shotDir = new THREE.Vector3(0, 0, -1), isBlast = false) {
+    if (!enemy.alive) return false;
+    enemy.hp -= amount;
+    enemy.alerted = true;
+    enemy.awareness = 1;
+    enemy.suppression = Math.min(1, enemy.suppression + 0.45);
+    enemy.mesh.userData.triggerFlinch(zone === 'head' ? 1.2 : 0.7);
+    this.blackboard.squadAlerted = true;
+
+    if (enemy.hp <= 0) {
+      const wasCalling = enemy.state === 'callingBackup';
+      enemy.alive = false;
+      enemy.state = 'dead';
+      enemy.muzzle.material.opacity = 0;
+      this._releaseCover(enemy);
+
+      if (wasCalling) {
+        this.blackboard.reinforcementActiveId = null;
+        this.blackboard.reinforcementCooldown = 14;
+        if (this.onReinforcementEvent) this.onReinforcementEvent('cancelled', { enemy });
+      }
+
+      // Hide standing rig and swap to physics ragdoll + optional helmet pop!
+      enemy.mesh.visible = false;
+      if (this.physics) {
+        const power = isBlast ? 12.5 : zone === 'head' ? 7.5 : 5.2;
+        const imp = shotDir.clone().multiplyScalar(power);
+        this.physics.spawnRagdoll(
+          enemy.mesh.position,
+          enemy.mesh.rotation.y,
+          imp,
+          zone === 'head',
+          true
+        );
+        if (zone === 'head' || isBlast) {
+          this.physics.spawnHelmetPop(
+            new THREE.Vector3(enemy.mesh.position.x, enemy.mesh.position.y + 1.65, enemy.mesh.position.z),
+            shotDir,
+            enemy.mesh.userData.helmetColor || 0x867e67
+          );
+        }
+      }
+      return true;
+    }
+
+    // Hurt enemies try to relocate or duck behind cover!
+    if (enemy.state !== 'callingBackup' && enemy.hp < enemy.maxHp * 0.45) {
+      enemy.state = 'seekCover';
+      this._say(enemy, 'MOVING!', 1.5);
+    }
+    return false;
+  }
+
+  /* Player fires a physical ballistic round */
+  handlePlayerShot(origin, direction, muzzlePos) {
+    this.ballistics.fire({
+      origin,
+      visualOrigin: muzzlePos,
+      direction,
+      speed: 225,
+      damage: 28,
+      gravityScale: 0.38,
+      owner: 'player',
+      color: 0xffe296,
+      maxDist: 145,
+    });
+    this.alertInRadius(origin, 38, origin);
+    return { fired: true };
+  }
+
+  alertInRadius(pos, radius = 36, playerPos = pos) {
+    this.blackboard.lastKnownPlayerPos = playerPos.clone();
+    let alertedAny = false;
+    for (const e of this.enemies) {
+      if (!e.alive || e.alerted) continue;
       if (e.mesh.position.distanceTo(pos) <= radius) {
         e.alerted = true;
         e.awareness = 1;
+        e.state = 'seekCover';
+        this._say(e, 'CONTACT!', 1.9);
+        alertedAny = true;
       }
+    }
+    if (alertedAny) this.blackboard.squadAlerted = true;
+  }
+
+  alertAll(playerPos) {
+    this.blackboard.squadAlerted = true;
+    this.blackboard.lastKnownPlayerPos = playerPos.clone();
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      e.alerted = true;
+      e.awareness = 1;
+      if (e.state === 'patrol' || e.state === 'guard') {
+        e.state = 'seekCover';
+        this._say(e, 'CONTACT!', 1.8);
+      }
+    }
+  }
+
+  _spawnReinforcementWave(callerPos) {
+    if (this.reinforcementSpawns.length === 0) return;
+    this.blackboard.reinforcementWavesUsed += 1;
+    const count = Math.min(3, this.reinforcementSpawns.length);
+    for (let i = 0; i < count; i++) {
+      const sp = this.reinforcementSpawns[i];
+      const e = this.spawnEnemy({
+        role: i === 0 ? 'flanker' : 'rifleman',
+        x: sp.x + (Math.random() - 0.5) * 2.5,
+        z: sp.z + (Math.random() - 0.5) * 2.5,
+        alerted: true,
+        isReinforcement: true,
+      });
+      e.state = 'seekCover';
+      this._say(e, 'BACKUP HERE!', 2.2);
+    }
+    if (this.onReinforcementEvent) {
+      this.onReinforcementEvent('arrived', { count, wave: this.blackboard.reinforcementWavesUsed, callerPos });
     }
   }
 
@@ -238,8 +467,82 @@ export class CombatSystem {
     return this.enemies.length;
   }
 
+  _stepMoveToward(e, tx, tz, speed, dt) {
+    const dx = tx - e.mesh.position.x;
+    const dz = tz - e.mesh.position.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.35) return true;
+    e.mesh.position.x += (dx / d) * speed * dt;
+    e.mesh.position.z += (dz / d) * speed * dt;
+    e.mesh.position.y = this.heightAt(e.mesh.position.x, e.mesh.position.z);
+    e.mesh.rotation.y = Math.atan2(dx, dz);
+    return false;
+  }
+
+  _fireEnemyRound(e, pPos) {
+    e.ammo -= 1;
+    e.muzzleTimer = 0.075;
+    e.mesh.userData.muzzlePoint.getWorldPosition(this._v2);
+    const spread = e.role === 'gunner' ? 0.085 : 0.068;
+    const dir = pPos
+      .clone()
+      .sub(this._v2)
+      .normalize();
+    dir.x += (Math.random() - 0.5) * spread;
+    dir.y += (Math.random() - 0.5) * spread * 0.7;
+    dir.z += (Math.random() - 0.5) * spread;
+    dir.normalize();
+
+    this.ballistics.fire({
+      origin: this._v2.clone(),
+      visualOrigin: this._v2.clone(),
+      direction: dir,
+      speed: 145,
+      damage: e.damage,
+      gravityScale: 0.3,
+      owner: 'enemy',
+      color: 0xff8552,
+      maxDist: 105,
+    });
+    this.audio.play('enemyShot');
+  }
+
   update(dt, player, camera, { allowEnemyFire = true } = {}) {
     const pPos = player.getCenterWorldPos(this._v);
+    const threats = this.physics ? this.physics.getActiveGrenadeThreats() : [];
+
+    // Update ballistics projectiles + hit resolution
+    if (this.ballistics) {
+      this.ballistics.update(dt, {
+        player,
+        enemies: this.enemies,
+        onEnemyHit: (enemy, dmg, zone, hitPoint, shotDir) => {
+          this.damageEnemy(enemy, dmg, zone, hitPoint, shotDir, false);
+          player.triggerHitMarker(zone === 'head');
+        },
+        onPlayerHit: (dmg) => {
+          player.damage(dmg, 0.22);
+        },
+        onNearPlayerMiss: () => {
+          player.addSuppression(0.42);
+        },
+        onNearEnemyMiss: (enemy) => {
+          enemy.suppression = Math.min(1, enemy.suppression + 0.36);
+          enemy.alerted = true;
+          this.blackboard.squadAlerted = true;
+          this.blackboard.lastKnownPlayerPos = player.position.clone();
+          if (enemy.state === 'peek') {
+            enemy.state = 'inCover';
+            enemy.stateTimer = 1.4;
+          }
+        },
+      });
+    }
+
+    this.blackboard.reinforcementCooldown = Math.max(0, this.blackboard.reinforcementCooldown - dt);
+    this.blackboard.grenadeThrowCooldown = Math.max(0, this.blackboard.grenadeThrowCooldown - dt);
+
+    const aliveEnemies = this.enemies.filter((e) => e.alive);
 
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
@@ -249,104 +552,204 @@ export class CombatSystem {
         e.muzzleTimer -= dt;
         e.muzzle.material.opacity = e.muzzleTimer > 0 ? 0.95 : 0;
       }
-      if (e.hitFlashTimer > 0) {
-        e.hitFlashTimer -= dt;
-        e.mesh.scale.setScalar(e.hitFlashTimer > 0 ? 1.05 : 1.0);
-      }
-      if (e.barBg.visible && camera) {
-        e.barBg.lookAt(camera.position);
-      }
+      if (e.barkTimer > 0) e.barkTimer -= dt;
+      e.suppression = Math.max(0, e.suppression - dt * 0.28);
 
       const ex = e.mesh.position.x;
       const ez = e.mesh.position.z;
       const ey = e.mesh.position.y + 1.45;
-      const dist = Math.hypot(pPos.x - ex, pPos.z - ez);
+      const distToPlayer = Math.hypot(pPos.x - ex, pPos.z - ez);
+      const eEye = new THREE.Vector3(ex, ey, ez);
+      const los = !player.dead && distToPlayer <= e.range && this.hasLineOfSight(eEye, pPos);
 
-      if (!player.dead && dist <= e.range) {
-        const eEye = new THREE.Vector3(ex, ey, ez);
-        const los = this.hasLineOfSight(eEye, pPos);
-        if (los && !e.alerted && dist < e.range * 0.72) {
-          e.alerted = true;
-          e.awareness = 1;
+      if (los) {
+        this.blackboard.lastKnownPlayerPos = pPos.clone();
+        if (!e.alerted && distToPlayer < e.range * 0.78 && allowEnemyFire) {
+          this.alertAll(pPos);
         }
+      }
 
-        if (e.alerted) {
-          const targetYaw = Math.atan2(pPos.x - ex, pPos.z - ez);
-          e.mesh.rotation.y = targetYaw;
+      // Check incoming player grenade threat -> evade & sprint!
+      let dangerGrenade = null;
+      for (const th of threats) {
+        if (th.owner === 'player' && Math.hypot(th.x - ex, th.z - ez) < 7.8) {
+          dangerGrenade = th;
+          break;
+        }
+      }
+      if (dangerGrenade && e.state !== 'evadeGrenade') {
+        this._releaseCover(e);
+        e.state = 'evadeGrenade';
+        e.stateTimer = 1.6;
+        const awayX = ex - dangerGrenade.x;
+        const awayZ = ez - dangerGrenade.z;
+        const ad = Math.hypot(awayX, awayZ) || 1;
+        e.moveTarget = { x: ex + (awayX / ad) * 9.5, z: ez + (awayZ / ad) * 9.5 };
+        this._say(e, 'GRENADE!', 2.0);
+      }
 
-          if (allowEnemyFire && los && !player.dead) {
-            e.cooldown -= dt;
-            if (e.cooldown <= 0) {
-              e.cooldown = e.fireRate * (0.75 + Math.random() * 0.5);
-              e.muzzleTimer = 0.08;
-              const muzzlePos = new THREE.Vector3();
-              e.muzzle.getWorldPosition(muzzlePos);
-              const spread = player.crouching ? 0.55 : 0.3;
-              const end = new THREE.Vector3(
-                pPos.x + (Math.random() - 0.5) * spread * 2.4,
-                pPos.y + (Math.random() - 0.5) * 0.9,
-                pPos.z + (Math.random() - 0.5) * spread * 2.4
-              );
-              this.spawnTracer(muzzlePos, end, 0xff8c5a, 0.11);
-              this.audio.play('enemyShot');
+      let pose = 'idle';
+      let targetCrouch = 0;
 
-              const hitChance = e.accuracy * (player.crouching ? 0.6 : 1) * (player.sprinting ? 0.72 : 1);
-              if (Math.random() < hitChance) {
-                player.damage(e.damage, 0.16);
-              }
+      // State Machine
+      switch (e.state) {
+        case 'guard': {
+          pose = e.role === 'gunner' ? 'crouchAim' : 'idle';
+          targetCrouch = e.role === 'gunner' ? 1 : 0;
+          break;
+        }
+        case 'patrol': {
+          pose = 'walk';
+          if (e.patrolPoints && e.patrolPoints.length > 1) {
+            const pt = e.patrolPoints[e.patrolIdx];
+            if (this._stepMoveToward(e, pt.x, pt.z, 1.9, dt)) {
+              e.patrolIdx = (e.patrolIdx + 1) % e.patrolPoints.length;
+            }
+            e.walkCycle += dt;
+          }
+          break;
+        }
+        case 'evadeGrenade': {
+          pose = 'sprint';
+          e.walkCycle += dt * 1.4;
+          e.stateTimer -= dt;
+          if (e.moveTarget) {
+            this._stepMoveToward(e, e.moveTarget.x, e.moveTarget.z, 6.2, dt);
+          }
+          if (e.stateTimer <= 0) e.state = 'seekCover';
+          break;
+        }
+        case 'seekCover': {
+          pose = 'sprint';
+          e.walkCycle += dt * 1.3;
+          if (!e.coverNode) {
+            const node = this._pickBestCover(
+              e,
+              this.blackboard.lastKnownPlayerPos || pPos,
+              e.role === 'flanker'
+            );
+            if (node) {
+              node.occupant = e.id;
+              e.coverNode = node;
             }
           }
+          if (e.coverNode) {
+            const arrived = this._stepMoveToward(e, e.coverNode.x, e.coverNode.z, e.role === 'flanker' ? 5.6 : 4.8, dt);
+            if (arrived) {
+              e.state = 'inCover';
+              e.stateTimer = 0.7 + Math.random() * 0.9;
+            }
+          } else {
+            // No cover node free: crouch-strafe & fight
+            e.state = 'peek';
+            e.stateTimer = 1.6;
+          }
+          break;
         }
-      }
+        case 'inCover': {
+          pose = e.ammo <= 0 ? 'reload' : 'crouch';
+          targetCrouch = 1;
+          e.stateTimer -= dt;
+          e.mesh.rotation.y = Math.atan2(
+            (this.blackboard.lastKnownPlayerPos?.x ?? pPos.x) - ex,
+            (this.blackboard.lastKnownPlayerPos?.z ?? pPos.z) - ez
+          );
 
-      // Simple patrol when unaware
-      if (!e.alerted && e.patrolPoints && e.patrolPoints.length > 1) {
-        const pt = e.patrolPoints[e.patrolIdx];
-        const dx = pt.x - ex;
-        const dz = pt.z - ez;
-        const d = Math.hypot(dx, dz);
-        if (d < 0.6) {
-          e.patrolIdx = (e.patrolIdx + 1) % e.patrolPoints.length;
-        } else {
-          const spd = 1.8;
-          e.mesh.position.x += (dx / d) * spd * dt;
-          e.mesh.position.z += (dz / d) * spd * dt;
-          e.mesh.position.y = this.heightAt(e.mesh.position.x, e.mesh.position.z);
-          e.mesh.rotation.y = Math.atan2(dx, dz);
+          // Radio Caller initiates reinforcement call from cover!
+          if (
+            allowEnemyFire &&
+            e.role === 'caller' &&
+            this.reinforcementSpawns.length > 0 &&
+            this.blackboard.reinforcementActiveId === null &&
+            this.blackboard.reinforcementCooldown <= 0 &&
+            this.blackboard.reinforcementWavesUsed < this.blackboard.maxReinforcementWaves &&
+            (aliveEnemies.length <= 4 || e.hp < e.maxHp)
+          ) {
+            e.state = 'callingBackup';
+            e.radioTimer = e.radioDuration;
+            this.blackboard.reinforcementActiveId = e.id;
+            this._say(e, 'CALLING BACKUP!', 3.0);
+            this.audio.play('radioCall');
+            this.spawnFlare(e.mesh.position);
+            if (this.onReinforcementEvent) this.onReinforcementEvent('calling', { enemy: e });
+            break;
+          }
+
+          if (e.stateTimer <= 0 && e.suppression < 0.72) {
+            if (e.ammo <= 0) e.ammo = e.maxAmmo;
+            e.state = 'peek';
+            e.stateTimer = e.role === 'gunner' ? 2.6 : 1.7 + Math.random() * 0.8;
+            e.burstLeft = e.role === 'gunner' ? 5 : 2 + Math.floor(Math.random() * 2);
+            e.burstCooldown = 0.25;
+            e.peekSide = Math.random() > 0.5 ? 1 : -1;
+          } else if (distToPlayer < 9.5 && e.role !== 'gunner') {
+            this._releaseCover(e);
+            e.state = 'seekCover';
+          }
+          break;
+        }
+        case 'callingBackup': {
+          pose = 'radio';
+          targetCrouch = 1;
+          e.radioTimer -= dt;
           e.walkCycle += dt;
-          e.mesh.userData.walk(e.walkCycle);
+          e.mesh.rotation.y = Math.atan2(pPos.x - ex, pPos.z - ez);
+          if (e.radioTimer <= 0) {
+            this.blackboard.reinforcementActiveId = null;
+            this.blackboard.reinforcementCooldown = 16;
+            e.state = 'inCover';
+            e.stateTimer = 1.0;
+            this._spawnReinforcementWave(e.mesh.position);
+          }
+          break;
         }
-      } else {
-        e.mesh.userData.walk(0);
-      }
-    }
+        case 'peek': {
+          const isLow = e.coverNode?.type === 'low';
+          pose = isLow ? 'crouchAim' : e.peekSide < 0 ? 'peekLeft' : 'peekRight';
+          targetCrouch = isLow ? 0.55 : 0.1;
+          e.stateTimer -= dt;
+          const aimTarget = this.blackboard.lastKnownPlayerPos || pPos;
+          e.mesh.rotation.y = Math.atan2(aimTarget.x - ex, aimTarget.z - ez);
 
-    // Update tracers
-    for (let i = this.tracers.length - 1; i >= 0; i--) {
-      const tr = this.tracers[i];
-      tr.age += dt;
-      tr.line.material.opacity = Math.max(0, 1 - tr.age / tr.duration);
-      if (tr.age >= tr.duration) {
-        this.worldGroup.remove(tr.line);
-        tr.line.geometry.dispose();
-        tr.line.material.dispose();
-        this.tracers.splice(i, 1);
-      }
-    }
+          if (allowEnemyFire && !player.dead && (los || this.blackboard.lastKnownPlayerPos)) {
+            e.burstCooldown -= dt;
+            if (e.burstLeft > 0 && e.burstCooldown <= 0 && e.ammo > 0) {
+              e.burstLeft -= 1;
+              e.burstCooldown = e.role === 'gunner' ? 0.18 : 0.24;
+              this._fireEnemyRound(e, los ? pPos : this.blackboard.lastKnownPlayerPos);
+            }
+            // Occasional tactical enemy grenade flush if player holds position!
+            if (
+              !e.isReinforcement &&
+              e.role !== 'caller' &&
+              this.blackboard.grenadeThrowCooldown <= 0 &&
+              distToPlayer > 11 &&
+              distToPlayer < 26 &&
+              this.physics
+            ) {
+              this.blackboard.grenadeThrowCooldown = 14 + Math.random() * 6;
+              this._say(e, 'FRAG OUT!', 2.0);
+              const start = new THREE.Vector3(ex, e.mesh.position.y + 1.55, ez);
+              const toP = new THREE.Vector3(pPos.x - ex, 0, pPos.z - ez);
+              const vel = toP.multiplyScalar(0.55).add(new THREE.Vector3(0, 7.2, 0));
+              this.physics.spawnGrenade({ origin: start, velocity: vel, fuse: 2.9, owner: 'enemy' });
+            }
+          }
 
-    // Update sparks
-    for (let i = this.sparks.length - 1; i >= 0; i--) {
-      const sp = this.sparks[i];
-      sp.age += dt;
-      const k = 1 + sp.age * 4;
-      sp.mesh.scale.setScalar(k);
-      sp.mesh.material.opacity = Math.max(0, 1 - sp.age / sp.duration);
-      if (sp.age >= sp.duration) {
-        this.worldGroup.remove(sp.mesh);
-        sp.mesh.geometry.dispose();
-        sp.mesh.material.dispose();
-        this.sparks.splice(i, 1);
+          if (e.stateTimer <= 0 || e.ammo <= 0 || e.suppression > 0.78) {
+            if (e.suppression > 0.78) this._say(e, 'PINNED!', 1.4);
+            e.state = Math.random() < 0.34 || e.role === 'flanker' ? 'seekCover' : 'inCover';
+            if (e.state === 'seekCover') this._releaseCover(e);
+            e.stateTimer = 1.1 + Math.random() * 1.1;
+          }
+          break;
+        }
+        default:
+          break;
       }
+
+      e.crouchFactor += (targetCrouch - e.crouchFactor) * Math.min(1, dt * 8);
+      e.mesh.userData.setPose(pose, e.walkCycle + performance.now() * 0.001, dt);
     }
 
     // Update explosions
@@ -359,40 +762,153 @@ export class CombatSystem {
         this.explosions.splice(i, 1);
       }
     }
+
+    // Update signal flares
+    for (let i = this.flares.length - 1; i >= 0; i--) {
+      const fl = this.flares[i];
+      fl.age += dt;
+      fl.vy -= 3.2 * dt;
+      fl.mesh.position.y += Math.max(-2.5, fl.vy) * dt;
+      fl.mesh.scale.setScalar(0.9 + Math.sin(fl.age * 22) * 0.25);
+      if (fl.age >= fl.maxAge) {
+        this.worldGroup.remove(fl.mesh);
+        disposeObject(fl.mesh);
+        this.flares.splice(i, 1);
+      }
+    }
+
+    this._renderWorldTags(camera);
+  }
+
+  updateEffectsOnly(dt) {
+    for (let i = this.explosions.length - 1; i >= 0; i--) {
+      const exp = this.explosions[i];
+      exp.userData.update(dt);
+      if (exp.userData.done) {
+        this.worldGroup.remove(exp);
+        disposeObject(exp);
+        this.explosions.splice(i, 1);
+      }
+    }
+    for (let i = this.flares.length - 1; i >= 0; i--) {
+      const fl = this.flares[i];
+      fl.age += dt;
+      fl.vy -= 3.2 * dt;
+      fl.mesh.position.y += Math.max(-2.5, fl.vy) * dt;
+      fl.mesh.scale.setScalar(0.9 + Math.sin(fl.age * 22) * 0.25);
+      if (fl.age >= fl.maxAge) {
+        this.worldGroup.remove(fl.mesh);
+        disposeObject(fl.mesh);
+        this.flares.splice(i, 1);
+      }
+    }
+  }
+
+  _renderWorldTags(camera) {
+    if (!this.tagsContainer || !camera) return;
+    let html = '';
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const showRadio = e.state === 'callingBackup';
+      const showBark = e.barkTimer > 0 && e.barkText;
+      const showHp = e.hp < e.maxHp;
+      const showCallerIcon = e.role === 'caller' && e.alerted;
+      if (!showRadio && !showBark && !showHp && !showCallerIcon) continue;
+
+      this._proj.set(e.mesh.position.x, e.mesh.position.y + 2.25 - e.crouchFactor * 0.35, e.mesh.position.z);
+      this._proj.project(camera);
+      if (this._proj.z > 1 || this._proj.z < -1) continue;
+      const sx = (this._proj.x * 0.5 + 0.5) * w;
+      const sy = (-this._proj.y * 0.5 + 0.5) * h;
+      if (sx < -60 || sx > w + 60 || sy < -40 || sy > h + 40) continue;
+
+      const hpPct = Math.max(0, Math.min(100, (e.hp / e.maxHp) * 100));
+      html += `<div class="ai-tag" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px">`;
+      if (showRadio) {
+        const leftSec = Math.max(0, e.radioTimer).toFixed(1);
+        const pct = Math.max(0, Math.min(100, (1 - e.radioTimer / e.radioDuration) * 100));
+        html += `<div class="ai-radio-badge">RADIO BACKUP ${leftSec}s<div class="ai-radio-bar"><span style="width:${pct}%"></span></div></div>`;
+      } else if (showCallerIcon) {
+        html += `<div class="ai-caller-icon">RADIO</div>`;
+      }
+      if (showBark) html += `<div class="ai-bark">${e.barkText}</div>`;
+      if (showHp) html += `<div class="ai-hp"><span style="width:${hpPct}%"></span></div>`;
+      html += `</div>`;
+    }
+    this.tagsContainer.innerHTML = html;
   }
 
   getSnapshot() {
-    return this.enemies.map((e) => ({
-      id: e.id,
-      hp: e.hp,
-      alive: e.alive,
-      alerted: e.alerted,
-      awareness: e.awareness,
-      x: e.mesh.position.x,
-      y: e.mesh.position.y,
-      z: e.mesh.position.z,
-      ry: e.mesh.rotation.y,
-    }));
+    return {
+      enemies: this.enemies.map((e) => ({
+        id: e.id,
+        role: e.role,
+        hp: e.hp,
+        alive: e.alive,
+        alerted: e.alerted,
+        state: e.state,
+        x: e.mesh.position.x,
+        y: e.mesh.position.y,
+        z: e.mesh.position.z,
+        ry: e.mesh.rotation.y,
+        isReinforcement: e.isReinforcement,
+      })),
+      blackboard: {
+        ...this.blackboard,
+        lastKnownPlayerPos: null,
+        reinforcementActiveId: null,
+      },
+    };
   }
 
   restoreSnapshot(snap) {
-    if (!Array.isArray(snap)) return;
-    const byId = new Map(snap.map((s) => [s.id, s]));
+    if (!snap) return;
+    const list = Array.isArray(snap) ? snap : snap.enemies || [];
+    const byId = new Map(list.map((s) => [s.id, s]));
+
+    // Remove reinforcement enemies spawned after snapshot
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (!byId.has(e.id)) {
+        this._releaseCover(e);
+        this.worldGroup.remove(e.mesh);
+        disposeObject(e.mesh);
+        this.enemies.splice(i, 1);
+      }
+    }
+
     for (const e of this.enemies) {
       const s = byId.get(e.id);
       if (!s) continue;
+      this._releaseCover(e);
       e.hp = s.hp;
       e.alive = s.alive;
       e.alerted = s.alerted;
-      e.awareness = s.awareness;
+      e.state = s.alive ? (s.state === 'callingBackup' ? 'inCover' : s.state || 'guard') : 'dead';
+      e.mesh.visible = e.alive;
       e.mesh.position.set(s.x, s.y, s.z);
-      e.mesh.rotation.set(e.alive ? 0 : Math.PI / 2, s.ry, 0);
+      e.mesh.rotation.set(0, s.ry, 0);
       e.muzzle.material.opacity = 0;
-      e.barBg.visible = e.alive && e.hp < e.maxHp;
-      const ratio = Math.max(0.01, e.hp / e.maxHp);
-      e.barFill.scale.x = ratio;
-      e.barFill.position.x = -0.29 * (1 - ratio);
+      e.radioTimer = 0;
+      e.suppression = 0;
+      e.barkTimer = 0;
     }
+
+    if (snap.blackboard) {
+      this.blackboard = {
+        ...this.blackboard,
+        ...snap.blackboard,
+        reinforcementActiveId: null,
+      };
+    }
+    if (this.physics) {
+      this.physics.clearDynamic();
+      this.physics.resetCrates();
+    }
+    if (this.ballistics) this.ballistics.clear();
   }
 
   clear() {
@@ -401,22 +917,19 @@ export class CombatSystem {
       disposeObject(e.mesh);
     }
     this.enemies = [];
-    for (const tr of this.tracers) {
-      this.worldGroup.remove(tr.line);
-      tr.line.geometry.dispose();
-      tr.line.material.dispose();
-    }
-    this.tracers = [];
-    for (const sp of this.sparks) {
-      this.worldGroup.remove(sp.mesh);
-      sp.mesh.geometry.dispose();
-      sp.mesh.material.dispose();
-    }
-    this.sparks = [];
+    this.coverNodes = [];
+    this.reinforcementSpawns = [];
     for (const exp of this.explosions) {
       this.worldGroup.remove(exp);
       disposeObject(exp);
     }
     this.explosions = [];
+    for (const fl of this.flares) {
+      this.worldGroup.remove(fl.mesh);
+      disposeObject(fl.mesh);
+    }
+    this.flares = [];
+    if (this.ballistics) this.ballistics.clear();
+    if (this.tagsContainer) this.tagsContainer.innerHTML = '';
   }
 }

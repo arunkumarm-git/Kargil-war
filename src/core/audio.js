@@ -1,6 +1,4 @@
-/* Gesture-safe Web Audio manager wrapping KargilAssets.sound with wind ambience. */
-import { getKargilAssets } from './model-loader.js';
-
+/* Gesture-safe Web Audio synthesizer for COD-style gunfeel, impacts, grenades, radio, and wind. */
 export class AudioSystem {
   constructor() {
     this.ctx = null;
@@ -63,9 +61,7 @@ export class AudioSystem {
     if (!this.ctx || !this.windGain) return;
     const now = this.ctx.currentTime;
     this.windGain.gain.setTargetAtTime(this.muted ? 0 : level, now, 0.35);
-    if (this.windFilter) {
-      this.windFilter.frequency.setTargetAtTime(freq, now, 0.35);
-    }
+    if (this.windFilter) this.windFilter.frequency.setTargetAtTime(freq, now, 0.35);
   }
 
   setMuted(flag) {
@@ -81,7 +77,7 @@ export class AudioSystem {
     return this.setMuted(!this.muted);
   }
 
-  _noise(dur, freq, vol, power = 2.5) {
+  _noise(dur, freq, vol, power = 2.5, filterType = 'lowpass') {
     if (this.muted || !this.ctx) return;
     const count = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
     const buf = this.ctx.createBuffer(1, count, this.ctx.sampleRate);
@@ -90,7 +86,7 @@ export class AudioSystem {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const flt = this.ctx.createBiquadFilter();
-    flt.type = 'lowpass';
+    flt.type = filterType;
     flt.frequency.value = freq;
     const g = this.ctx.createGain();
     g.gain.value = vol;
@@ -98,9 +94,9 @@ export class AudioSystem {
     src.start();
   }
 
-  _tone(f1, f2, dur, vol, type = 'sine') {
+  _tone(f1, f2, dur, vol, type = 'sine', delay = 0) {
     if (this.muted || !this.ctx) return;
-    const t = this.ctx.currentTime;
+    const t = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = type;
@@ -116,45 +112,107 @@ export class AudioSystem {
   play(name) {
     if (this.muted) return;
     this.unlock();
-    const A = getKargilAssets();
     switch (name) {
       case 'shot':
-        this._noise(0.18, 3400, 0.28, 3.0);
-        this._tone(160, 48, 0.08, 0.16, 'triangle');
+        // Crisp 5.56 rifle crack + punch + faint mountain tail
+        this._noise(0.16, 4200, 0.34, 3.2);
+        this._noise(0.32, 1200, 0.14, 2.0, 'bandpass');
+        this._tone(185, 44, 0.09, 0.22, 'triangle');
         break;
       case 'enemyShot':
-        this._noise(0.16, 2300, 0.14, 3.0);
-        this._tone(140, 55, 0.07, 0.08, 'triangle');
+        this._noise(0.15, 2200, 0.16, 3.0);
+        this._tone(135, 50, 0.08, 0.09, 'triangle');
         break;
-      case 'dryFire':
-        this._tone(900, 320, 0.04, 0.08, 'square');
+      case 'bulletWhiz':
+        // Supersonic snap past Arjun's head
+        this._noise(0.075, 5200, 0.18, 2.8, 'highpass');
+        this._tone(2100, 420, 0.09, 0.08, 'sawtooth');
         break;
-      case 'reload':
-        this._tone(420, 520, 0.07, 0.06, 'triangle');
-        setTimeout(() => this._tone(560, 740, 0.08, 0.07, 'triangle'), 280);
+      case 'headshot':
+        // Crisp metallic helmet ping + confirmation tick
+        this._tone(2400, 1450, 0.08, 0.13, 'triangle');
+        this._tone(1100, 1650, 0.06, 0.09, 'sine', 0.02);
         break;
       case 'hit':
-        this._tone(1250, 780, 0.06, 0.1, 'triangle');
+        this._tone(1150, 740, 0.055, 0.1, 'triangle');
+        break;
+      case 'impactRock':
+        this._noise(0.08, 2800, 0.11, 3.0, 'bandpass');
+        this._tone(1450, 620, 0.05, 0.04, 'sine');
+        break;
+      case 'impactWood':
+        this._noise(0.09, 1400, 0.14, 2.6);
+        this._tone(340, 140, 0.07, 0.08, 'square');
+        break;
+      case 'impactMetal':
+        this._tone(1950, 980, 0.11, 0.08, 'triangle');
+        break;
+      case 'impactDirt':
+        this._noise(0.11, 650, 0.12, 2.2);
+        break;
+      case 'crateBreak':
+        this._noise(0.26, 1600, 0.24, 1.8);
+        this._tone(260, 78, 0.14, 0.16, 'sawtooth');
+        break;
+      case 'dryFire':
+        this._tone(920, 320, 0.04, 0.08, 'square');
+        break;
+      case 'reload':
+        this._tone(440, 520, 0.06, 0.06, 'triangle');
+        this._tone(580, 760, 0.08, 0.07, 'triangle', 0.26);
+        break;
+      case 'shell':
+        this._tone(3800, 2900, 0.03, 0.025, 'sine');
+        break;
+      case 'vault':
+        this._noise(0.14, 520, 0.16, 2.0);
+        this._tone(140, 60, 0.1, 0.1, 'sine');
+        break;
+      case 'grenadePin':
+        this._tone(1800, 2600, 0.05, 0.08, 'triangle');
+        break;
+      case 'grenadeBounce':
+        this._tone(950, 520, 0.045, 0.09, 'triangle');
+        break;
+      case 'grenadeBoom':
+        this._noise(1.5, 420, 0.58, 1.8);
+        this._noise(0.65, 2200, 0.28, 2.4, 'bandpass');
+        this._tone(100, 24, 0.72, 0.36, 'sawtooth');
+        this._tone(3800, 3400, 0.32, 0.035, 'sine', 0.08); // Subtle ear ring
+        break;
+      case 'radioCall':
+        this._noise(0.26, 2600, 0.12, 2.0, 'bandpass');
+        this._tone(960, 960, 0.09, 0.06, 'square');
+        this._tone(1280, 1280, 0.09, 0.05, 'square', 0.13);
+        break;
+      case 'flare':
+        this._noise(0.95, 3200, 0.14, 1.2, 'bandpass');
+        this._tone(550, 1750, 0.75, 0.07, 'sine');
+        break;
+      case 'spotTick':
+        this._tone(900, 1180, 0.06, 0.06, 'sine');
+        break;
+      case 'spotLock':
+        this._tone(740, 740, 0.08, 0.08, 'triangle');
+        this._tone(1108, 1108, 0.14, 0.09, 'triangle', 0.08);
         break;
       case 'hurt':
         this._noise(0.22, 650, 0.24, 2.2);
         this._tone(120, 52, 0.18, 0.16, 'sine');
         break;
       case 'step':
-        this._noise(0.07, 780, 0.08, 2.5);
+        this._noise(0.065, 780, 0.07, 2.5);
         break;
       case 'checkpoint':
         this._tone(523, 523, 0.14, 0.09, 'sine');
-        setTimeout(() => this._tone(659, 659, 0.18, 0.09, 'sine'), 110);
+        this._tone(659, 659, 0.18, 0.09, 'sine', 0.11);
         break;
       case 'uiClick':
         this._tone(620, 420, 0.045, 0.05, 'sine');
         break;
       case 'radio':
-        if (A?.sound?.radio && this.ctx) {
-          this._noise(0.22, 2400, 0.09, 2.0);
-          this._tone(880, 880, 0.08, 0.05, 'sine');
-        }
+        this._noise(0.22, 2400, 0.09, 2.0, 'bandpass');
+        this._tone(880, 880, 0.08, 0.05, 'sine');
         break;
       case 'explosion':
         this._noise(1.3, 460, 0.45, 2.0);

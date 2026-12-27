@@ -1,11 +1,32 @@
-/* Mountain graphics for the Kargil game. Extracted from scene.html.
-   Exports KargilGraphics (and assigns window.KargilGraphics). */
+/* Mountain graphics for the Kargil game.
+   Uses CC0 Poly Haven PBR textures (rocky_terrain_02, snow_02, gravel) when available,
+   falling back gracefully to procedural textures. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const T = THREE;
 const G = { time: { value: 0 } };
 let fogPatched = false;
+
+const texLoader = new T.TextureLoader();
+const sharedTexCache = new Map();
+
+function loadRepeatTex(url, isColor = true) {
+  if (sharedTexCache.has(url)) return sharedTexCache.get(url);
+  const t = texLoader.load(
+    url,
+    () => {},
+    undefined,
+    () => {
+      /* Keep fallback texture silently if missing */
+    }
+  );
+  t.wrapS = t.wrapT = T.RepeatWrapping;
+  t.anisotropy = 4;
+  if (isColor) t.colorSpace = T.SRGBColorSpace;
+  sharedTexCache.set(url, t);
+  return t;
+}
 
 const hash = (x, y) => {
   const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
@@ -51,11 +72,12 @@ G.heightFog = () => {
   C.fog_pars_fragment =
     '#ifdef USE_FOG\nuniform vec3 fogColor;uniform float fogDensity;varying vec3 vFogW;\n#endif';
   C.fog_fragment =
-    '#ifdef USE_FOG\nfloat fd=length(vFogW-cameraPosition)*fogDensity*(.35+1.8*exp(-max(vFogW.y,0.)*.18));\ngl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor,1.-exp(-fd));\n#endif';
+    '#ifdef USE_FOG\nfloat fd=length(vFogW-cameraPosition)*fogDensity*(.32+1.65*exp(-max(vFogW.y,0.)*.16));\ngl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor,1.-exp(-fd));\n#endif';
 };
 
-/* PBR rock and snow, triplanar so steep faces do not stretch. */
-G.rockMaterial = (snowLine = 12) => {
+function makeFallbackRockTexture() {
+  const key = '__fallback_rock__';
+  if (sharedTexCache.has(key)) return sharedTexCache.get(key);
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const x = c.getContext('2d');
@@ -64,47 +86,110 @@ G.rockMaterial = (snowLine = 12) => {
     const u = i % 256;
     const v = i >> 8;
     const n = noise(u / 16, v / 16) * 0.5 + noise(u / 4, v / 4) * 0.3 + hash(u, v) * 0.2;
-    const k = 60 + n * 140;
-    img.data.set([k * 1.08, k, k * 0.88, 255], i * 4);
+    const k = 70 + n * 130;
+    img.data.set([k * 1.07, k, k * 0.89, 255], i * 4);
   }
   x.putImageData(img, 0, 0);
   const map = new T.CanvasTexture(c);
   map.wrapS = map.wrapT = T.RepeatWrapping;
   map.colorSpace = T.SRGBColorSpace;
-  const m = new T.MeshStandardMaterial({ roughness: 0.9 });
+  sharedTexCache.set(key, map);
+  return map;
+}
+
+/* Triplanar PBR rock + gravel + snow shader backed by CC0 Poly Haven 1K maps. */
+G.rockMaterial = (snowLine = 12, usePbr = true) => {
+  const m = new T.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
+  m.userData.isSharedTex = true;
+
+  if (!usePbr) {
+    const map = makeFallbackRockTexture();
+    m.onBeforeCompile = (s) => {
+      s.uniforms.rockMap = { value: map };
+      s.uniforms.snowLine = { value: snowLine };
+      s.vertexShader =
+        'varying vec3 vW,vN;\n' +
+        s.vertexShader.replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz;vN=normalize(mat3(modelMatrix)*objectNormal);'
+        );
+      s.fragmentShader =
+        'uniform sampler2D rockMap;uniform float snowLine;varying vec3 vW,vN;\n' +
+        s.fragmentShader
+          .replace(
+            '#include <map_fragment>',
+            'vec3 b=pow(abs(vN),vec3(4.));b/=b.x+b.y+b.z;\nvec3 rc=texture2D(rockMap,vW.yz*.18).rgb*b.x+texture2D(rockMap,vW.xz*.18).rgb*b.y+texture2D(rockMap,vW.xy*.18).rgb*b.z;\nfloat snow=smoothstep(-2.,3.,vW.y-snowLine+rc.r*5.)*smoothstep(.55,.82,vN.y);\ndiffuseColor.rgb=mix(rc,vec3(.84,.88,.93),snow);'
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            'float roughnessFactor=mix(.95,.46,snow);'
+          );
+    };
+    return m;
+  }
+
+  const rockDiff = loadRepeatTex('assets/textures/rock/Diffuse.jpg', true);
+  const rockRough = loadRepeatTex('assets/textures/rock/Rough.jpg', false);
+  const snowDiff = loadRepeatTex('assets/textures/snow/Diffuse.jpg', true);
+  const snowRough = loadRepeatTex('assets/textures/snow/Rough.jpg', false);
+  const gravelDiff = loadRepeatTex('assets/textures/gravel/Diffuse.jpg', true);
+  const gravelRough = loadRepeatTex('assets/textures/gravel/Rough.jpg', false);
+
   m.onBeforeCompile = (s) => {
-    s.uniforms.rockMap = { value: map };
+    s.uniforms.rockMap = { value: rockDiff };
+    s.uniforms.rockRough = { value: rockRough };
+    s.uniforms.snowMap = { value: snowDiff };
+    s.uniforms.snowRough = { value: snowRough };
+    s.uniforms.gravelMap = { value: gravelDiff };
+    s.uniforms.gravelRough = { value: gravelRough };
     s.uniforms.snowLine = { value: snowLine };
+
     s.vertexShader =
       'varying vec3 vW,vN;\n' +
       s.vertexShader.replace(
         '#include <project_vertex>',
         '#include <project_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz;vN=normalize(mat3(modelMatrix)*objectNormal);'
       );
+
     s.fragmentShader =
-      'uniform sampler2D rockMap;uniform float snowLine;varying vec3 vW,vN;\n' +
+      `uniform sampler2D rockMap,rockRough,snowMap,snowRough,gravelMap,gravelRough;
+       uniform float snowLine;
+       varying vec3 vW,vN;\n` +
       s.fragmentShader
         .replace(
           '#include <map_fragment>',
-          'vec3 b=pow(abs(vN),vec3(4.));b/=b.x+b.y+b.z;\nvec3 rc=texture2D(rockMap,vW.yz*.18).rgb*b.x+texture2D(rockMap,vW.xz*.18).rgb*b.y+texture2D(rockMap,vW.xy*.18).rgb*b.z;\nfloat snow=smoothstep(-2.,3.,vW.y-snowLine+rc.r*6.)*smoothstep(.55,.8,vN.y);\ndiffuseColor.rgb=mix(rc,vec3(.85,.88,.93),snow);'
+          `vec3 b=pow(abs(vN),vec3(4.));b/=max(b.x+b.y+b.z,0.0001);
+           vec3 rc=texture2D(rockMap,vW.yz*.14).rgb*b.x+texture2D(rockMap,vW.xz*.14).rgb*b.y+texture2D(rockMap,vW.xy*.14).rgb*b.z;
+           vec3 gc=texture2D(gravelMap,vW.xz*.24).rgb;
+           vec3 sc=texture2D(snowMap,vW.xz*.16).rgb;
+           float flatMask=smoothstep(.66,.92,vN.y);
+           float gravelMix=flatMask*smoothstep(snowLine-4.,1.5,vW.y+rc.g*2.5);
+           vec3 groundCol=mix(rc*0.92,gc*0.86,gravelMix*0.72);
+           float snow=smoothstep(-2.4,3.2,vW.y-snowLine+rc.r*4.8)*smoothstep(.50,.80,vN.y);
+           float cragShade=0.78+0.28*smoothstep(0.3,0.95,vN.y);
+           diffuseColor.rgb=mix(groundCol*cragShade,sc*vec3(0.95,0.97,1.02),snow);`
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          'float roughnessFactor=mix(.95,.45,snow);'
+          `float rRock=texture2D(rockRough,vW.xz*.14).r;
+           float rGrav=texture2D(gravelRough,vW.xz*.24).r;
+           float rSnow=texture2D(snowRough,vW.xz*.16).r;
+           float baseR=mix(rRock,rGrav,flatMask*0.5);
+           float roughnessFactor=clamp(mix(0.68+baseR*0.3,0.38+rSnow*0.28,snow),0.3,0.98);`
         );
   };
-  m.userData.rockTexture = map;
   return m;
 };
 
 /* Ridged fractal mountains with thermal erosion. userData.heightAt(x,z) */
-G.terrain = (size = 160, height = 30, N = 160, options = {}) => {
+G.terrain = (size = 160, height = 30, N = 144, options = {}) => {
   const {
     seedX = 3,
     seedZ = 7,
     snowLine = height * 0.4,
-    erosionSteps = 20,
+    erosionSteps = 18,
     heightFn = null,
+    usePbr = true,
   } = options;
 
   const W = N + 1;
@@ -147,7 +232,7 @@ G.terrain = (size = 160, height = 30, N = 160, options = {}) => {
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) p.setY(i, h[i]);
   geo.computeVertexNormals();
-  const mat = G.rockMaterial(snowLine);
+  const mat = G.rockMaterial(snowLine, usePbr);
   const mesh = new T.Mesh(geo, mat);
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.userData.heightAt = (x, z) => {
@@ -174,10 +259,10 @@ G.boulder = (r = 1, mat = null) => {
     v.multiplyScalar(
       0.7 + 0.6 * ridged((v.x / r) * 1.7 + v.z / r + 5, (v.y / r) * 1.7 - v.z / r)
     );
-    p.setXYZ(i, v.x, v.y * 0.7, v.z);
+    p.setXYZ(i, v.x, v.y * 0.72, v.z);
   }
   geo.computeVertexNormals();
-  const m = new T.Mesh(geo, mat || G.rockMaterial(12));
+  const m = new T.Mesh(geo, mat || G.rockMaterial(14, true));
   m.castShadow = m.receiveShadow = true;
   return m;
 };
@@ -217,17 +302,17 @@ function scatter(geo, mat, n, area, heightAt, maxY, s0, s1, excludeFn = null) {
   return mesh;
 }
 
-G.grass = (heightAt, n = 3500, area = 90, maxY = 8, excludeFn = null) => {
+G.grass = (heightAt, n = 3000, area = 90, maxY = 8, excludeFn = null) => {
   const blades = [0, 1, 2, 3, 4].map((i) =>
     new T.ConeGeometry(0.025, 0.4, 3, 2, true)
       .translate(0, 0.2, 0)
       .rotateZ((i - 2) * 0.25)
       .rotateY(i * 1.3)
   );
-  return scatter(mergeGeometries(blades), windy(0x8a8648), n, area, heightAt, maxY, 0.5, 1.3, excludeFn);
+  return scatter(mergeGeometries(blades), windy(0x88844c), n, area, heightAt, maxY, 0.5, 1.3, excludeFn);
 };
 
-G.junipers = (heightAt, n = 70, area = 110, maxY = 7, excludeFn = null) => {
+G.junipers = (heightAt, n = 60, area = 110, maxY = 7, excludeFn = null) => {
   const wood = [];
   const leaf = [];
   (function branch(m, len, r, d) {
@@ -256,11 +341,11 @@ G.junipers = (heightAt, n = 70, area = 110, maxY = 7, excludeFn = null) => {
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (const [geo, col] of [
     [mergeGeometries(wood), 0x5a4330],
-    [mergeGeometries(leaf), 0x3f5232],
+    [mergeGeometries(leaf), 0x3b4e30],
   ]) {
     seed = 1;
     Math.random = rnd;
-    g.add(scatter(geo, windy(col), n, area, heightAt, maxY, 0.5, 1.1, excludeFn));
+    g.add(scatter(geo, windy(col), n, area, heightAt, maxY, 0.5, 1.15, excludeFn));
     Math.random = origRand;
   }
   return g;
@@ -290,7 +375,7 @@ G.clouds = (sunDir) => {
 };
 
 /* Drifting mist puffs */
-G.mist = (heightAt, n = 45, area = 100) => {
+G.mist = (heightAt, n = 40, area = 110) => {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const x = c.getContext('2d');
@@ -300,20 +385,20 @@ G.mist = (heightAt, n = 45, area = 100) => {
   x.fillStyle = r;
   x.fillRect(0, 0, 64, 64);
   const tex = new T.CanvasTexture(c);
-  const mat = new T.SpriteMaterial({ map: tex, opacity: 0.22, depthWrite: false });
+  const mat = new T.SpriteMaterial({ map: tex, opacity: 0.2, depthWrite: false });
   const g = new T.Group();
   const half = area / 2;
   for (let i = 0; i < n; i++) {
     const s = new T.Sprite(mat);
     const px = (Math.random() - 0.5) * area;
     const pz = (Math.random() - 0.5) * area;
-    s.position.set(px, heightAt(px, pz) + 1.5 + Math.random() * 1.5, pz);
+    s.position.set(px, heightAt(px, pz) + 1.5 + Math.random() * 1.6, pz);
     s.scale.set(9 + Math.random() * 4, 4, 1);
     g.add(s);
   }
   g.userData.update = (dt) => {
     for (const s of g.children) {
-      s.position.x += dt * 0.6;
+      s.position.x += dt * 0.65;
       if (s.position.x > half) s.position.x = -half;
     }
   };

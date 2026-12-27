@@ -1,12 +1,13 @@
-/* Atmosphere & lighting presets shared across all chapters. */
+/* Atmosphere & lighting presets with CC0 Poly Haven HDRI support (RGBELoader). */
 import { THREE } from './three-global.js';
 import { Sky } from 'three/addons/objects/Sky.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { getKargilAssets, disposeObject } from './model-loader.js';
 
 export const ATMOSPHERE_PRESETS = {
   day: {
-    elevationDeg: 42,
+    elevationDeg: 40,
     azimuthDeg: 215,
     turbidity: 4.5,
     rayleigh: 1.6,
@@ -15,57 +16,59 @@ export const ATMOSPHERE_PRESETS = {
     sunIntensity: 3.1,
     hemiSky: 0xaad0ff,
     hemiGround: 0x6f6250,
-    hemiIntensity: 1.15,
+    hemiIntensity: 1.1,
     fogColor: 0xb8c3cc,
-    fogDensity: 0.0055,
-    exposure: 0.62,
-    mistCount: 30,
+    fogDensity: 0.0052,
+    exposure: 0.64,
+    mistCount: 28,
     snowCount: 0,
     stars: false,
-    nightFactor: 0,
     useSky: true,
+    useHdri: false,
     bgColor: 0x8ca4bc,
   },
   sunset: {
-    elevationDeg: 12,
+    elevationDeg: 13,
     azimuthDeg: 205,
     turbidity: 6.5,
     rayleigh: 2.2,
     mie: 0.007,
-    sunColor: 0xffc58a,
-    sunIntensity: 3.3,
+    sunColor: 0xffc68c,
+    sunIntensity: 3.25,
     hemiSky: 0xd9a88f,
-    hemiGround: 0x52463d,
-    hemiIntensity: 0.9,
+    hemiGround: 0x4f443c,
+    hemiIntensity: 0.92,
     fogColor: 0xa99aa0,
-    fogDensity: 0.0062,
-    exposure: 0.58,
-    mistCount: 40,
-    snowCount: 450,
+    fogDensity: 0.0058,
+    exposure: 0.72,
+    mistCount: 38,
+    snowCount: 360,
     stars: false,
-    nightFactor: 0.15,
     useSky: true,
+    useHdri: true,
+    hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
     bgColor: 0x8c7278,
   },
   dawn: {
-    elevationDeg: 9,
-    azimuthDeg: 110,
+    elevationDeg: 10,
+    azimuthDeg: 112,
     turbidity: 5.0,
-    rayleigh: 2.5,
+    rayleigh: 2.4,
     mie: 0.008,
     sunColor: 0xffd2a8,
-    sunIntensity: 2.7,
+    sunIntensity: 2.75,
     hemiSky: 0x9cb4d6,
     hemiGround: 0x454148,
     hemiIntensity: 0.95,
     fogColor: 0x9ca5b8,
-    fogDensity: 0.0068,
-    exposure: 0.6,
-    mistCount: 48,
-    snowCount: 250,
+    fogDensity: 0.0064,
+    exposure: 0.66,
+    mistCount: 44,
+    snowCount: 220,
     stars: false,
-    nightFactor: 0.25,
     useSky: true,
+    useHdri: true,
+    hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
     bgColor: 0x6f7f9e,
   },
   dusk: {
@@ -75,18 +78,18 @@ export const ATMOSPHERE_PRESETS = {
     rayleigh: 2.4,
     mie: 0.009,
     sunColor: 0xff9f68,
-    sunIntensity: 2.1,
+    sunIntensity: 2.2,
     hemiSky: 0x6f7c9e,
     hemiGround: 0x3b3532,
-    hemiIntensity: 0.78,
+    hemiIntensity: 0.8,
     fogColor: 0x6e6a78,
-    fogDensity: 0.0075,
-    exposure: 0.62,
-    mistCount: 45,
-    snowCount: 200,
+    fogDensity: 0.0072,
+    exposure: 0.68,
+    mistCount: 42,
+    snowCount: 180,
     stars: true,
-    nightFactor: 0.45,
     useSky: true,
+    useHdri: false,
     bgColor: 0x3b4052,
   },
   night: {
@@ -96,18 +99,18 @@ export const ATMOSPHERE_PRESETS = {
     rayleigh: 0.25,
     mie: 0.002,
     sunColor: 0x9cbcff,
-    sunIntensity: 1.15,
+    sunIntensity: 1.2,
     hemiSky: 0x364a72,
     hemiGround: 0x161a24,
-    hemiIntensity: 0.62,
+    hemiIntensity: 0.65,
     fogColor: 0x141d2c,
     fogDensity: 0.011,
-    exposure: 0.85,
-    mistCount: 30,
-    snowCount: 280,
+    exposure: 0.88,
+    mistCount: 28,
+    snowCount: 260,
     stars: true,
-    nightFactor: 1,
     useSky: false,
+    useHdri: false,
     bgColor: 0x0d1522,
   },
   storm: {
@@ -117,18 +120,18 @@ export const ATMOSPHERE_PRESETS = {
     rayleigh: 0.8,
     mie: 0.012,
     sunColor: 0xc8d8e8,
-    sunIntensity: 1.35,
+    sunIntensity: 1.4,
     hemiSky: 0x8da0b3,
     hemiGround: 0x525b66,
     hemiIntensity: 1.05,
     fogColor: 0x9fb0bf,
-    fogDensity: 0.018,
-    exposure: 0.68,
-    mistCount: 65,
-    snowCount: 1800,
+    fogDensity: 0.017,
+    exposure: 0.7,
+    mistCount: 60,
+    snowCount: 1600,
     stars: false,
-    nightFactor: 0.2,
     useSky: false,
+    useHdri: false,
     bgColor: 0x8e9fae,
   },
   memorial: {
@@ -144,15 +147,19 @@ export const ATMOSPHERE_PRESETS = {
     hemiIntensity: 1.0,
     fogColor: 0xc8b5a0,
     fogDensity: 0.0048,
-    exposure: 0.64,
-    mistCount: 22,
+    exposure: 0.68,
+    mistCount: 20,
     snowCount: 0,
     stars: false,
-    nightFactor: 0,
     useSky: true,
+    useHdri: true,
+    hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
     bgColor: 0xc7a582,
   },
 };
+
+const rgbeLoader = new RGBELoader();
+const hdriEnvCache = new Map();
 
 function createStars() {
   const count = 900;
@@ -196,10 +203,38 @@ export class AtmosphereSystem {
     this.currentPreset = 'sunset';
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.pmrem.compileEquirectangularShader();
+    this._applyToken = 0;
+  }
+
+  _loadHdriEnv(url, token) {
+    if (hdriEnvCache.has(url)) {
+      const cached = hdriEnvCache.get(url);
+      if (this._applyToken === token) {
+        this.scene.environment = cached.texture;
+      }
+      return;
+    }
+    rgbeLoader.load(
+      url,
+      (hdr) => {
+        hdr.mapping = THREE.EquirectangularReflectionMapping;
+        const rt = this.pmrem.fromEquirectangular(hdr);
+        hdr.dispose();
+        hdriEnvCache.set(url, rt);
+        if (this._applyToken === token) {
+          this.scene.environment = rt.texture;
+        }
+      },
+      undefined,
+      () => {
+        /* Fallback Sky PMREM stays active */
+      }
+    );
   }
 
   apply(presetName = 'sunset', { heightAt = () => 0, quality = 'medium', snowOverride = null } = {}) {
     this.clear();
+    const token = ++this._applyToken;
     const p = ATMOSPHERE_PRESETS[presetName] || ATMOSPHERE_PRESETS.sunset;
     this.currentPreset = presetName;
 
@@ -228,6 +263,9 @@ export class AtmosphereSystem {
         envScene.add(sky);
         this.envRT = this.pmrem.fromScene(envScene);
         this.scene.environment = this.envRT.texture;
+        if (p.useHdri && p.hdriUrl) {
+          this._loadHdriEnv(p.hdriUrl, token);
+        }
       } else {
         this.scene.environment = null;
       }
@@ -236,9 +274,7 @@ export class AtmosphereSystem {
       this.scene.environment = null;
     }
 
-    if (p.stars) {
-      this.group.add(createStars());
-    }
+    if (p.stars) this.group.add(createStars());
 
     this.hemiLight = new THREE.HemisphereLight(p.hemiSky, p.hemiGround, p.hemiIntensity);
     this.group.add(this.hemiLight);
@@ -249,12 +285,12 @@ export class AtmosphereSystem {
     const shadowSize = quality === 'high' ? 2048 : 1024;
     this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     Object.assign(this.sunLight.shadow.camera, {
-      left: -48,
-      right: 48,
-      top: 48,
-      bottom: -48,
+      left: -52,
+      right: 52,
+      top: 52,
+      bottom: -52,
       near: 10,
-      far: 180,
+      far: 190,
     });
     this.sunLight.shadow.normalBias = 0.05;
     this.sunLight.shadow.bias = -0.0005;
@@ -266,19 +302,19 @@ export class AtmosphereSystem {
       this.group.add(this.clouds);
     }
 
-    const mistMult = quality === 'low' ? 0.45 : quality === 'medium' ? 0.75 : 1;
+    const mistMult = quality === 'low' ? 0.45 : quality === 'medium' ? 0.72 : 1;
     const mistCount = Math.round(p.mistCount * mistMult);
     if (mistCount > 0) {
-      this.mist = KargilGraphics.mist(heightAt, mistCount, 120);
+      this.mist = KargilGraphics.mist(heightAt, mistCount, 125);
       this.group.add(this.mist);
     }
 
     const rawSnow = snowOverride !== null ? snowOverride : p.snowCount;
-    const snowMult = quality === 'low' ? 0.35 : quality === 'medium' ? 0.7 : 1;
+    const snowMult = quality === 'low' ? 0.35 : quality === 'medium' ? 0.65 : 1;
     const snowCount = Math.round(rawSnow * snowMult);
     if (snowCount > 0) {
       const A = getKargilAssets();
-      this.snow = A.snowfall(snowCount, 55);
+      this.snow = A.snowfall(snowCount, 58);
       this.group.add(this.snow);
     }
   }
@@ -303,6 +339,7 @@ export class AtmosphereSystem {
   }
 
   clear() {
+    this._applyToken++;
     while (this.group.children.length > 0) {
       const child = this.group.children.pop();
       disposeObject(child);
@@ -321,6 +358,8 @@ export class AtmosphereSystem {
 
   dispose() {
     this.clear();
+    for (const rt of hdriEnvCache.values()) rt.dispose();
+    hdriEnvCache.clear();
     this.pmrem.dispose();
     this.scene.remove(this.group);
   }

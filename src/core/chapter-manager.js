@@ -1,14 +1,19 @@
-/* Chapter lifecycle orchestrator: menu backdrop, loading, loop, pause, death, completion. */
+/* Chapter lifecycle orchestrator: wires engine, physics, ballistics, tactical AI,
+   cutscenes, player, checkpoints, HUD, and isolated chapter modules. */
 import { THREE } from './three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { GameEngine } from './engine.js';
 import { InputSystem } from './input.js';
 import { AudioSystem } from './audio.js';
+import { PhysicsSystem } from './physics.js';
+import { BallisticsSystem } from './ballistics.js';
 import { PlayerController } from './player.js';
 import { CombatSystem } from './combat.js';
+import { CutscenePlayer } from './cutscene.js';
 import { CheckpointSystem, loadProgress, saveProgress } from './checkpoints.js';
 import { HudSystem } from './hud.js';
-import { createAsset, createSoldier, loadManifest, placeOnTerrain } from './model-loader.js';
+import { createAsset, loadManifest, placeOnTerrain } from './model-loader.js';
+import { createTacticalSoldier } from './characters.js';
 import { CHAPTER_REGISTRY } from '../chapters/registry.js';
 
 export class ChapterManager {
@@ -22,8 +27,12 @@ export class ChapterManager {
     this.audio.setMuted(this.progress.muted);
     this.input.onAnyGesture = () => this.audio.unlock();
 
+    this.physics = new PhysicsSystem(this.engine.worldGroup, this.audio);
+    this.physics.setQuality(this.engine.quality);
+    this.ballistics = new BallisticsSystem(this.engine.worldGroup, this.audio, this.physics);
+
     this.player = new PlayerController(this.engine.scene, this.engine.camera, this.input, this.audio);
-    this.combat = new CombatSystem(this.engine.worldGroup, this.audio);
+    this.combat = new CombatSystem(this.engine.worldGroup, this.audio, this.physics, this.ballistics);
     this.checkpoints = new CheckpointSystem(this.engine.worldGroup, this.audio);
 
     this.hud = new HudSystem(hudRoot, {
@@ -43,29 +52,44 @@ export class ChapterManager {
       },
     });
 
+    this.combat.attachTagsContainer(this.hud.getAiTagsContainer());
+    this.cutscene = new CutscenePlayer(this.engine.camera, this.hud, this.player, this.input);
+
     this.hud.setQualityLabel(this.engine.quality);
     this.hud.setMuteLabel(this.audio.muted);
 
-    this.player.onShot = (origin, dir, muzzlePos) => {
-      const result = this.combat.handlePlayerShot(origin, dir, muzzlePos);
-      // Loud rifle shots alert nearby enemies
-      this.combat.alertInRadius(this.player.position, 28);
-      return result;
+    // Wire combat <-> physics <-> player callbacks
+    this.player.onShot = (origin, dir, muzzlePos) => this.combat.handlePlayerShot(origin, dir, muzzlePos);
+    this.player.onShellEject = (pos, rightDir) => this.physics.spawnShellCasing(pos, rightDir);
+    this.player.onGrenadeThrow = ({ origin, velocity, fuse }) => {
+      this.physics.spawnGrenade({ origin, velocity, fuse, owner: 'player' });
+      this.combat.alertInRadius(origin, 26, this.player.position);
     };
-
     this.player.onDeath = () => {
+      this.cutscene.stop(false);
       this.mode = 'death';
       this.input.setEnabled(false);
       this.input.exitPointerLock();
       this.hud.showScreen('death');
     };
 
-    // Click canvas during active play to lock pointer for smooth mouse aim
+    this.combat.onReinforcementEvent = (type, info) => {
+      if (type === 'calling') {
+        this.hud.showToast('Enemy Radio Caller requesting backup — stop him!', 3.2);
+        this.hud.queueSubtitle('Havildar Thapa', 'Radio man! Drop him before the flare brings reinforcements!', 3.2);
+      } else if (type === 'cancelled') {
+        this.hud.showToast('Reinforcement call cancelled!', 2.4);
+      } else if (type === 'arrived') {
+        this.hud.showToast(`Enemy reinforcements arriving (${info.count})!`, 3.0);
+        this.hud.queueSubtitle('Havildar Thapa', 'Backup on the ridge! Use cover and grenades!', 3.2);
+      }
+    };
+
     this.engine.renderer.domElement.addEventListener('click', () => {
-      if (this.mode === 'playing') this.input.requestPointerLock();
+      if (this.mode === 'playing' && !this.cutscene.active) this.input.requestPointerLock();
     });
 
-    this.mode = 'menu'; // menu | playing | pause | death | complete
+    this.mode = 'menu';
     this.activeMeta = null;
     this.activeChapter = null;
     this.menuBackdrop = null;
@@ -73,9 +97,7 @@ export class ChapterManager {
     this.lastTime = performance.now();
     this.loading = false;
 
-    // Preload manifest silently (non-blocking)
     loadManifest();
-
     this.openMenu();
     this.engine.renderer.setAnimationLoop(() => this._tick());
   }
@@ -84,7 +106,10 @@ export class ChapterManager {
     this._clearAll();
     this.player.setVisible(false);
 
-    const land = KargilGraphics.terrain(150, 28, 120, { snowLine: 13 });
+    const land = KargilGraphics.terrain(150, 28, 120, {
+      snowLine: 13,
+      usePbr: this.engine.quality !== 'low',
+    });
     this.engine.worldGroup.add(land);
     const H = land.userData.heightAt;
     const Z = 16;
@@ -103,15 +128,16 @@ export class ChapterManager {
     this.engine.worldGroup.add(placeOnTerrain(createAsset('tent'), H, -4.8, Z + 4.5, 1.0));
 
     ['arjun', 'thapa', 'rao', 'joseph', 'imran'].forEach((name, idx) => {
-      this.engine.worldGroup.add(
-        placeOnTerrain(createSoldier(name), H, (idx - 2) * 1.25, Z + Math.abs(idx - 2) * 0.6, Math.PI)
-      );
+      const s = placeOnTerrain(createTacticalSoldier(name), H, (idx - 2) * 1.25, Z + Math.abs(idx - 2) * 0.6, Math.PI);
+      s.userData.setPose(idx === 1 ? 'aim' : 'idle', idx * 0.7, 0.1);
+      this.engine.worldGroup.add(s);
     });
 
     this.menuBackdrop = { H, Z, flag };
   }
 
   _clearAll() {
+    this.cutscene.stop(false);
     if (this.activeChapter && typeof this.activeChapter.dispose === 'function') {
       try {
         this.activeChapter.dispose(this._createContext());
@@ -121,12 +147,14 @@ export class ChapterManager {
     }
     this.activeChapter = null;
     this.menuBackdrop = null;
+    this.physics.clear();
     this.combat.clear();
     this.checkpoints.clear();
     this.engine.clearWorld();
     this.hud.clearFeatureContainer();
     this.hud.clearSubtitles();
     this.hud.setPrompt('');
+    this.hud.setCrosshairVisible(true);
   }
 
   _createContext() {
@@ -138,8 +166,11 @@ export class ChapterManager {
       atmosphere: this.engine.atmosphere,
       input: this.input,
       audio: this.audio,
+      physics: this.physics,
+      ballistics: this.ballistics,
       player: this.player,
       combat: this.combat,
+      cutscene: this.cutscene,
       checkpoints: this.checkpoints,
       hud: this.hud,
       featureHud: this.hud.getFeatureContainer(),
@@ -183,8 +214,12 @@ export class ChapterManager {
       this.mode = 'playing';
       this.input.setEnabled(true);
       this.hud.showScreen('playing');
-      this.hud.showIntro(meta.label, meta.title, meta.date);
-      this.input.requestPointerLock();
+      if (this.cutscene.active) {
+        this.hud.setCutsceneMode(true);
+      } else {
+        this.hud.showIntro(meta.label, meta.title, meta.date);
+        this.input.requestPointerLock();
+      }
     } catch (err) {
       console.error('Failed to start chapter:', err);
       this.hud.showToast('Failed to load chapter. Check console.', 4);
@@ -202,6 +237,7 @@ export class ChapterManager {
   restartCheckpoint() {
     if (!this.activeChapter) return;
     this.audio.play('uiClick');
+    this.cutscene.stop(false);
     const restored = this.checkpoints.restore(this.player, this.combat, (data) => {
       if (this.activeChapter.restoreCheckpointData) {
         this.activeChapter.restoreCheckpointData(data);
@@ -210,6 +246,9 @@ export class ChapterManager {
     if (!restored) {
       this.restartChapter();
       return;
+    }
+    if (this.checkpoints.activeSnapshot?.player?.grenades !== undefined) {
+      this.player.grenades = Math.max(2, this.checkpoints.activeSnapshot.player.grenades);
     }
     this.mode = 'playing';
     this.input.setEnabled(true);
@@ -233,11 +272,13 @@ export class ChapterManager {
     this.mode = 'playing';
     this.input.setEnabled(true);
     this.hud.showScreen('playing');
-    this.input.requestPointerLock();
+    if (this.cutscene.active) this.hud.setCutsceneMode(true);
+    else this.input.requestPointerLock();
   }
 
   completeChapter(endingLine) {
     if (this.mode === 'complete') return;
+    this.cutscene.stop(false);
     this.mode = 'complete';
     this.input.setEnabled(false);
     this.input.exitPointerLock();
@@ -268,14 +309,12 @@ export class ChapterManager {
 
   cycleQuality() {
     const tier = this.engine.cycleQuality();
+    this.physics.setQuality(tier);
     this.progress.quality = tier;
     saveProgress(this.progress);
     this.hud.setQualityLabel(tier);
 
-    // Refresh atmosphere for current view so shadows/clouds/mist apply live
-    const heightAt = this.menuBackdrop
-      ? this.menuBackdrop.H
-      : this.player.heightAt || (() => 0);
+    const heightAt = this.menuBackdrop ? this.menuBackdrop.H : this.player.heightAt || (() => 0);
     const preset = this.activeChapter?.atmosphere || 'sunset';
     this.engine.atmosphere.apply(preset, { heightAt, quality: tier });
     this.hud.showToast(`Graphics: ${tier.toUpperCase()}`, 1.5);
@@ -293,13 +332,8 @@ export class ChapterManager {
     const dt = Math.min((now - this.lastTime) / 1000, 0.05);
     this.lastTime = now;
 
-    // Global hotkeys
-    if (this.input.consumeGlobalJustPressed('KeyQ')) {
-      this.cycleQuality();
-    }
-    if (this.input.consumeGlobalJustPressed('KeyM')) {
-      this.toggleMute();
-    }
+    if (this.input.consumeGlobalJustPressed('KeyQ')) this.cycleQuality();
+    if (this.input.consumeGlobalJustPressed('KeyM')) this.toggleMute();
     if (
       this.input.consumeGlobalJustPressed('Escape') ||
       this.input.consumeGlobalJustPressed('KeyP')
@@ -321,19 +355,35 @@ export class ChapterManager {
       this.engine.camera.lookAt(0, cy + 0.5, Z);
       this.engine.atmosphere.followTarget(new THREE.Vector3(0, cy, Z));
     } else if (this.mode === 'playing' && this.activeChapter) {
-      this.player.update(dt);
-      this.engine.atmosphere.followTarget(this.player.position);
-      this.combat.update(dt, this.player, this.engine.camera);
-      this.checkpoints.update(dt, this.player, this.combat, {
-        getChapterData: () =>
-          this.activeChapter.getCheckpointData ? this.activeChapter.getCheckpointData() : null,
-        onActivated: (cp) => {
-          this.hud.showToast(`Checkpoint saved: ${cp.label}`, 2.2);
-        },
-      });
-      this.activeChapter.update(dt, this._createContext());
-      this.hud.update(dt, this.player, this.engine.fps, this.input.pointerLocked);
-    } else if ((this.mode === 'death' || this.mode === 'complete' || this.mode === 'pause') && this.activeChapter) {
+      this.physics.step(dt);
+
+      if (this.cutscene.active) {
+        this.cutscene.update(dt);
+        this.combat.updateEffectsOnly(dt);
+        this.hud.update(dt, this.player, this.engine.fps, false);
+        this.engine.atmosphere.followTarget(this.engine.camera.position);
+        this.activeChapter.update(dt, this._createContext());
+      } else {
+        this.player.update(dt);
+        this.engine.atmosphere.followTarget(this.player.position);
+        this.combat.update(dt, this.player, this.engine.camera, {
+          allowEnemyFire: this.activeChapter.allowEnemyFire !== false,
+        });
+        this.checkpoints.update(dt, this.player, this.combat, {
+          getChapterData: () =>
+            this.activeChapter.getCheckpointData ? this.activeChapter.getCheckpointData() : null,
+          onActivated: (cp) => {
+            this.hud.showToast(`Checkpoint saved: ${cp.label}`, 2.2);
+          },
+        });
+        this.activeChapter.update(dt, this._createContext());
+        this.hud.update(dt, this.player, this.engine.fps, this.input.pointerLocked);
+      }
+    } else if (
+      (this.mode === 'death' || this.mode === 'complete' || this.mode === 'pause') &&
+      this.activeChapter
+    ) {
+      this.physics.step(dt);
       this.hud.update(dt, this.player, this.engine.fps, false);
     }
 

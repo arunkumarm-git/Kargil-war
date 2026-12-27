@@ -1,8 +1,9 @@
-/* Third-person player controller for Sepoy Arjun Singh.
-   Handles movement, terrain-following, slope damping, cover collision, jump/crouch,
-   camera-relative aim/shoot/reload, footsteps, and clean checkpoint reset. */
+/* Upgraded third-person player controller for Sepoy Arjun Singh.
+   COD-style feel: ADS + sway, progressive recoil, brass shell ejection,
+   cooked frag grenades (G) with arc preview, low-cover vaulting, suppression flinch,
+   and clean checkpoint reset. */
 import { THREE } from './three-global.js';
-import { createSoldier } from './model-loader.js';
+import { createTacticalSoldier } from './characters.js';
 
 const GRAVITY = 22;
 
@@ -13,59 +14,87 @@ export class PlayerController {
     this.input = input;
     this.audio = audio;
 
-    this.mesh = createSoldier('arjun');
+    this.mesh = createTacticalSoldier('arjun');
     this.mesh.name = 'player-arjun';
     this.scene.add(this.mesh);
 
-    // Muzzle flash sprite/mesh attached near rifle barrel
+    // Muzzle flash anchored directly on rifle muzzle
     this.muzzle = new THREE.Mesh(
       new THREE.SphereGeometry(0.11, 6, 6),
       new THREE.MeshBasicMaterial({ color: 0xffd175, transparent: true, opacity: 0 })
     );
-    this.muzzle.position.set(0.08, 1.16, 1.05);
-    this.mesh.add(this.muzzle);
+    this.mesh.userData.muzzlePoint.add(this.muzzle);
+
+    // Grenade throw arc preview line
+    const arcGeo = new THREE.BufferGeometry().setFromPoints(
+      Array.from({ length: 22 }, () => new THREE.Vector3())
+    );
+    this.arcLine = new THREE.Line(
+      arcGeo,
+      new THREE.LineBasicMaterial({ color: 0xffc866, transparent: true, opacity: 0.72 })
+    );
+    this.arcLine.visible = false;
+    this.scene.add(this.arcLine);
 
     // State
-    this.position = new THREE.Vector3(0, 0, 0);
+    this.position = new THREE.Vector3();
     this.velocity = new THREE.Vector3();
-    this.yaw = 0; // Camera horizontal angle (0 looks toward -Z)
-    this.pitch = 0.14; // Vertical angle
-    this.bodyYaw = Math.PI; // Soldier +Z facing angle
+    this.knockback = new THREE.Vector3();
+    this.yaw = 0;
+    this.pitch = 0.14;
+    this.bodyYaw = Math.PI;
     this.camDist = 4.6;
     this.grounded = true;
     this.crouching = false;
     this.sprinting = false;
     this.aiming = false;
+    this.vaultTimer = 0;
+    this.vaultDir = new THREE.Vector3();
 
-    // Health & Combat
+    // Combat & Gunfeel
     this.maxHealth = 100;
     this.health = 100;
     this.dead = false;
     this.magSize = 20;
     this.ammo = 20;
     this.reserve = 120;
+    this.grenades = 3;
+    this.maxGrenades = 3;
     this.reloading = false;
     this.reloadTimer = 0;
     this.fireCooldown = 0;
     this.muzzleTimer = 0;
     this.recoilPitch = 0;
+    this.recoilYaw = 0;
     this.screenShake = 0;
     this.damageFlash = 0;
+    this.suppression = 0; // Builds when bullets whiz near Arjun
     this.hitMarker = 0;
+    this.hitMarkerHead = false;
     this.walkCycle = 0;
     this.stepTimer = 0;
-    this.noiseLevel = 0; // Exposed for Chapter 3 stealth meter
+    this.noiseLevel = 0;
+    this.cookingGrenade = false;
+    this.cookTime = 0;
+    this.throwAnimTimer = 0;
+    this.regenDelay = 0;
+    this.hitstopTimer = 0;
+    this.overrideFov = null;
+    this.overrideHideMesh = false;
+    this.lookSensScale = 1;
+    this.cameraLock = false; // True during cutscenes
 
-    // World hooks set by active chapter
+    // World hooks
     this.heightAt = () => 0;
-    this.obstacles = []; // [{ x, z, r, h }]
+    this.obstacles = [];
     this.bounds = { minX: -65, maxX: 65, minZ: -65, maxZ: 65 };
     this.speedMultiplier = 1;
     this.canShoot = true;
-    this.onShot = null; // (origin, dir) => hitResult
+    this.onShot = null;
+    this.onGrenadeThrow = null;
+    this.onShellEject = null;
     this.onDeath = null;
 
-    // Scratch vectors
     this._fwd = new THREE.Vector3();
     this._right = new THREE.Vector3();
     this._move = new THREE.Vector3();
@@ -73,26 +102,47 @@ export class PlayerController {
     this._camPos = new THREE.Vector3();
     this._aimOrigin = new THREE.Vector3();
     this._aimDir = new THREE.Vector3();
-    this._raycaster = new THREE.Raycaster();
+    this._muzzleWorld = new THREE.Vector3();
   }
 
-  configureWorld({ heightAt, obstacles = [], bounds = null, maxHealth = 100, magSize = 20, reserve = 120 }) {
+  configureWorld({
+    heightAt,
+    obstacles = [],
+    bounds = null,
+    maxHealth = 100,
+    magSize = 20,
+    reserve = 120,
+    grenades = 3,
+  }) {
     this.heightAt = heightAt || (() => 0);
     this.obstacles = obstacles;
     this.bounds = bounds || { minX: -65, maxX: 65, minZ: -65, maxZ: 65 };
     this.maxHealth = maxHealth;
     this.magSize = magSize;
     this.reserve = reserve;
+    this.maxGrenades = grenades;
+    this.grenades = grenades;
   }
 
   setVisible(flag) {
-    this.mesh.visible = !!flag;
+    this.mesh.visible = !!flag && !this.overrideHideMesh;
+    if (!flag) this.arcLine.visible = false;
   }
 
-  reset({ x = 0, z = 0, y = null, yaw = 0, health = this.maxHealth, ammo = this.magSize, reserve = this.reserve } = {}) {
-    const groundY = y !== null ? y : this.heightAt(x, z);
-    this.position.set(x, groundY, z);
+  reset({
+    x = 0,
+    z = 0,
+    y = null,
+    yaw = 0,
+    health = this.maxHealth,
+    ammo = this.magSize,
+    reserve = this.reserve,
+    grenades = this.maxGrenades,
+  } = {}) {
+    const gy = y !== null ? y : this.heightAt(x, z);
+    this.position.set(x, gy, z);
     this.velocity.set(0, 0, 0);
+    this.knockback.set(0, 0, 0);
     this.yaw = yaw;
     this.pitch = 0.14;
     this.bodyYaw = yaw + Math.PI;
@@ -101,25 +151,38 @@ export class PlayerController {
     this.crouching = false;
     this.sprinting = false;
     this.aiming = false;
+    this.vaultTimer = 0;
     this.health = health;
     this.dead = false;
     this.ammo = ammo;
     this.reserve = reserve;
+    this.grenades = grenades;
     this.reloading = false;
     this.reloadTimer = 0;
     this.fireCooldown = 0;
     this.muzzleTimer = 0;
     this.recoilPitch = 0;
+    this.recoilYaw = 0;
     this.screenShake = 0;
     this.damageFlash = 0;
+    this.suppression = 0;
     this.hitMarker = 0;
-    this.walkCycle = 0;
-    this.noiseLevel = 0;
+    this.hitMarkerHead = false;
+    this.cookingGrenade = false;
+    this.cookTime = 0;
+    this.throwAnimTimer = 0;
+    this.regenDelay = 0;
+    this.hitstopTimer = 0;
+    this.overrideFov = null;
+    this.overrideHideMesh = false;
+    this.lookSensScale = 1;
+    this.cameraLock = false;
+    this.arcLine.visible = false;
+
     this.mesh.visible = true;
     this.mesh.position.copy(this.position);
     this.mesh.rotation.set(0, this.bodyYaw, 0);
-    this.mesh.scale.set(1, 1, 1);
-    this.mesh.userData.walk(0);
+    this.mesh.userData.setPose('idle', 0, 0.1);
     this.updateCamera(0, true);
   }
 
@@ -132,17 +195,43 @@ export class PlayerController {
       health: this.health,
       ammo: this.ammo,
       reserve: this.reserve,
+      grenades: this.grenades,
     };
+  }
+
+  applyKnockback(vec) {
+    this.knockback.add(vec);
+  }
+
+  addSuppression(amount = 0.45) {
+    this.suppression = Math.min(1, this.suppression + amount);
+    this.screenShake = Math.min(0.65, this.screenShake + amount * 0.14);
+  }
+
+  triggerHitMarker(isHead = false) {
+    this.hitMarker = 1;
+    this.hitMarkerHead = !!isHead;
+    if (isHead) {
+      this.hitstopTimer = 0.032; // Crisp COD headshot micro-hitstop
+      this.audio.play('headshot');
+    } else {
+      this.audio.play('hit');
+    }
   }
 
   damage(amount, shake = 0.25) {
     if (this.dead) return;
     this.health = Math.max(0, this.health - amount);
     this.damageFlash = Math.min(1, this.damageFlash + 0.65);
-    this.screenShake = Math.min(0.8, this.screenShake + shake);
+    this.suppression = Math.min(1, this.suppression + 0.28);
+    this.screenShake = Math.min(0.9, this.screenShake + shake);
+    this.regenDelay = 4.2;
+    this.mesh.userData.triggerFlinch(0.8);
     this.audio.play('hurt');
     if (this.health <= 0) {
       this.dead = true;
+      this.cookingGrenade = false;
+      this.arcLine.visible = false;
       this.mesh.rotation.x = -Math.PI / 2.2;
       if (this.onDeath) this.onDeath();
     }
@@ -179,11 +268,72 @@ export class PlayerController {
     return target.set(this.position.x, this.position.y + (this.crouching ? 0.85 : 1.15), this.position.z);
   }
 
+  _findVaultableCover(moveDir) {
+    for (const o of this.obstacles) {
+      if ((o.h || 1.6) > 1.28) continue;
+      const dx = o.x - this.position.x;
+      const dz = o.z - this.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > o.r + 1.15 || dist < 0.2) continue;
+      const dot = (dx * moveDir.x + dz * moveDir.z) / dist;
+      if (dot > 0.55) return o;
+    }
+    return null;
+  }
+
+  _computeGrenadeThrow() {
+    const ray = this.getAimRay();
+    const start = new THREE.Vector3(
+      this.position.x + Math.cos(this.yaw) * 0.35,
+      this.position.y + 1.52,
+      this.position.z - Math.sin(this.yaw) * 0.35
+    );
+    const speed = 15.5 + Math.min(this.cookTime, 1.0) * 5.5;
+    const vel = ray.direction.clone().multiplyScalar(speed);
+    vel.y += 4.8;
+    return { origin: start, velocity: vel };
+  }
+
+  _updateGrenadeArc() {
+    if (!this.cookingGrenade) {
+      this.arcLine.visible = false;
+      return;
+    }
+    this.arcLine.visible = true;
+    const { origin, velocity } = this._computeGrenadeThrow();
+    const attr = this.arcLine.geometry.attributes.position;
+    const g = -18.5;
+    for (let i = 0; i < 22; i++) {
+      const t = i * 0.08;
+      const px = origin.x + velocity.x * t;
+      const py = origin.y + velocity.y * t + 0.5 * g * t * t;
+      const pz = origin.z + velocity.z * t;
+      const gy = this.heightAt(px, pz) + 0.08;
+      attr.setXYZ(i, px, Math.max(py, gy), pz);
+    }
+    attr.needsUpdate = true;
+  }
+
   update(dt) {
-    this.damageFlash = Math.max(0, this.damageFlash - dt * 2.1);
-    this.hitMarker = Math.max(0, this.hitMarker - dt * 5.0);
-    this.screenShake = Math.max(0, this.screenShake - dt * 2.4);
-    this.recoilPitch = Math.max(0, this.recoilPitch - dt * 0.45);
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer -= dt;
+      return;
+    }
+
+    this.damageFlash = Math.max(0, this.damageFlash - dt * 2.0);
+    this.suppression = Math.max(0, this.suppression - dt * 0.52);
+    this.hitMarker = Math.max(0, this.hitMarker - dt * 5.2);
+    this.screenShake = Math.max(0, this.screenShake - dt * 2.6);
+    this.recoilPitch = Math.max(0, this.recoilPitch - dt * 0.4);
+    this.recoilYaw *= Math.pow(0.05, dt);
+
+    // Subtle COD-style breathing recovery behind cover
+    if (!this.dead && this.health < this.maxHealth) {
+      this.regenDelay -= dt;
+      if (this.regenDelay <= 0 && this.suppression < 0.25) {
+        this.health = Math.min(this.maxHealth, this.health + dt * 9);
+      }
+    }
 
     if (this.muzzleTimer > 0) {
       this.muzzleTimer -= dt;
@@ -191,24 +341,31 @@ export class PlayerController {
     }
 
     if (this.dead) {
-      this.updateCamera(dt);
+      if (!this.cameraLock) this.updateCamera(dt);
       return;
     }
 
     // Look input
     const look = this.input.consumeLook();
-    const sens = this.aiming ? 0.0018 : 0.0029;
+    const sens = (this.aiming ? 0.0017 : 0.0029) * this.lookSensScale;
     this.yaw -= look.dx * sens;
-    this.pitch = THREE.MathUtils.clamp(this.pitch + look.dy * sens, -0.35, 0.92);
-    if (look.wheel) {
-      this.camDist = THREE.MathUtils.clamp(this.camDist + look.wheel * 0.55, 2.8, 9.0);
+    this.pitch = THREE.MathUtils.clamp(this.pitch + look.dy * sens, -0.42, 0.92);
+    if (look.wheel && this.overrideFov === null) {
+      this.camDist = THREE.MathUtils.clamp(this.camDist + look.wheel * 0.55, 2.7, 9.0);
     }
 
-    // Stance
+    // Subtle ADS sway (reduced when holding Shift breath steady)
+    const swayMult = this.aiming ? (this.input.isDown('ShiftLeft') ? 0.25 : 0.7) : 0;
+    if (swayMult > 0) {
+      const t = performance.now() * 0.001;
+      this.yaw += Math.sin(t * 1.1) * 0.00025 * swayMult;
+      this.pitch += Math.cos(t * 1.7) * 0.0002 * swayMult;
+    }
+
     this.crouching = this.input.isDown('KeyC') || this.input.isDown('ControlLeft');
     this.aiming = this.input.isAiming();
 
-    // Movement axes relative to camera yaw
+    // Movement axes
     const axes = this.input.getMoveAxes();
     this._fwd.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     this._right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
@@ -221,65 +378,86 @@ export class PlayerController {
       isMoving &&
       !this.crouching &&
       !this.aiming &&
+      !this.cookingGrenade &&
       (this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight')) &&
       axes.z > 0.2;
 
     let baseSpeed = 5.4;
-    if (this.crouching) baseSpeed = 2.8;
-    else if (this.aiming) baseSpeed = 3.4;
-    else if (this.sprinting) baseSpeed = 8.4;
+    if (this.crouching) baseSpeed = 2.9;
+    else if (this.aiming) baseSpeed = 3.5;
+    else if (this.sprinting) baseSpeed = 8.6;
     baseSpeed *= this.speedMultiplier;
 
-    // Gentle slope slowdown when climbing uphill
-    if (isMoving) {
-      const hNow = this.heightAt(this.position.x, this.position.z);
-      const hAhead = this.heightAt(this.position.x + this._move.x * 0.8, this.position.z + this._move.z * 0.8);
-      const slope = (hAhead - hNow) / 0.8;
-      if (slope > 0.35) {
-        baseSpeed *= THREE.MathUtils.clamp(1 - (slope - 0.35) * 0.55, 0.38, 1);
+    // Cover vaulting active
+    if (this.vaultTimer > 0) {
+      this.vaultTimer -= dt;
+      this.position.x += this.vaultDir.x * 7.2 * dt;
+      this.position.z += this.vaultDir.z * 7.2 * dt;
+      this.position.y = Math.max(this.heightAt(this.position.x, this.position.z) + 0.65 * Math.sin((this.vaultTimer / 0.28) * Math.PI), this.position.y);
+    } else {
+      if (isMoving) {
+        const hNow = this.heightAt(this.position.x, this.position.z);
+        const hAhead = this.heightAt(this.position.x + this._move.x * 0.8, this.position.z + this._move.z * 0.8);
+        const slope = (hAhead - hNow) / 0.8;
+        if (slope > 0.35) {
+          baseSpeed *= THREE.MathUtils.clamp(1 - (slope - 0.35) * 0.55, 0.38, 1);
+        }
+        this.position.x += this._move.x * baseSpeed * dt;
+        this.position.z += this._move.z * baseSpeed * dt;
       }
-      this.position.x += this._move.x * baseSpeed * dt;
-      this.position.z += this._move.z * baseSpeed * dt;
+
+      // Apply explosion knockback
+      if (this.knockback.lengthSq() > 0.01) {
+        this.position.addScaledVector(this.knockback, dt);
+        this.knockback.multiplyScalar(Math.pow(0.01, dt));
+      }
+
+      // Circle obstacle collisions
+      const pRadius = 0.42;
+      for (let i = 0; i < this.obstacles.length; i++) {
+        const o = this.obstacles[i];
+        if (o.h !== undefined && this.position.y > (o.y || 0) + o.h) continue;
+        const dx = this.position.x - o.x;
+        const dz = this.position.z - o.z;
+        const minD = pRadius + o.r;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minD * minD) {
+          const d = Math.sqrt(dSq) || 0.001;
+          const push = minD - d;
+          this.position.x += (dx / d) * push;
+          this.position.z += (dz / d) * push;
+        }
+      }
+
+      // Jump or vault low sandbag cover!
+      const groundY = this.heightAt(this.position.x, this.position.z);
+      if (this.grounded && this.input.consumeJustPressed('Space') && !this.crouching) {
+        const vaultObj = isMoving ? this._findVaultableCover(this._move) : null;
+        if (vaultObj) {
+          this.vaultTimer = 0.28;
+          this.vaultDir.copy(this._move).normalize();
+          this.audio.play('vault');
+        } else {
+          this.velocity.y = 7.4;
+          this.grounded = false;
+        }
+      }
+      this.velocity.y -= GRAVITY * dt;
+      this.position.y += this.velocity.y * dt;
+      if (this.position.y <= groundY) {
+        this.position.y = groundY;
+        this.velocity.y = 0;
+        this.grounded = true;
+      }
     }
 
     // Clamp to chapter bounds
     this.position.x = THREE.MathUtils.clamp(this.position.x, this.bounds.minX, this.bounds.maxX);
     this.position.z = THREE.MathUtils.clamp(this.position.z, this.bounds.minZ, this.bounds.maxZ);
 
-    // Resolve circle obstacle collisions (bunkers, boulders, trucks, crates)
-    const pRadius = 0.42;
-    for (let i = 0; i < this.obstacles.length; i++) {
-      const o = this.obstacles[i];
-      if (o.h !== undefined && this.position.y > (o.y || 0) + o.h) continue;
-      const dx = this.position.x - o.x;
-      const dz = this.position.z - o.z;
-      const minD = pRadius + o.r;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < minD * minD) {
-        const d = Math.sqrt(dSq) || 0.001;
-        const push = minD - d;
-        this.position.x += (dx / d) * push;
-        this.position.z += (dz / d) * push;
-      }
-    }
-
-    // Vertical physics + ground follow
-    const groundY = this.heightAt(this.position.x, this.position.z);
-    if (this.grounded && this.input.consumeJustPressed('Space') && !this.crouching) {
-      this.velocity.y = 7.4;
-      this.grounded = false;
-    }
-    this.velocity.y -= GRAVITY * dt;
-    this.position.y += this.velocity.y * dt;
-    if (this.position.y <= groundY) {
-      this.position.y = groundY;
-      this.velocity.y = 0;
-      this.grounded = true;
-    }
-
-    // Soldier facing & crouch visual
+    // Facing & articulated animation pose
     const targetYaw =
-      this.aiming || this.fireCooldown > 0.02
+      this.aiming || this.fireCooldown > 0.02 || this.cookingGrenade
         ? this.yaw + Math.PI
         : isMoving
         ? Math.atan2(this._move.x, this._move.z)
@@ -289,29 +467,52 @@ export class PlayerController {
     while (diff < -Math.PI) diff += Math.PI * 2;
     this.bodyYaw += diff * Math.min(1, dt * 12);
 
+    this.mesh.visible = !this.overrideHideMesh;
     this.mesh.position.copy(this.position);
     this.mesh.rotation.set(0, this.bodyYaw, 0);
-    const targetScaleY = this.crouching ? 0.76 : 1;
-    this.mesh.scale.y += (targetScaleY - this.mesh.scale.y) * Math.min(1, dt * 12);
 
-    // Walk animation + footsteps
+    if (this.throwAnimTimer > 0) this.throwAnimTimer -= dt;
+    let pose = 'idle';
+    if (this.throwAnimTimer > 0) pose = 'throw';
+    else if (this.reloading) pose = 'reload';
+    else if (this.crouching) pose = this.aiming ? 'crouchAim' : 'crouch';
+    else if (this.aiming) pose = 'aim';
+    else if (this.sprinting) pose = 'sprint';
+    else if (isMoving) pose = 'walk';
+
     if (isMoving && this.grounded) {
-      const rate = this.sprinting ? 1.55 : this.crouching ? 0.55 : 1.0;
+      const rate = this.sprinting ? 1.5 : this.crouching ? 0.65 : 1.0;
       this.walkCycle += dt * rate;
-      this.mesh.userData.walk(this.walkCycle);
       this.stepTimer -= dt * rate;
       if (this.stepTimer <= 0) {
         this.audio.play('step');
-        this.stepTimer = 0.42;
+        this.stepTimer = 0.4;
       }
     } else {
-      this.mesh.userData.walk(0);
+      this.walkCycle += dt * 0.5;
       this.stepTimer = 0.1;
     }
+    this.mesh.userData.setPose(pose, this.walkCycle, dt);
 
-    // Noise level for stealth systems
     const targetNoise = !isMoving ? 0.05 : this.crouching ? 0.18 : this.sprinting ? 0.92 : 0.48;
     this.noiseLevel += (targetNoise - this.noiseLevel) * Math.min(1, dt * 6);
+
+    // Grenade cook & release (G)
+    const gHeld = this.input.isDown('KeyG');
+    if (gHeld && this.grenades > 0 && this.canShoot) {
+      if (!this.cookingGrenade) {
+        this.cookingGrenade = true;
+        this.cookTime = 0;
+        this.audio.play('grenadePin');
+      }
+      this.cookTime += dt;
+      if (this.cookTime >= 2.15) {
+        this._releaseGrenade();
+      }
+    } else if (this.cookingGrenade && !gHeld) {
+      this._releaseGrenade();
+    }
+    this._updateGrenadeArc();
 
     // Reloading & firing
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
@@ -328,11 +529,25 @@ export class PlayerController {
     }
 
     const wantsShot = this.input.consumeShot() || this.input.isFiringHeld();
-    if (wantsShot && this.canShoot && !this.reloading && this.fireCooldown <= 0) {
+    if (wantsShot && this.canShoot && !this.cookingGrenade && !this.reloading && this.fireCooldown <= 0) {
       this._tryShoot();
     }
 
-    this.updateCamera(dt);
+    if (!this.cameraLock) this.updateCamera(dt);
+  }
+
+  _releaseGrenade() {
+    this.cookingGrenade = false;
+    this.arcLine.visible = false;
+    if (this.grenades <= 0) return;
+    this.grenades -= 1;
+    this.throwAnimTimer = 0.35;
+    const { origin, velocity } = this._computeGrenadeThrow();
+    const fuse = Math.max(0.65, 2.5 - this.cookTime * 0.65);
+    this.cookTime = 0;
+    if (this.onGrenadeThrow) {
+      this.onGrenadeThrow({ origin, velocity, fuse });
+    }
   }
 
   _tryShoot() {
@@ -343,50 +558,70 @@ export class PlayerController {
       return;
     }
     this.ammo -= 1;
-    this.fireCooldown = 0.19;
-    this.muzzleTimer = 0.06;
-    this.recoilPitch = Math.min(0.08, this.recoilPitch + 0.022);
-    this.screenShake = Math.min(0.4, this.screenShake + 0.045);
+    this.fireCooldown = 0.145;
+    this.muzzleTimer = 0.055;
+    this.recoilPitch = Math.min(0.11, this.recoilPitch + (this.aiming ? 0.017 : 0.025));
+    this.recoilYaw += (Math.random() - 0.5) * (this.aiming ? 0.008 : 0.014);
+    this.screenShake = Math.min(0.45, this.screenShake + 0.045);
     this.noiseLevel = 1.0;
 
-    // Face aim direction immediately for accurate muzzle origin
     this.bodyYaw = this.yaw + Math.PI;
     this.mesh.rotation.y = this.bodyYaw;
     this.audio.play('shot');
 
+    if (this.onShellEject) {
+      const ejectPos = new THREE.Vector3();
+      this.mesh.userData.muzzlePoint.getWorldPosition(ejectPos);
+      this.onShellEject(ejectPos, this._right.clone());
+    }
+
     if (this.onShot) {
       const ray = this.getAimRay();
-      const muzzlePos = new THREE.Vector3();
-      this.muzzle.getWorldPosition(muzzlePos);
-      const hit = this.onShot(ray.origin, ray.direction, muzzlePos);
-      if (hit && hit.hitEnemy) {
-        this.hitMarker = 1;
-        this.audio.play('hit');
-      }
+      // Slight natural hip-fire spread when not ADS
+      const spread = this.aiming ? 0.004 : 0.016;
+      ray.direction.x += (Math.random() - 0.5) * spread;
+      ray.direction.y += (Math.random() - 0.5) * spread;
+      ray.direction.z += (Math.random() - 0.5) * spread;
+      ray.direction.normalize();
+      this.mesh.userData.muzzlePoint.getWorldPosition(this._muzzleWorld);
+      this.onShot(ray.origin, ray.direction, this._muzzleWorld.clone());
     }
   }
 
   updateCamera(dt, instant = false) {
-    const desiredDist = this.aiming ? 2.45 : this.camDist;
-    const shoulder = this.aiming ? 0.62 : 0.45;
-    const headHeight = this.crouching ? 1.25 : 1.62;
-    const targetFov = this.aiming ? 42 : this.sprinting ? 64 : 58;
+    const desiredDist = this.aiming ? 2.25 : this.camDist;
+    const shoulder = this.aiming ? 0.68 : 0.48;
+    const headHeight = this.crouching ? 1.24 : 1.64;
+    const targetFov =
+      this.overrideFov !== null
+        ? this.overrideFov
+        : this.aiming
+        ? 40
+        : this.sprinting
+        ? 65
+        : 58;
 
-    this.camera.fov += (targetFov - this.camera.fov) * (instant ? 1 : Math.min(1, dt * 10));
+    this.camera.fov += (targetFov - this.camera.fov) * (instant ? 1 : Math.min(1, dt * 11));
     this.camera.updateProjectionMatrix();
 
     const effPitch = this.pitch - this.recoilPitch;
+    const effYaw = this.yaw + this.recoilYaw;
     const horiz = Math.cos(effPitch) * desiredDist;
     const vert = Math.sin(effPitch) * desiredDist;
 
-    const fwdX = -Math.sin(this.yaw);
-    const fwdZ = -Math.cos(this.yaw);
-    const rightX = Math.cos(this.yaw);
-    const rightZ = -Math.sin(this.yaw);
+    const fwdX = -Math.sin(effYaw);
+    const fwdZ = -Math.cos(effYaw);
+    const rightX = Math.cos(effYaw);
+    const rightZ = -Math.sin(effYaw);
+
+    const bob =
+      this.grounded && !this.aiming && this.input.getMoveAxes().z !== 0
+        ? Math.sin(this.walkCycle * (this.sprinting ? 11.5 : 7.0)) * (this.sprinting ? 0.055 : 0.025)
+        : 0;
 
     this._camTarget.set(
       this.position.x + rightX * shoulder,
-      this.position.y + headHeight,
+      this.position.y + headHeight + bob,
       this.position.z + rightZ * shoulder
     );
 
@@ -395,19 +630,15 @@ export class PlayerController {
 
     this._camPos.set(
       this._camTarget.x - fwdX * horiz + sx,
-      this._camTarget.y + vert + 0.35 + sy,
+      this._camTarget.y + vert + 0.34 + sy,
       this._camTarget.z - fwdZ * horiz
     );
 
-    // Keep camera above terrain
     const camGround = this.heightAt(this._camPos.x, this._camPos.z) + 0.65;
     if (this._camPos.y < camGround) this._camPos.y = camGround;
 
-    if (instant) {
-      this.camera.position.copy(this._camPos);
-    } else {
-      this.camera.position.lerp(this._camPos, Math.min(1, dt * 16));
-    }
+    if (instant) this.camera.position.copy(this._camPos);
+    else this.camera.position.lerp(this._camPos, Math.min(1, dt * 16));
 
     const lookAtPoint = this._camTarget
       .clone()

@@ -1,0 +1,390 @@
+/* Articulated procedural characters: tactical soldiers (with crouch, peek, sprint,
+   kneel-radio, grenade throw, flinch), local Kargil shepherd, and mountain goats.
+   Units: metres, +Z forward. */
+import { THREE } from './three-global.js';
+
+const texCache = new Map();
+
+function camoMaterial(key, base, spots, n = 90, size = 26) {
+  if (texCache.has(key)) return texCache.get(key);
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = base;
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = spots[i % spots.length];
+    g.beginPath();
+    g.ellipse(
+      Math.random() * 256,
+      Math.random() * 256,
+      Math.random() * size + 2,
+      Math.random() * size * 0.5 + 1,
+      Math.random() * 3,
+      0,
+      7
+    );
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.92, metalness: 0.04 });
+  texCache.set(key, m);
+  return m;
+}
+
+const solidMatCache = new Map();
+function smat(color, roughness = 0.85, metalness = 0.05) {
+  const key = `${color}_${roughness}_${metalness}`;
+  if (solidMatCache.has(key)) return solidMatCache.get(key);
+  const m = new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true });
+  solidMatCache.set(key, m);
+  return m;
+}
+
+function addMesh(parent, geo, mat, x = 0, y = 0, z = 0) {
+  const o = new THREE.Mesh(geo, typeof mat === 'number' ? smat(mat) : mat);
+  o.position.set(x, y, z);
+  o.castShadow = o.receiveShadow = true;
+  parent.add(o);
+  return o;
+}
+
+function box(p, w, h, d, m, x = 0, y = 0, z = 0) {
+  return addMesh(p, new THREE.BoxGeometry(w, h, d), m, x, y, z);
+}
+
+function cyl(p, r, h, m, x = 0, y = 0, z = 0, r2 = r, s = 10) {
+  return addMesh(p, new THREE.CylinderGeometry(r, r2, h, s), m, x, y, z);
+}
+
+function ball(p, r, m, x = 0, y = 0, z = 0) {
+  return addMesh(p, new THREE.SphereGeometry(r, 10, 8), m, x, y, z);
+}
+
+function grp(p, x = 0, y = 0, z = 0) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  if (p) p.add(g);
+  return g;
+}
+
+export function createRifle() {
+  const g = grp();
+  const metal = smat(0x202326, 0.38, 0.78);
+  const gunDark = smat(0x141618, 0.35, 0.82);
+  const wood = smat(0x5c3c22, 0.82, 0.05);
+  box(g, 0.065, 0.11, 0.44, metal, 0, 0, 0);
+  box(g, 0.055, 0.13, 0.28, wood, 0, -0.025, -0.34);
+  const barrel = cyl(g, 0.017, 0.54, gunDark, 0, 0.02, 0.46, 0.017, 8);
+  barrel.rotation.x = Math.PI / 2;
+  const mag = box(g, 0.045, 0.21, 0.075, gunDark, 0, -0.14, 0.08);
+  mag.rotation.x = 0.28;
+  box(g, 0.022, 0.055, 0.022, gunDark, 0, 0.075, 0.65);
+
+  const muzzlePoint = new THREE.Object3D();
+  muzzlePoint.position.set(0, 0.02, 0.74);
+  g.add(muzzlePoint);
+  g.userData.muzzlePoint = muzzlePoint;
+  return g;
+}
+
+/* Articulated soldier supporting roles:
+   arjun, thapa, rao, joseph, imran, enemy, caller, flanker, gunner */
+export function createTacticalSoldier(who = 'arjun') {
+  const isEnemy = who === 'enemy' || who === 'caller' || who === 'flanker' || who === 'gunner';
+  const cloth = isEnemy
+    ? camoMaterial(
+        who === 'flanker' ? 'foe_flank' : 'foe_std',
+        who === 'flanker' ? '#665f4d' : '#78705d',
+        ['#565041', '#8b836d', '#494538']
+      )
+    : camoMaterial('ind_std', '#636c42', ['#444d2a', '#85774b', '#2f351e']);
+  const rigColor = isEnemy ? 0x4b4639 : 0x444729;
+  const skin = who === 'thapa' ? 0xb47e56 : 0xa86f48;
+  const boot = 0x221c17;
+  const helmetCol =
+    who === 'caller' ? 0x6b6048 : who === 'flanker' ? 0x4b473a : isEnemy ? 0x867e67 : 0x434a2a;
+
+  const root = grp();
+  const hip = grp(root, 0, 0.9, 0);
+
+  // Legs with hip + knee pivots
+  const buildLeg = (side) => {
+    const thighPivot = grp(hip, side * 0.13, 0, 0);
+    box(thighPivot, 0.175, 0.39, 0.185, cloth, 0, -0.195, 0);
+    const knee = grp(thighPivot, 0, -0.39, 0);
+    box(knee, 0.155, 0.37, 0.165, cloth, 0, -0.185, 0);
+    box(knee, 0.175, 0.13, 0.25, boot, 0, -0.41, 0.045);
+    return { thigh: thighPivot, knee };
+  };
+  const legL = buildLeg(-1);
+  const legR = buildLeg(1);
+
+  // Torso (waist pivot so crouching/peeking/hunching tilts cleanly)
+  const torso = grp(hip, 0, 0.02, 0);
+  box(torso, 0.46, 0.56, 0.27, cloth, 0, 0.3, 0);
+  box(torso, 0.48, 0.09, 0.29, 0x35311e, 0, 0.04, 0); // Belt
+  box(torso, 0.42, 0.34, 0.3, rigColor, 0, 0.31, 0.01); // Tactical vest/webbing
+
+  if (who === 'gunner') {
+    box(torso, 0.56, 0.14, 0.3, 0x5c5540, 0, 0.53, 0); // Heavy shoulder pauldrons
+    box(torso, 0.36, 0.1, 0.06, 0x9b8244, 0, 0.3, 0.17); // Ammo bandolier
+  }
+
+  // Backpack & role markers
+  const pack = box(torso, 0.36, 0.42, 0.18, isEnemy ? 0x565041 : 0x50532c, 0, 0.34, -0.22);
+  let radioBeacon = null;
+  if (who === 'imran' || who === 'caller') {
+    box(torso, 0.24, 0.3, 0.12, smat(0x232629, 0.45, 0.65), 0, 0.38, -0.35);
+    cyl(torso, 0.008, 0.85, smat(0x111111, 0.4, 0.8), 0.1, 0.9, -0.35);
+    if (who === 'caller') {
+      radioBeacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.055, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xffa833 })
+      );
+      radioBeacon.position.set(0.1, 1.33, -0.35);
+      torso.add(radioBeacon);
+    }
+  }
+  if (who === 'joseph') {
+    box(torso, 0.14, 0.04, 0.02, 0xc0262c, 0, 0.36, -0.32);
+    box(torso, 0.04, 0.14, 0.02, 0xc0262c, 0, 0.36, -0.32);
+  }
+
+  // Head + removable helmet (pops off on headshot!)
+  const head = grp(torso, 0, 0.61, 0);
+  ball(head, 0.145, skin, 0, 0.14, 0);
+  const helmet = ball(head, 0.175, helmetCol, 0, 0.2, 0);
+  helmet.scale.y = 0.72;
+  if (who === 'rao') box(head, 0.28, 0.03, 0.13, 0x31361e, 0, 0.18, 0.16);
+  if (who === 'thapa') box(head, 0.14, 0.028, 0.03, 0x2a2019, 0, 0.095, 0.138);
+  if (who === 'flanker') box(head, 0.26, 0.06, 0.26, 0x352e27, 0, 0.11, 0);
+
+  // Arms
+  const buildArm = (side) => {
+    const sh = grp(torso, side * 0.3, 0.52, 0);
+    box(sh, 0.125, 0.48, 0.125, cloth, 0, -0.24, 0);
+    box(sh, 0.11, 0.11, 0.11, skin, 0, -0.52, 0);
+    return sh;
+  };
+  const armL = buildArm(-1);
+  const armR = buildArm(1);
+
+  // Rifle anchored to torso right hand space
+  const rifle = createRifle();
+  rifle.position.set(0.11, 0.31, 0.31);
+  rifle.rotation.y = -0.06;
+  torso.add(rifle);
+
+  // Handset prop for radio callers
+  let handset = null;
+  if (who === 'caller' || who === 'imran') {
+    handset = box(armL, 0.06, 0.16, 0.04, 0x1d1f21, 0, -0.52, 0.06);
+    handset.visible = false;
+  }
+
+  root.userData.parts = { hip, torso, head, helmet, armL, armR, legL, legR, rifle, pack, radioBeacon, handset };
+  root.userData.muzzlePoint = rifle.userData.muzzlePoint;
+  root.userData.helmetColor = helmetCol;
+  root.userData.isEnemy = isEnemy;
+  root.userData.role = who;
+
+  let currentCrouch = 0;
+  let currentLean = 0;
+  let flinchVal = 0;
+
+  root.userData.triggerFlinch = (amt = 1) => {
+    flinchVal = Math.min(1.2, flinchVal + amt);
+  };
+
+  root.userData.setPose = (pose = 'idle', t = 0, dt = 0.016) => {
+    flinchVal = Math.max(0, flinchVal - dt * 6);
+    const lerpRate = Math.min(1, dt * 11);
+
+    const isCrouch = pose === 'crouch' || pose === 'crouchAim' || pose === 'radio' || pose === 'reload';
+    const targetCrouch = isCrouch ? (pose === 'radio' ? 0.34 : 0.27) : 0;
+    const targetLean = pose === 'peekLeft' ? 0.22 : pose === 'peekRight' ? -0.22 : 0;
+
+    currentCrouch += (targetCrouch - currentCrouch) * lerpRate;
+    currentLean += (targetLean - currentLean) * lerpRate;
+
+    hip.position.y = 0.9 - currentCrouch;
+    hip.rotation.z = currentLean;
+
+    let torsoPitch = -flinchVal * 0.28;
+    let legSwing = 0;
+    let kneeBendL = 0;
+    let kneeBendR = 0;
+    let armLPitch = -0.82;
+    let armRPitch = -0.82;
+    let armLRoll = 0.42;
+    let armRRoll = -0.06;
+
+    if (pose === 'walk') {
+      legSwing = Math.sin(t * 7.2) * 0.48;
+      kneeBendL = Math.max(0, -Math.sin(t * 7.2)) * 0.52;
+      kneeBendR = Math.max(0, Math.sin(t * 7.2)) * 0.52;
+      torsoPitch += 0.08;
+      hip.position.y += Math.abs(Math.sin(t * 7.2)) * 0.035;
+    } else if (pose === 'sprint') {
+      legSwing = Math.sin(t * 12.2) * 0.85;
+      kneeBendL = Math.max(0, -Math.sin(t * 12.2)) * 0.95;
+      kneeBendR = Math.max(0, Math.sin(t * 12.2)) * 0.95;
+      torsoPitch += 0.32;
+      hip.position.y += Math.abs(Math.sin(t * 12.2)) * 0.06;
+      armLPitch = -0.45 + Math.sin(t * 12.2) * 0.35;
+      armRPitch = -0.58 - Math.sin(t * 12.2) * 0.3;
+    } else if (pose === 'crouch' || pose === 'crouchAim') {
+      torsoPitch += pose === 'crouchAim' ? 0.16 : 0.28;
+      legL.thigh.rotation.x = -0.85;
+      legR.thigh.rotation.x = -0.7;
+      kneeBendL = 1.05;
+      kneeBendR = 0.95;
+      if (pose === 'crouchAim') {
+        armLPitch = -1.25;
+        armRPitch = -1.25;
+      }
+    } else if (pose === 'aim' || pose === 'peekLeft' || pose === 'peekRight') {
+      torsoPitch += 0.06;
+      armLPitch = -1.28;
+      armRPitch = -1.28;
+      rifle.position.set(0.11, 0.37, 0.35);
+    } else if (pose === 'reload') {
+      torsoPitch += 0.24;
+      armLPitch = -0.9 + Math.sin(t * 9) * 0.22;
+      armRPitch = -0.65;
+      legL.thigh.rotation.x = -0.75;
+      legR.thigh.rotation.x = -0.5;
+      kneeBendL = 0.95;
+      kneeBendR = 0.85;
+    } else if (pose === 'radio') {
+      torsoPitch += 0.26;
+      legL.thigh.rotation.x = -1.1;
+      legR.thigh.rotation.x = -0.35;
+      kneeBendL = 1.3;
+      kneeBendR = 1.1;
+      armLPitch = -1.65;
+      armLRoll = 0.15;
+      armRPitch = -0.45;
+    } else if (pose === 'throw') {
+      torsoPitch -= 0.12;
+      armRPitch = -2.2 + Math.sin(t * 14) * 0.4;
+      armLPitch = -0.9;
+    } else if (pose === 'pointUp') {
+      armRPitch = -1.95;
+      armRRoll = -0.25;
+      armLPitch = -0.3;
+      torsoPitch += -0.05;
+    } else {
+      // Idle breath sway
+      torsoPitch += Math.sin(t * 2.1) * 0.025;
+      rifle.position.set(0.11, 0.31, 0.31);
+    }
+
+    if (pose !== 'crouch' && pose !== 'crouchAim' && pose !== 'radio' && pose !== 'reload') {
+      legL.thigh.rotation.x = legSwing;
+      legR.thigh.rotation.x = -legSwing;
+    }
+    legL.knee.rotation.x = kneeBendL;
+    legR.knee.rotation.x = kneeBendR;
+    torso.rotation.x = torsoPitch;
+    armL.rotation.x = armLPitch;
+    armL.rotation.z = armLRoll;
+    armR.rotation.x = armRPitch;
+    armR.rotation.z = armRRoll;
+
+    if (handset) handset.visible = pose === 'radio';
+    if (radioBeacon) {
+      const pulse = pose === 'radio' ? 0.5 + 0.5 * Math.sin(t * 16) : 0.25;
+      radioBeacon.material.color.setHex(pose === 'radio' ? (pulse > 0.5 ? 0xff4422 : 0xffcc44) : 0xffa833);
+      radioBeacon.scale.setScalar(pose === 'radio' ? 1.15 + pulse * 0.65 : 0.8);
+    }
+  };
+
+  // Backwards compatibility with older walk() calls
+  root.userData.walk = (s) => {
+    root.userData.setPose(Math.abs(s) > 0.001 ? 'walk' : 'idle', s, 0.03);
+  };
+
+  return root;
+}
+
+/* Local Kargil shepherd for Chapter 1 opening scene. */
+export function createShepherd() {
+  const g = grp();
+  const phiran = smat(0x7c6852, 0.96, 0.02); // Warm wool cloak
+  const shawl = smat(0xa89274, 0.95, 0.02);
+  const turban = smat(0xddd2be, 0.92, 0.02);
+  const skin = 0x9c6b49;
+
+  // Lower robe / legs
+  cyl(g, 0.2, 0.85, phiran, 0, 0.43, 0, 0.28, 10);
+  const torso = grp(g, 0, 0.85, 0);
+  box(torso, 0.46, 0.56, 0.3, phiran, 0, 0.28, 0);
+  box(torso, 0.52, 0.16, 0.34, shawl, 0, 0.48, 0); // Wrapped shawl over shoulders
+
+  const head = grp(torso, 0, 0.6, 0);
+  ball(head, 0.145, skin, 0, 0.14, 0);
+  box(head, 0.16, 0.08, 0.08, 0xd9d4cc, 0, 0.05, 0.11); // Grey beard
+  const cap = cyl(head, 0.175, 0.12, turban, 0, 0.24, 0, 0.165, 10);
+  cap.rotation.x = -0.08;
+
+  const armL = grp(torso, -0.28, 0.48, 0);
+  box(armL, 0.12, 0.48, 0.12, phiran, 0, -0.22, 0);
+  // Walking staff in left hand
+  cyl(armL, 0.022, 1.55, smat(0x523926, 0.9), -0.04, -0.08, 0.18, 0.018, 6);
+
+  const armR = grp(torso, 0.28, 0.48, 0);
+  box(armR, 0.12, 0.48, 0.12, phiran, 0, -0.22, 0);
+
+  g.userData.setPose = (pose = 'idle', t = 0) => {
+    if (pose === 'point') {
+      armR.rotation.x = -1.75 + Math.sin(t * 4) * 0.12;
+      armR.rotation.z = -0.25;
+      torso.rotation.x = 0.08 + Math.sin(t * 3) * 0.04;
+    } else if (pose === 'warn') {
+      armR.rotation.x = -1.35 + Math.sin(t * 6) * 0.25;
+      armL.rotation.x = -0.35;
+      torso.rotation.x = 0.12;
+    } else {
+      armR.rotation.x = -0.15;
+      armR.rotation.z = 0;
+      armL.rotation.x = -0.1;
+      torso.rotation.x = Math.sin(t * 1.8) * 0.03;
+    }
+  };
+  return g;
+}
+
+/* Mountain goat for the shepherd's herd in Chapter 1. */
+export function createMountainGoat(colorHex = 0xd9d2c5) {
+  const g = grp();
+  const coat = smat(colorHex, 0.95, 0.02);
+  const dark = smat(0x3a322b, 0.88, 0.05);
+
+  const body = box(g, 0.34, 0.32, 0.68, coat, 0, 0.48, 0);
+  const head = grp(body, 0, 0.16, 0.38);
+  box(head, 0.18, 0.18, 0.26, coat, 0, 0.05, 0.08);
+  const hornL = cyl(head, 0.015, 0.18, dark, -0.06, 0.19, -0.02, 0.008, 6);
+  hornL.rotation.x = -0.55;
+  hornL.rotation.z = 0.25;
+  const hornR = cyl(head, 0.015, 0.18, dark, 0.06, 0.19, -0.02, 0.008, 6);
+  hornR.rotation.x = -0.55;
+  hornR.rotation.z = -0.25;
+
+  const legs = [
+    [-0.12, 0.28, 0.22],
+    [0.12, 0.28, 0.22],
+    [-0.12, 0.28, -0.22],
+    [0.12, 0.28, -0.22],
+  ].map(([x, y, z]) => box(g, 0.075, 0.36, 0.075, dark, x, y - 0.08, z));
+
+  g.userData.update = (t, seed = 0) => {
+    head.rotation.x = 0.45 + Math.sin(t * 1.4 + seed) * 0.22;
+    body.position.y = 0.48 + Math.sin(t * 2.2 + seed) * 0.012;
+    legs[0].rotation.x = Math.sin(t * 0.8 + seed) * 0.04;
+  };
+  return g;
+}

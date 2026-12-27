@@ -7,11 +7,21 @@ Run `python -m http.server` in this folder, then open:
 - http://localhost:8000/scene.html (mountain visual scene demo)
 
 ## Folders
-- `models/` GLB files by category
+- `assets/textures/` CC0 Poly Haven 1K PBR maps (`rocky_terrain_02`, `snow_02`, `gravel`)
+- `assets/hdri/` CC0 Poly Haven sunset HDRI (`qwantani_sunset_1k.hdr`)
+- `models/` GLB files by category (`manifest.json` active)
 - `src/` asset and graphics code (`kargil-assets.js`, `kargil-graphics.js`)
-- `src/core/` shared game engine, input, player, combat, audio, atmosphere, checkpoints, HUD, chapter lifecycle
-- `src/chapters/` isolated chapter registry & modules (`ch00-sandbox.js` active)
-- `styles/` HUD and chapter-select UI styles
+- `src/core/` shared game engine, physics (`cannon-es`), ballistics, tactical AI, cutscenes, characters, input, player, audio, atmosphere, checkpoints, HUD, chapter lifecycle
+- `src/features/` opt-in per-chapter mechanics (`spotting.js` binoculars)
+- `src/chapters/` isolated chapter registry & modules (`ch00-sandbox.js`, `ch01-shepherds-warning.js` playable)
+- `styles/` HUD, AI tag, cutscene, binoculars, and chapter-select UI styles
+
+## Controls
+`WASD` Move · `Shift` Sprint / Steady Aim · `C` Crouch · `Space` Jump / Vault Low Cover · `LMB` Fire · `RMB / V` Aim · `G` Cook & Throw Frag Grenade · `B` Binoculars (Ch 1) · `R` Reload · `Q` Cycle Graphics (`Low`/`Med`/`High`) · `M` Mute Audio · `Esc` Pause
+
+## Assets & Licenses
+- Terrain PBR maps & HDRI: **Poly Haven** (CC0 1.0 Public Domain, no attribution required): `rocky_terrain_02`, `snow_02`, `gravel`, `qwantani_sunset`.
+- Physics runtime: `cannon-es@0.20.0` (MIT, loaded via jsDelivr ESM importmap).
 
 ## Audit: what is in the pack
 All models are low-poly placeholders built from simple shapes. None meets a realistic-art target.
