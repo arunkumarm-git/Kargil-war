@@ -391,6 +391,16 @@ export class AudioSystem {
         // Crisp tactical squad-command whistle/beep
         this._tone(880, 1180, 0.07, 0.07, 'triangle');
         break;
+      case 'artyCall':
+        // Friendly Bofors artillery fire-mission confirmation tone
+        this._tone(660, 880, 0.12, 0.08, 'sine');
+        this._tone(880, 1320, 0.18, 0.09, 'sine', 0.11);
+        break;
+      case 'radioDead':
+        // Sudden chilling VHF channel drop into dead static hiss
+        this._tone(1180, 220, 0.12, 0.1, 'square');
+        this._noise(1.9, 1800, 0.12, 0.4, 'bandpass');
+        break;
       default:
         break;
     }

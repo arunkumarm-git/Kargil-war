@@ -176,6 +176,20 @@ LINES = [
     ("Imran (Radio)", "[STATIC] Battalion HQ, this is Rao — Point 5140 is secured! Flag is going up at dawn!"),
     ("Havildar Thapa", "Well led, sahib. Joseph would be proud."),
     ("Lt. Sameer Rao", "Look north into the storm. Tiger Hill is waiting."),
+
+    # Chapter 5 — Tiger Hill (Early July 1999, Blizzard, Cold Meter, Bofors Artillery, Imran's Silence)
+    ("Lt. Sameer Rao", "A frontal assault on Tiger Hill would cost half the company. We take the sheer side in this storm."),
+    ("Imran (Radio)", "[STATIC] Save a cup of chai for me at the top, Arjun — I am holding the relay down below!"),
+    ("Havildar Thapa", "Keep moving between the fire braziers or the cold will take your hands before their rifles do."),
+    ("Havildar Thapa", "Too dug-in to rush! Aim straight at that cliff nest and press Y for a Bofors salvo!"),
+    ("Imran (Radio)", "[STATIC] Fire mission received — Bofors battery firing! Splash in three!"),
+    ("Lt. Sameer Rao", "Direct strike on the ridge! Push up Pitch Two while they are stunned!"),
+    ("Havildar Thapa", "Three summit positions left — call fire on the bunker and move together!"),
+    ("Lt. Sameer Rao", "Summit is ours! Raise the flag — let the whole Dras valley see it!"),
+    ("Imran (Radio)", "[STATIC] I can see the tricolor through the cloud break! Tell Thapa he owes me—"),
+    ("Lt. Sameer Rao", "Imran? Copy, Imran! You are breaking up — respond!"),
+    ("Havildar Thapa", "Try the lower relay… Imran?"),
+    ("Sepoy Arjun Singh", "…Only static."),
 ]
 
 
