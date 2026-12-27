@@ -70,21 +70,56 @@ function grp(p, x = 0, y = 0, z = 0) {
   return g;
 }
 
-export function createRifle() {
+export function createRifle(weaponId = 'insas') {
   const g = grp();
-  const metal = smat(0x202326, 0.38, 0.78);
-  const gunDark = smat(0x141618, 0.35, 0.82);
-  const wood = smat(0x5c3c22, 0.82, 0.05);
-  box(g, 0.065, 0.11, 0.44, metal, 0, 0, 0);
-  box(g, 0.055, 0.13, 0.28, wood, 0, -0.025, -0.34);
-  const barrel = cyl(g, 0.017, 0.54, gunDark, 0, 0.02, 0.46, 0.017, 8);
-  barrel.rotation.x = Math.PI / 2;
-  const mag = box(g, 0.045, 0.21, 0.075, gunDark, 0, -0.14, 0.08);
-  mag.rotation.x = 0.28;
-  box(g, 0.022, 0.055, 0.022, gunDark, 0, 0.075, 0.65);
+  const metal = smat(0x202326, 0.36, 0.78);
+  const gunDark = smat(0x141618, 0.32, 0.85);
+  const wood = smat(0x633c1f, 0.78, 0.06);
+  const oliveWood = smat(0x4f5434, 0.82, 0.05);
+  const orangeMag = smat(0xd4712a, 0.48, 0.08); // Iconic INSAS translucent amber-orange 5.56 mag!
+
+  let muzzleZ = 0.76;
+  let muzzleY = 0.025;
+
+  if (weaponId === 'slr') {
+    // L1A1 SLR 7.62 Marksman Rifle: LONG walnut wood stock/foregrip + slim extended barrel + 4x scope!
+    box(g, 0.062, 0.105, 0.5, metal, 0, 0, 0.02);
+    box(g, 0.055, 0.145, 0.36, wood, 0, -0.025, -0.39); // Long walnut stock
+    box(g, 0.068, 0.085, 0.34, wood, 0, -0.005, 0.36); // Long wood handguard
+    const barrel = cyl(g, 0.015, 0.74, gunDark, 0, 0.022, 0.62, 0.014, 8);
+    barrel.rotation.x = Math.PI / 2;
+    box(g, 0.042, 0.16, 0.095, gunDark, 0, -0.11, 0.06); // Straight 7.62 box mag
+    // Top optic mount & 4x scope!
+    box(g, 0.026, 0.045, 0.18, metal, 0, 0.075, 0.02);
+    const scope = cyl(g, 0.028, 0.28, gunDark, 0, 0.115, 0.04, 0.032, 10);
+    scope.rotation.x = Math.PI / 2;
+    muzzleZ = 1.0;
+  } else if (weaponId === 'smg' || weaponId === 'carbine') {
+    // 9mm Carbine: compact close-quarters body + perforated barrel shroud + folded wire stock + short straight mag!
+    box(g, 0.068, 0.095, 0.28, metal, 0, 0, -0.02);
+    box(g, 0.048, 0.04, 0.2, gunDark, 0, 0.01, -0.25); // Compact folded wire stock
+    const shroud = cyl(g, 0.028, 0.28, metal, 0, 0.015, 0.24, 0.028, 8);
+    shroud.rotation.x = Math.PI / 2;
+    const mag = box(g, 0.035, 0.2, 0.052, gunDark, 0, -0.13, 0.05);
+    mag.rotation.x = 0.04;
+    box(g, 0.02, 0.042, 0.02, gunDark, 0, 0.052, 0.36);
+    muzzleZ = 0.42;
+    muzzleY = 0.015;
+  } else {
+    // INSAS 5.56 Assault Rifle: dark steel receiver + olive-tan foregrip + unmistakable orange curved mag!
+    box(g, 0.068, 0.115, 0.44, metal, 0, 0, 0);
+    box(g, 0.056, 0.13, 0.29, oliveWood, 0, -0.02, -0.35);
+    box(g, 0.072, 0.09, 0.24, orangeMag, 0, -0.005, 0.28); // Iconic orange-tan INSAS handguard
+    const barrel = cyl(g, 0.017, 0.56, gunDark, 0, 0.022, 0.48, 0.016, 8);
+    barrel.rotation.x = Math.PI / 2;
+    const mag = box(g, 0.048, 0.23, 0.08, orangeMag, 0, -0.145, 0.08);
+    mag.rotation.x = 0.3;
+    box(g, 0.024, 0.065, 0.024, gunDark, 0, 0.082, 0.66); // Tall front sight post
+    muzzleZ = 0.78;
+  }
 
   const muzzlePoint = new THREE.Object3D();
-  muzzlePoint.position.set(0, 0.02, 0.74);
+  muzzlePoint.position.set(0, muzzleY, muzzleZ);
   g.add(muzzlePoint);
   g.userData.muzzlePoint = muzzlePoint;
   return g;
@@ -92,7 +127,7 @@ export function createRifle() {
 
 /* Articulated soldier supporting roles:
    arjun, thapa, rao, joseph, imran, enemy, caller, flanker, gunner */
-export function createTacticalSoldier(who = 'arjun') {
+export function createTacticalSoldier(who = 'arjun', weaponId = 'insas') {
   const isEnemy = who === 'enemy' || who === 'caller' || who === 'flanker' || who === 'gunner';
   const isDriver = who === 'driver';
   const cloth = isEnemy
@@ -185,7 +220,7 @@ export function createTacticalSoldier(who = 'arjun') {
   const armR = buildArm(1);
 
   // Rifle anchored to torso right hand space (hidden for unarmed convoy driver)
-  let rifle = createRifle();
+  let rifle = createRifle(weaponId);
   rifle.position.set(0.11, 0.31, 0.31);
   rifle.rotation.y = -0.06;
   if (isDriver) rifle.visible = false;

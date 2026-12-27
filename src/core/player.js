@@ -261,6 +261,9 @@ export class PlayerController {
       slot.reserve = i === 0 ? reserve : slot.def.reserveDefault;
     });
     this._syncWeaponToFields();
+    if (this.mesh.userData.swapWeaponModel) {
+      this.mesh.userData.swapWeaponModel(this.getActiveWeapon().id);
+    }
     this.grenades = grenades;
     this.smokeGrenades = 2;
     this.reloading = false;

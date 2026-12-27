@@ -122,7 +122,7 @@ LINES = [
     ("Lt. Sameer Rao", "Keep pace with the convoy! Take out the spotters on the west rock wall before they walk shells onto our tires."),
     ("Havildar Thapa", "Highway is open! Stay off the center lane — stick near the retaining wall and jersey barriers!"),
     ("Havildar Thapa", "Spotter with a radio on the ledge — drop him before the barrage tightens!"),
-    ("Havildar Thapa", "Whistle! Inside the culvert NOW — get under the concrete roof!"),
+    ("Havildar Thapa", "Get down! Inside the culvert NOW — under the concrete roof!"),
     ("Havildar Thapa", "Shell bracket clearing! Move up with the trucks!"),
     ("Imran (Radio)", "[STATIC] Lead truck took a near miss on the straight! Watch the smoke — engine is going up!"),
     ("Convoy Driver", "Axle is gone — I cannot move my leg! Help, someone!"),

@@ -53,6 +53,7 @@ export class ChapterManager {
       onSelectChapter: (id) => this.startChapter(id),
       onCycleQuality: () => this.cycleQuality(),
       onToggleMute: () => this.toggleMute(),
+      onToggleFullscreen: () => this.toggleFullscreen(),
       onToggleDifficulty: () => this.toggleDifficulty(),
       onSpeak: (speaker, text) => this.voice.speak(speaker, text),
       onStopVoice: () => this.voice.stop(),
@@ -269,6 +270,14 @@ export class ChapterManager {
     this.hud.showScreen('menu');
   }
 
+  toggleFullscreen() {
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  }
+
   async startChapter(id) {
     if (this.loading) return;
     const meta = CHAPTER_REGISTRY.find((c) => c.id === id);
@@ -277,6 +286,10 @@ export class ChapterManager {
     this.loading = true;
     this.audio.unlock();
     this.audio.play('uiClick');
+    // Launch straight into fullscreen while still inside the user's click gesture!
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
 
     try {
       await preloadRuntimeModels();
@@ -440,6 +453,7 @@ export class ChapterManager {
 
     if (this.input.consumeGlobalJustPressed('KeyQ')) this.cycleQuality();
     if (this.input.consumeGlobalJustPressed('KeyM')) this.toggleMute();
+    if (this.input.consumeGlobalJustPressed('KeyF')) this.toggleFullscreen();
     if (
       this.input.consumeGlobalJustPressed('Escape') ||
       this.input.consumeGlobalJustPressed('KeyP')

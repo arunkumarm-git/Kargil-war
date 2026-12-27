@@ -8,7 +8,7 @@ import '../kargil-assets.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { createTacticalSoldier, createShepherd, createMountainGoat, createYak } from './characters.js';
+import { createTacticalSoldier, createShepherd, createMountainGoat, createYak, createRifle } from './characters.js';
 
 const gltfLoader = new GLTFLoader();
 const fbxLoader = new FBXLoader();
@@ -286,13 +286,14 @@ export function createSoldier(who = 'arjun', weaponId = 'insas') {
   const entry = hasAsset(namedPath) ? glbCache.get(namedPath) : null;
   if (!entry) {
     if (who === 'shepherd') return createShepherd();
-    const soldier = createTacticalSoldier(who);
-    const fbxGun = createWeaponModel(weaponId);
-    if (fbxGun && soldier.userData.attachWeaponVisual) {
-      soldier.userData.attachWeaponVisual(fbxGun);
-    }
+    const soldier = createTacticalSoldier(who, weaponId);
+    // Use unmistakable per-weapon silhouettes (orange-mag INSAS, long scoped walnut SLR, compact SMG, shoulder RL-1)!
     soldier.userData.swapWeaponModel = (newWeaponId) => {
-      const nextGun = createWeaponModel(newWeaponId);
+      if (newWeaponId === 'rl1') {
+        if (soldier.userData.parts?.rifle) soldier.userData.parts.rifle.visible = false;
+        return;
+      }
+      const nextGun = createRifle(newWeaponId);
       if (nextGun && soldier.userData.attachWeaponVisual) {
         soldier.userData.attachWeaponVisual(nextGun);
       }

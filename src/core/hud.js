@@ -41,6 +41,7 @@ export class HudSystem {
         <div id="hud-top-right">
           <button id="btn-quality" class="pill-btn" title="Cycle Graphics (Q)">GFX: MED</button>
           <button id="btn-mute" class="pill-btn" title="Mute Audio (M)">SFX: ON</button>
+          <button id="btn-fullscreen" class="pill-btn" title="Fullscreen (F)">FS</button>
           <button id="btn-pause" class="pill-btn" title="Pause (Esc)">PAUSE</button>
           <div id="hud-fps">-- FPS</div>
         </div>
@@ -259,6 +260,7 @@ export class HudSystem {
     q('menu-gfx-btn').onclick = () => this.cb.onCycleQuality && this.cb.onCycleQuality();
     q('btn-mute').onclick = () => this.cb.onToggleMute && this.cb.onToggleMute();
     q('menu-mute-btn').onclick = () => this.cb.onToggleMute && this.cb.onToggleMute();
+    q('btn-fullscreen').onclick = () => this.cb.onToggleFullscreen && this.cb.onToggleFullscreen();
     q('btn-pause').onclick = () => this.cb.onPause && this.cb.onPause();
     q('btn-resume').onclick = () => this.cb.onResume && this.cb.onResume();
     q('btn-restart-cp').onclick = () => this.cb.onRestartCheckpoint && this.cb.onRestartCheckpoint();

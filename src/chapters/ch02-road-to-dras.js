@@ -689,38 +689,39 @@ export default {
     hud.setChapterMeta('CH 2 · THE ROAD TO DRAS', 'NH-1D Supply Highway — May 1999', '');
     compass.setObjective({ label: 'DRAS CAMP', x: roadCenterX(-122), z: -122 });
 
-    // === ACT I: STAGING POINT BRIEFING ===
-    const sy = H(roadCenterX(132), 132);
+    // === ACT I: STAGING POINT BRIEFING (wide elevated angles completely clear of convoy trucks!) ===
+    const rx = roadCenterX(132);
+    const sy = H(rx, 132);
     cutscene.play(
       [
         {
           duration: 5.2,
-          fov: 50,
-          fromPos: new THREE.Vector3(roadCenterX(138) + 8.5, sy + 3.2, 138),
-          toPos: new THREE.Vector3(roadCenterX(132) + 4.5, sy + 2.4, 132),
-          fromLook: new THREE.Vector3(roadCenterX(122), sy + 1.8, 122),
-          toLook: new THREE.Vector3(roadCenterX(122), sy + 1.6, 122),
+          fov: 48,
+          fromPos: new THREE.Vector3(rx + 16.0, sy + 6.8, 146),
+          toPos: new THREE.Vector3(rx + 13.5, sy + 5.4, 134),
+          fromLook: new THREE.Vector3(rx, sy + 2.0, 126),
+          toLook: new THREE.Vector3(rx, sy + 1.8, 122),
           speaker: 'Battalion HQ (Radio)',
           text: '[STATIC] Supply convoy cleared for the Dras highway. Enemy guns on Tololing are bracketing the road. Deliver ammo and rations before nightfall.',
           onStart: () => audio.play('radioCall'),
         },
         {
           duration: 4.5,
-          fov: 46,
-          fromPos: new THREE.Vector3(roadCenterX(132) + 1.2, sy + 1.7, 135.5),
-          toPos: new THREE.Vector3(roadCenterX(132) - 0.5, sy + 1.6, 134.8),
-          fromLook: new THREE.Vector3(roadCenterX(132) - 3.2, sy + 1.35, 132),
-          toLook: new THREE.Vector3(roadCenterX(132) - 3.2, sy + 1.35, 132),
+          fov: 44,
+          fromPos: new THREE.Vector3(rx - 5.4, sy + 2.0, 137.0),
+          toPos: new THREE.Vector3(rx - 4.6, sy + 1.75, 135.4),
+          fromLook: new THREE.Vector3(rx - 3.2, sy + 1.35, 132),
+          toLook: new THREE.Vector3(rx - 3.2, sy + 1.38, 132),
           speaker: 'Naik Joseph',
           text: 'Stay close to the concrete culverts when those shells whistle, Arjun. I will set up triage behind the trucks if anyone drops.',
         },
         {
           duration: 4.2,
-          fov: 48,
-          fromPos: new THREE.Vector3(roadCenterX(133) - 2.2, sy + 2.1, 127.5),
-          toPos: new THREE.Vector3(roadCenterX(133) - 1.5, sy + 1.9, 129.0),
-          fromLook: new THREE.Vector3(roadCenterX(133) + 2.8, sy + 1.4, 133),
-          toLook: new THREE.Vector3(roadCenterX(133) + 2.8, sy + 1.4, 133),
+          fov: 44,
+          fromPos: new THREE.Vector3(rx + 6.6, sy + 2.15, 136.5),
+          toPos: new THREE.Vector3(rx + 5.4, sy + 1.85, 134.8),
+          fromLook: new THREE.Vector3(rx + 2.8, sy + 1.45, 133),
+          toLook: new THREE.Vector3(rx + 2.8, sy + 1.48, 133),
           speaker: 'Lt. Sameer Rao',
           text: 'Keep pace with the convoy! Take out the spotters on the west rock wall before they walk shells onto our tires.',
         },
@@ -765,11 +766,11 @@ export default {
       [
         {
           duration: 3.4,
-          fov: 42,
-          fromPos: new THREE.Vector3(tx + 7.5, ty + 2.4, tz + 9.0),
-          toPos: new THREE.Vector3(tx + 5.8, ty + 1.85, tz + 6.5),
-          fromLook: new THREE.Vector3(tx, ty + 1.7, tz),
-          toLook: new THREE.Vector3(tx, ty + 1.4, tz),
+          fov: 46,
+          fromPos: new THREE.Vector3(tx + 15.0, ty + 5.6, tz + 8.5),
+          toPos: new THREE.Vector3(tx + 11.8, ty + 4.2, tz + 4.0),
+          fromLook: new THREE.Vector3(tx, ty + 1.8, tz),
+          toLook: new THREE.Vector3(tx, ty + 1.5, tz),
           speaker: 'Imran (Radio)',
           text: '[STATIC] Lead truck took a near miss on the straight! Watch the smoke — engine is going up!',
           onStart: () => {
@@ -791,8 +792,8 @@ export default {
         {
           duration: 3.2,
           fov: 40,
-          fromPos: new THREE.Vector3(dx + 3.2, dy + 1.1, dz + 3.4),
-          toPos: new THREE.Vector3(dx + 2.4, dy + 0.9, dz + 2.5),
+          fromPos: new THREE.Vector3(dx + 5.2, dy + 1.55, dz + 2.8),
+          toPos: new THREE.Vector3(dx + 3.8, dy + 1.25, dz + 2.1),
           fromLook: new THREE.Vector3(dx, dy + 0.7, dz),
           toLook: new THREE.Vector3(dx, dy + 0.75, dz),
           speaker: 'Convoy Driver',
@@ -802,8 +803,8 @@ export default {
         {
           duration: 3.8,
           fov: 46,
-          fromPos: new THREE.Vector3(this._aidStationPos.x + 6.2, this._aidStationPos.y + 2.2, this._aidStationPos.z + 4.5),
-          toPos: new THREE.Vector3(this._aidStationPos.x + 4.6, this._aidStationPos.y + 1.85, this._aidStationPos.z + 2.8),
+          fromPos: new THREE.Vector3(this._aidStationPos.x + 8.0, this._aidStationPos.y + 2.8, this._aidStationPos.z + 4.0),
+          toPos: new THREE.Vector3(this._aidStationPos.x + 6.0, this._aidStationPos.y + 2.1, this._aidStationPos.z + 2.2),
           fromLook: new THREE.Vector3(this._aidStationPos.x, this._aidStationPos.y + 1.4, this._aidStationPos.z),
           toLook: new THREE.Vector3(dx, dy + 0.9, dz),
           speaker: 'Naik Joseph',
@@ -897,10 +898,10 @@ export default {
         {
           duration: 4.5,
           fov: 48,
-          fromPos: new THREE.Vector3(gx + 6.5, gy + 2.4, -114),
-          toPos: new THREE.Vector3(gx + 3.2, gy + 2.0, -118),
-          fromLook: new THREE.Vector3(gx, gy + 1.5, -123),
-          toLook: new THREE.Vector3(gx, gy + 1.4, -123),
+          fromPos: new THREE.Vector3(gx + 14.5, gy + 5.8, -108),
+          toPos: new THREE.Vector3(gx + 11.2, gy + 4.2, -116),
+          fromLook: new THREE.Vector3(gx, gy + 1.8, -123),
+          toLook: new THREE.Vector3(gx, gy + 1.5, -123),
           speaker: 'Imran (Radio)',
           text: '[STATIC] Convoy is inside Dras! Ammunition and rations unloaded — mailbag came through too, Arjun.',
           onStart: () => ctx.audio.play('radioCall'),
@@ -908,19 +909,19 @@ export default {
         {
           duration: 3.8,
           fov: 38,
-          fromPos: new THREE.Vector3(gx - 2.4, gy + 1.5, -119.5),
-          toPos: new THREE.Vector3(gx - 1.6, gy + 1.42, -120.2),
-          fromLook: new THREE.Vector3(gx, gy + 1.15, -121.5),
-          toLook: new THREE.Vector3(gx, gy + 1.15, -121.5),
+          fromPos: new THREE.Vector3(gx - 4.8, gy + 1.9, -115.5),
+          toPos: new THREE.Vector3(gx - 3.9, gy + 1.65, -117.2),
+          fromLook: new THREE.Vector3(gx - 1.5, gy + 1.25, -120.5),
+          toLook: new THREE.Vector3(gx - 1.5, gy + 1.25, -120.5),
           speaker: 'Sepoy Arjun Singh',
           text: 'A letter… from Chandigarh. Priya tied it with red thread.',
         },
         {
           duration: 4.4,
           fov: 42,
-          fromPos: new THREE.Vector3(gx + 1.2, gy + 1.5, -119.8),
-          toPos: new THREE.Vector3(gx + 0.6, gy + 1.6, -120.6),
-          fromLook: new THREE.Vector3(gx, gy + 1.2, -121.5),
+          fromPos: new THREE.Vector3(gx + 5.2, gy + 2.2, -117.5),
+          toPos: new THREE.Vector3(gx + 4.4, gy + 2.8, -118.8),
+          fromLook: new THREE.Vector3(gx, gy + 1.5, -122.0),
           toLook: new THREE.Vector3(-14, 34, -205),
           speaker: 'Sepoy Arjun Singh',
           text: 'Everything is ready for the wedding. Come home soon, Arjun.',
@@ -928,8 +929,8 @@ export default {
         {
           duration: 4.6,
           fov: 46,
-          fromPos: new THREE.Vector3(gx + 2.2, gy + 2.1, -118.5),
-          toPos: new THREE.Vector3(gx + 1.0, gy + 3.2, -119.5),
+          fromPos: new THREE.Vector3(gx + 6.5, gy + 3.2, -116.5),
+          toPos: new THREE.Vector3(gx + 5.2, gy + 4.6, -118.0),
           fromLook: new THREE.Vector3(-14, 38, -210),
           toLook: new THREE.Vector3(-16, 56, -220),
           speaker: 'Havildar Thapa',
@@ -1032,7 +1033,8 @@ export default {
         });
         if (this.coverShoutCd <= 0) {
           this.coverShoutCd = 16;
-          hud.queueSubtitle('Havildar Thapa', 'Whistle! Inside the culvert NOW — get under the concrete roof!', 3.2);
+          ctx.audio.play('mortarWhistle');
+          hud.queueSubtitle('Havildar Thapa', 'Get down! Inside the culvert NOW — under the concrete roof!', 3.2);
         }
       }
     }
