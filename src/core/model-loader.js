@@ -70,10 +70,13 @@ export async function preloadRuntimeModels() {
     await loadManifest();
     const tasks = [];
     const gltfs = [
-      'models/characters/soldier_ual.glb',
       'models/props/yak.gltf',
       'models/props/goat.gltf',
     ];
+    for (const role of ['arjun', 'thapa', 'rao', 'joseph', 'imran', 'enemy', 'shepherd']) {
+      const p = `models/characters/${role}.glb`;
+      if (hasAsset(p)) gltfs.push(p);
+    }
     for (const p of gltfs) if (hasAsset(p)) tasks.push(loadGltfCached(p));
     const fbxs = [
       'models/weapons/insas.fbx',
@@ -130,6 +133,19 @@ export function createWeaponModel(weaponId = 'insas') {
   if (!cached) return null;
   const clone = cached.clone(true);
   normalizeToLength(clone, spec.len);
+  // Orient FBX gun so barrel points cleanly along +Z forward (handles X-aligned Quaternius exports!)
+  clone.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(clone);
+  const sz = b.getSize(new THREE.Vector3());
+  if (sz.x > sz.z) {
+    clone.rotation.y = -Math.PI * 0.5;
+  }
+  // Center gun nicely at grip height
+  clone.updateMatrixWorld(true);
+  const b2 = new THREE.Box3().setFromObject(clone);
+  const c2 = b2.getCenter(new THREE.Vector3());
+  clone.position.sub(new THREE.Vector3(c2.x, c2.y, c2.z - sz.x * 0.12));
+
   clone.traverse((o) => {
     if (o.isMesh) {
       o.castShadow = true;
@@ -137,8 +153,8 @@ export function createWeaponModel(weaponId = 'insas') {
       const m = o.material;
       if (m && m.clone) {
         const cm = m.clone();
-        cm.metalness = 0.55;
-        cm.roughness = 0.48;
+        cm.metalness = 0.58;
+        cm.roughness = 0.45;
         o.material = cm;
       }
     }
@@ -186,12 +202,31 @@ export function tryCreateProp(name, targetHeight = 1.2) {
     });
     const mixer = entry.animations.length ? new THREE.AnimationMixer(clone) : null;
     if (mixer) {
+      // EXACT clip names first! (Previous /eat/i regex accidentally matched "dEATh"!)
       const idleClip =
-        entry.animations.find((c) => /idle|eat|graze/i.test(c.name)) || entry.animations[0];
-      if (idleClip) mixer.clipAction(idleClip).play();
+        entry.animations.find((c) => c.name === 'Idle') ||
+        entry.animations.find((c) => c.name === 'Eating') ||
+        entry.animations.find((c) => c.name === 'Idle_2') ||
+        entry.animations.find((c) => c.name === 'Idle_Headlow') ||
+        entry.animations.find((c) => !/death|attack|kick|hit|jump/i.test(c.name));
+      if (idleClip) {
+        const action = mixer.clipAction(idleClip);
+        action.setLoop(THREE.LoopRepeat, Infinity);
+        action.time = Math.random() * Math.max(0.5, idleClip.duration || 1);
+        action.play();
+      }
     }
+    let lastClock = null;
     clone.userData.update = (dtOrT) => {
-      if (mixer) mixer.update(dtOrT > 0.15 ? 0.016 : dtOrT);
+      if (!mixer) return;
+      if (typeof dtOrT === 'number' && dtOrT <= 0.12) {
+        mixer.update(dtOrT);
+      } else {
+        const now = typeof dtOrT === 'number' ? dtOrT : performance.now() * 0.001;
+        const delta = lastClock === null ? 0.016 : Math.min(0.05, Math.max(0.001, now - lastClock));
+        lastClock = now;
+        mixer.update(delta);
+      }
     };
     return clone;
   }
@@ -241,13 +276,28 @@ const POSE_TO_CLIP = {
   dead: ['Death01'],
 };
 
-/* Primary character factory: returns rigged Quaternius GLB soldier when loaded,
-   falling back gracefully to our articulated procedural character. */
+/* Primary character factory:
+   - Uses a named clothed GLB ONLY when present (e.g. models/characters/arjun.glb, enemy.glb).
+   - Otherwise uses our clothed, camo-textured, brown-skinned articulated tactical soldiers
+     equipped with REAL Quaternius FBX rifles (insas.fbx / slr.fbx / carbine.fbx)!
+   - Avoids using the bare green UAL1 mannequin mesh as a soldier skin. */
 export function createSoldier(who = 'arjun', weaponId = 'insas') {
-  const entry = glbCache.get('models/characters/soldier_ual.glb');
+  const namedPath = `models/characters/${who}.glb`;
+  const entry = hasAsset(namedPath) ? glbCache.get(namedPath) : null;
   if (!entry) {
     if (who === 'shepherd') return createShepherd();
-    return createTacticalSoldier(who);
+    const soldier = createTacticalSoldier(who);
+    const fbxGun = createWeaponModel(weaponId);
+    if (fbxGun && soldier.userData.attachWeaponVisual) {
+      soldier.userData.attachWeaponVisual(fbxGun);
+    }
+    soldier.userData.swapWeaponModel = (newWeaponId) => {
+      const nextGun = createWeaponModel(newWeaponId);
+      if (nextGun && soldier.userData.attachWeaponVisual) {
+        soldier.userData.attachWeaponVisual(nextGun);
+      }
+    };
+    return soldier;
   }
 
   const root = new THREE.Group();

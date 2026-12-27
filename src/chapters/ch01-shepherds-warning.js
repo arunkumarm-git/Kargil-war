@@ -664,6 +664,10 @@ export default {
     this.time += dt;
 
     if (this._shepherd) this._shepherd.userData.setPose(this.shepherdPose, this.time, dt);
+    if (this._rao && this.phase !== 'retreat') this._rao.userData.setPose('idle', this.time, dt);
+    if (this._imran && this.phase !== 'retreat') {
+      this._imran.userData.setPose(this.phase === 'intro' ? 'radio' : 'idle', this.time, dt);
+    }
     for (const a of this._animals) a.mesh.userData.update(this.time, a.seed);
     for (const c of this._cairns) c.userData.update(this.time);
     if (this._fireLight) {

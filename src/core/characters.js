@@ -173,10 +173,11 @@ export function createTacticalSoldier(who = 'arjun') {
   const armR = buildArm(1);
 
   // Rifle anchored to torso right hand space
-  const rifle = createRifle();
+  let rifle = createRifle();
   rifle.position.set(0.11, 0.31, 0.31);
   rifle.rotation.y = -0.06;
   torso.add(rifle);
+  const muzzlePoint = rifle.userData.muzzlePoint;
 
   // Handset prop for radio callers
   let handset = null;
@@ -186,10 +187,27 @@ export function createTacticalSoldier(who = 'arjun') {
   }
 
   root.userData.parts = { hip, torso, head, helmet, armL, armR, legL, legR, rifle, pack, radioBeacon, handset };
-  root.userData.muzzlePoint = rifle.userData.muzzlePoint;
+  root.userData.muzzlePoint = muzzlePoint;
   root.userData.helmetColor = helmetCol;
   root.userData.isEnemy = isEnemy;
   root.userData.role = who;
+
+  // Allows model-loader to replace the visual gun with real Quaternius FBX rifle while keeping muzzlePoint!
+  root.userData.attachWeaponVisual = (meshObj) => {
+    if (!meshObj) return;
+    torso.remove(rifle);
+    const holder = new THREE.Group();
+    holder.position.set(0.11, 0.34, 0.33);
+    holder.rotation.y = -0.05;
+    holder.add(meshObj);
+    // Re-attach muzzle anchor at tip of new barrel
+    const box3 = new THREE.Box3().setFromObject(meshObj);
+    muzzlePoint.position.set(0, 0.03, Math.max(0.45, box3.max.z));
+    holder.add(muzzlePoint);
+    torso.add(holder);
+    rifle = holder;
+    root.userData.parts.rifle = holder;
+  };
 
   let currentCrouch = 0;
   let currentLean = 0;
