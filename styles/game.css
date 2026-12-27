@@ -1393,3 +1393,58 @@ kbd {
   border-radius: 4px;
   border-left: 3px solid #b84a32;
 }
+
+/* Chapter 2 / Reusable Artillery Warning & Hard Cover HUD */
+#artillery-hud {
+  position: fixed;
+  top: 112px;
+  left: 20px;
+  width: 215px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: rgba(16, 18, 17, 0.72);
+  border: 1px solid rgba(226, 206, 162, 0.24);
+  border-radius: 6px;
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+  z-index: 12;
+}
+.art-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.art-badge {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+.art-badge.is-hard {
+  background: rgba(95, 195, 110, 0.26);
+  color: #b8f5bf;
+  border: 1px solid rgba(110, 220, 128, 0.7);
+}
+.art-badge.is-soft {
+  background: rgba(235, 185, 78, 0.26);
+  color: #ffe3a0;
+  border: 1px solid rgba(240, 195, 92, 0.65);
+}
+.art-badge.is-exposed {
+  background: rgba(220, 72, 54, 0.22);
+  color: #ffc5bd;
+  border: 1px solid rgba(235, 90, 70, 0.55);
+}
+.art-warn {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #ffdd7a;
+  letter-spacing: 0.06em;
+  animation: pulseLowHp 0.45s infinite alternate ease-in-out;
+}

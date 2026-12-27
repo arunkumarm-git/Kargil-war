@@ -94,18 +94,21 @@ export function createRifle() {
    arjun, thapa, rao, joseph, imran, enemy, caller, flanker, gunner */
 export function createTacticalSoldier(who = 'arjun') {
   const isEnemy = who === 'enemy' || who === 'caller' || who === 'flanker' || who === 'gunner';
+  const isDriver = who === 'driver';
   const cloth = isEnemy
     ? camoMaterial(
         who === 'flanker' ? 'foe_flank' : 'foe_std',
         who === 'flanker' ? '#665f4d' : '#78705d',
         ['#565041', '#8b836d', '#494538']
       )
+    : isDriver
+    ? camoMaterial('ind_drv', '#6e6a4a', ['#575439', '#7d7857', '#44422c'])
     : camoMaterial('ind_std', '#636c42', ['#444d2a', '#85774b', '#2f351e']);
-  const rigColor = isEnemy ? 0x4b4639 : 0x444729;
+  const rigColor = isEnemy ? 0x4b4639 : isDriver ? 0x564d36 : 0x444729;
   const skin = who === 'thapa' ? 0xb47e56 : 0xa86f48;
   const boot = 0x221c17;
   const helmetCol =
-    who === 'caller' ? 0x6b6048 : who === 'flanker' ? 0x4b473a : isEnemy ? 0x867e67 : 0x434a2a;
+    who === 'caller' ? 0x6b6048 : who === 'flanker' ? 0x4b473a : isEnemy ? 0x867e67 : isDriver ? 0x4d4b32 : 0x434a2a;
 
   const root = grp();
   const hip = grp(root, 0, 0.9, 0);
@@ -167,7 +170,7 @@ export function createTacticalSoldier(who = 'arjun') {
   box(head, 0.32, 0.055, 0.04, 0x1e2022, 0, 0.21, 0.145);
   box(head, 0.13, 0.048, 0.03, smat(0x283640, 0.25, 0.65), -0.07, 0.21, 0.165);
   box(head, 0.13, 0.048, 0.03, smat(0x283640, 0.25, 0.65), 0.07, 0.21, 0.165);
-  if (who === 'rao') box(head, 0.28, 0.03, 0.13, 0x31361e, 0, 0.18, 0.16);
+  if (who === 'rao' || who === 'driver') box(head, 0.28, 0.03, 0.13, 0x31361e, 0, 0.18, 0.16);
   if (who === 'thapa') box(head, 0.14, 0.028, 0.03, 0x2a2019, 0, 0.095, 0.138);
   if (who === 'flanker') box(head, 0.26, 0.06, 0.26, 0x352e27, 0, 0.11, 0);
 
@@ -181,10 +184,11 @@ export function createTacticalSoldier(who = 'arjun') {
   const armL = buildArm(-1);
   const armR = buildArm(1);
 
-  // Rifle anchored to torso right hand space
+  // Rifle anchored to torso right hand space (hidden for unarmed convoy driver)
   let rifle = createRifle();
   rifle.position.set(0.11, 0.31, 0.31);
   rifle.rotation.y = -0.06;
+  if (isDriver) rifle.visible = false;
   torso.add(rifle);
   const muzzlePoint = rifle.userData.muzzlePoint;
 

@@ -116,11 +116,23 @@ export class BriefingMap {
       </div>
     `;
     this.mountEl.appendChild(this.el);
+    this.kickerEl = this.el.querySelector('.bmap-kicker');
+    this.titleEl = this.el.querySelector('#bmap-title');
+    this.svgEl = this.el.querySelector('#bmap-svg');
+    this.notesEl = this.el.querySelector('.bmap-notes');
+    this._defaultKicker = this.kickerEl.textContent;
+    this._defaultTitle = this.titleEl.textContent;
+    this._defaultSvg = this.svgEl.innerHTML;
+    this._defaultNotes = this.notesEl.innerHTML;
     this.closeBtn = this.el.querySelector('#bmap-close-btn');
     this.closeBtn.onclick = () => this.hide();
   }
 
-  show({ onClose = null } = {}) {
+  show({ onClose = null, kicker = null, title = null, svgInner = null, notesHtml = null } = {}) {
+    this.kickerEl.textContent = kicker || this._defaultKicker;
+    this.titleEl.textContent = title || this._defaultTitle;
+    this.svgEl.innerHTML = svgInner || this._defaultSvg;
+    this.notesEl.innerHTML = notesHtml || this._defaultNotes;
     this.open = true;
     this.onClose = onClose;
     this._cooldown = 0.25;

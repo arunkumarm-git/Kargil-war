@@ -60,6 +60,12 @@ VOICE_CAST = {
         "pitch": "-4Hz",
         "fallback_voice": "en-AU-WilliamMultilingualNeural",
     },
+    "convoy driver": {
+        "voice": "en-IE-ConnorNeural",
+        "rate": "+2%",
+        "pitch": "-2Hz",
+        "fallback_voice": "en-IE-ConnorNeural",
+    },
 }
 
 # Exact dialogue lines (speaker, text) across Ch 0, Ch 1, chapter-manager, and squad-ai.
@@ -109,6 +115,25 @@ LINES = [
     ("Havildar Thapa", "INCOMING — GET DOWN!"),
     ("Sepoy Arjun Singh", "Hold still, Thapa — tying the dressing now!"),
     ("Lt. Sameer Rao", "Battalion HQ, cancel routine patrol — Batalik is fortified! Alert the Dras convoy immediately!"),
+
+    # Chapter 2 — The Road to Dras (May 1999)
+    ("Battalion HQ (Radio)", "[STATIC] Supply convoy cleared for the Dras highway. Enemy guns on Tololing are bracketing the road. Deliver ammo and rations before nightfall."),
+    ("Naik Joseph", "Stay close to the concrete culverts when those shells whistle, Arjun. I will set up triage behind the trucks if anyone drops."),
+    ("Lt. Sameer Rao", "Keep pace with the convoy! Take out the spotters on the west rock wall before they walk shells onto our tires."),
+    ("Havildar Thapa", "Highway is open! Stay off the center lane — stick near the retaining wall and jersey barriers!"),
+    ("Havildar Thapa", "Spotter with a radio on the ledge — drop him before the barrage tightens!"),
+    ("Havildar Thapa", "Whistle! Inside the culvert NOW — get under the concrete roof!"),
+    ("Havildar Thapa", "Shell bracket clearing! Move up with the trucks!"),
+    ("Imran (Radio)", "[STATIC] Lead truck took a near miss on the straight! Watch the smoke — engine is going up!"),
+    ("Convoy Driver", "Axle is gone — I cannot move my leg! Help, someone!"),
+    ("Naik Joseph", "Get smoke on the road, Arjun! Bandage his leg and bring him into Culvert Three — I am right here!"),
+    ("Sepoy Arjun Singh", "Got you, brother — hold on! Smoke out, covering me!"),
+    ("Naik Joseph", "Good pull, Arjun. Pressure is holding — I have him. Escort the remaining trucks into Dras!"),
+    ("Lt. Sameer Rao", "Dras Transit Camp ahead! Get those trucks past the barrier gate!"),
+    ("Imran (Radio)", "[STATIC] Convoy is inside Dras! Ammunition and rations unloaded — mailbag came through too, Arjun."),
+    ("Sepoy Arjun Singh", "A letter… from Chandigarh. Priya tied it with red thread."),
+    ("Sepoy Arjun Singh", "Everything is ready for the wedding. Come home soon, Arjun."),
+    ("Havildar Thapa", "Keep it dry, lad. Look up there — Tololing is next."),
 ]
 
 
