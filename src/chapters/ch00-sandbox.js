@@ -91,8 +91,9 @@ export default {
 
     // Upper bunker + flag objective
     world.add(placeOnTerrain(createAsset('bunker'), H, 0, -24.5, 0));
-    addObstacle(-1.9, -24.5, 1.3, 1.8, true, 'dirt');
-    addObstacle(1.9, -24.5, 1.3, 1.8, true, 'dirt');
+    addObstacle(-1.9, -24.5, 1.35, 1.95, true, 'dirt');
+    addObstacle(1.9, -24.5, 1.35, 1.95, true, 'dirt');
+    addObstacle(0, -23.3, 1.65, 1.35, true, 'dirt'); // Front sandbag bunker wall
     const flag = placeOnTerrain(createAsset('flag'), H, 4.4, -24.5, 0);
     world.add(flag);
     this._flag = flag;

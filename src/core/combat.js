@@ -124,7 +124,7 @@ export class CombatSystem {
       return true;
     };
     obsList.forEach((o, i) => {
-      if ((o.h || 1.6) < 0.85 || !o.blocksLOS) return;
+      if (o.isRoof || (o.h || 1.6) < 0.85 || !o.blocksLOS) return;
       const cand = [
         { id: `auto-${i}`, x: o.x, z: o.z - towardPlayerZ * (o.r + 0.95), normalX: 0, normalZ: towardPlayerZ, type: (o.h || 1.6) < 1.35 ? 'low' : 'high' },
       ];
@@ -275,7 +275,7 @@ export class CombatSystem {
     }
     for (let i = 0; i < this.obstacles.length; i++) {
       const o = this.obstacles[i];
-      if (!o.blocksLOS) continue;
+      if (!o.blocksLOS || o.isRoof) continue;
       const ox = o.x - a.x;
       const oz = o.z - a.z;
       const proj = ox * nx + oz * nz;
@@ -695,6 +695,7 @@ export class CombatSystem {
     let blockedObs = null;
     for (let i = 0; i < this.obstacles.length; i++) {
       const o = this.obstacles[i];
+      if (o.isRoof) continue;
       const base = o.y ?? this.heightAt(o.x, o.z);
       if (e.mesh.position.y > base + (o.h || 1.6)) continue;
       const ox = e.mesh.position.x - o.x;

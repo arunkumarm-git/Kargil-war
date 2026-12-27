@@ -586,6 +586,7 @@ export class PlayerController {
       const pRadius = 0.42;
       for (let i = 0; i < this.obstacles.length; i++) {
         const o = this.obstacles[i];
+        if (o.isRoof) continue;
         if (o.h !== undefined && this.position.y > (o.y || 0) + o.h) continue;
         const dx = this.position.x - o.x;
         const dz = this.position.z - o.z;

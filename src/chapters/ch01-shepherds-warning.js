@@ -463,14 +463,17 @@ export default {
     world.add(placeOnTerrain(createAsset('bunker'), H, 0, -91, 0));
     const enemyRadio = placeOnTerrain(createAsset('radio'), H, 2.2, -91.5, 0, 1.4);
     world.add(enemyRadio);
-    addObstacle(-2.0, -91, 1.3, 1.8, true, 'dirt');
-    addObstacle(2.0, -91, 1.3, 1.8, true, 'dirt');
+    addObstacle(-2.0, -91, 1.35, 1.95, true, 'dirt');
+    addObstacle(2.0, -91, 1.35, 1.95, true, 'dirt');
+    addObstacle(0, -89.8, 1.65, 1.35, true, 'dirt'); // Front sandbag bunker wall
     // 3. Right Overwatch Trench (binocular glint!)
     world.add(placeOnTerrain(createAsset('sandbagWall', 6, 3), H, 25, -85, -0.25));
     addObstacle(25, -85, 1.7, 1.1, true, 'dirt');
     // 4. Upper Hidden Nest on snow crest
     world.add(placeOnTerrain(createAsset('bunker'), H, -8, -111, 0.08));
-    addObstacle(-8, -111, 1.8, 1.8, true, 'dirt');
+    addObstacle(-9.8, -111, 1.35, 1.95, true, 'dirt');
+    addObstacle(-6.2, -111, 1.35, 1.95, true, 'dirt');
+    addObstacle(-8, -109.8, 1.65, 1.35, true, 'dirt');
 
     // Physics + destructible crates
     physics.configure({

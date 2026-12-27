@@ -165,23 +165,71 @@ export class BallisticsSystem {
         }
       }
 
-      // Ray-ordered obstacle vs enemy hit test so enemies in front of cover NEVER get shielded by invisible wall circles!
+      // Ray-ordered obstacle vs enemy hit test (supports overhead roofs/boxes + full-radius solid cylinders!)
       let bestObs = null;
       if (!dead) {
+        const segX = pr.pos.x - this._prev.x;
+        const segY = pr.pos.y - this._prev.y;
+        const segZ = pr.pos.z - this._prev.z;
+        const segLenSq = segX * segX + segY * segY + segZ * segZ;
         for (let j = 0; j < this.obstacles.length; j++) {
           const o = this.obstacles[j];
           if (!o.blocksLOS) continue;
+
+          if (o.isRoof) {
+            // Exact AABB slab test for culvert concrete roofs & overhangs (blocks Gunship overhead fire!)
+            const minX = o.x - o.halfW, maxX = o.x + o.halfW;
+            const minZ = o.z - o.halfD, maxZ = o.z + o.halfD;
+            const minY = o.yMin, maxY = o.yMax;
+            let t0 = 0, t1 = 1;
+            const axes = [
+              [this._prev.x, segX, minX, maxX],
+              [this._prev.y, segY, minY, maxY],
+              [this._prev.z, segZ, minZ, maxZ],
+            ];
+            let miss = false;
+            for (const [p0, dp, lo, hi] of axes) {
+              if (Math.abs(dp) < 1e-6) {
+                if (p0 < lo || p0 > hi) { miss = true; break; }
+              } else {
+                let ta = (lo - p0) / dp;
+                let tb = (hi - p0) / dp;
+                if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
+                t0 = Math.max(t0, ta);
+                t1 = Math.min(t1, tb);
+                if (t0 > t1) { miss = true; break; }
+              }
+            }
+            if (!miss && t0 <= 1) {
+              const hitDist = Math.sqrt(segLenSq) * t0;
+              if (!bestObs || hitDist < bestObs.dist) {
+                bestObs = { o, dist: hitDist };
+              }
+            }
+            continue;
+          }
+
           const base = o.y ?? this.heightAt(o.x, o.z);
           const h = o.h || 1.6;
-          if (pr.pos.y > base + h + 0.2 && this._prev.y > base + h + 0.2) continue;
-          const mid = new THREE.Vector3(o.x, Math.min(base + h, Math.max(base, pr.pos.y)), o.z);
-          const rEff = o.r * 0.88;
-          if (this._distToSegmentSq(mid, this._prev, pr.pos) < rEff * rEff) {
-            const dx = this._prev.x - o.x;
-            const dz = this._prev.z - o.z;
-            const distFromPrev = Math.hypot(dx, dz) - rEff;
-            if (!bestObs || distFromPrev < bestObs.dist) {
-              bestObs = { o, dist: Math.max(0, distFromPrev) };
+          if (pr.pos.y > base + h + 0.15 && this._prev.y > base + h + 0.15) continue;
+          if (pr.pos.y < base - 0.1 && this._prev.y < base - 0.1) continue;
+
+          // Closest point in XZ along bullet segment against FULL obstacle radius o.r (zero 12% shrink gaps!)
+          const xzLenSq = segX * segX + segZ * segZ;
+          const tXZ = xzLenSq > 1e-6
+            ? THREE.MathUtils.clamp(((o.x - this._prev.x) * segX + (o.z - this._prev.z) * segZ) / xzLenSq, 0, 1)
+            : 0;
+          const cx = this._prev.x + segX * tXZ;
+          const cy = this._prev.y + segY * tXZ;
+          const cz = this._prev.z + segZ * tXZ;
+          if (cy >= base - 0.1 && cy <= base + h + 0.15) {
+            const dx = cx - o.x;
+            const dz = cz - o.z;
+            if (dx * dx + dz * dz <= o.r * o.r) {
+              const hitDist = Math.max(0, Math.hypot(cx - this._prev.x, cz - this._prev.z) - o.r * 0.5);
+              if (!bestObs || hitDist < bestObs.dist) {
+                bestObs = { o, dist: hitDist };
+              }
             }
           }
         }

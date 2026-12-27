@@ -383,14 +383,25 @@ function createBlastCulvert(world, obstacles, x, y, z, label) {
   g.position.set(x, y, z);
   world.add(g);
 
-  // REAL obstacle colliders on back wall & end pillars (open East doorway!)
-  for (let oz = -4.2; oz <= 4.2; oz += 2.1) {
-    obstacles.push({ x: x - 2.82, z: z + oz, r: 0.9, h: 4.5, y, blocksLOS: true, material: 'rock' });
+  // Solid overlapping wall colliders on back wall & end pillars (ZERO bullet gaps!) + overhead concrete roof!
+  for (let oz = -4.5; oz <= 4.5; oz += 1.5) {
+    obstacles.push({ x: x - 2.82, z: z + oz, r: 1.05, h: 4.8, y, blocksLOS: true, material: 'rock' });
   }
   [-5.1, 5.1].forEach((sz) => {
-    for (let ox = -1.6; ox <= 2.2; ox += 1.9) {
-      obstacles.push({ x: x + ox, z: z + sz, r: 0.85, h: 4.5, y, blocksLOS: true, material: 'rock' });
+    for (let ox = -2.2; ox <= 2.5; ox += 1.15) {
+      obstacles.push({ x: x + ox, z: z + sz, r: 0.95, h: 4.8, y, blocksLOS: true, material: 'rock' });
     }
+  });
+  obstacles.push({
+    x,
+    z,
+    halfW: 3.3,
+    halfD: 5.8,
+    yMin: y + 3.9,
+    yMax: y + 4.9,
+    isRoof: true,
+    blocksLOS: true,
+    material: 'rock',
   });
 
   return { x, z, halfW: 3.1, halfD: 5.0, label, lamp };
