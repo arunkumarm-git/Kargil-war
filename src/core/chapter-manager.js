@@ -28,7 +28,7 @@ export class ChapterManager {
 
     this.input = new InputSystem(this.engine.renderer.domElement);
     this.audio = new AudioSystem();
-    this.voice = new VoiceSystem();
+    this.voice = new VoiceSystem(this.audio);
     this.audio.setMuted(this.progress.muted);
     this.voice.setMuted(this.progress.muted);
     this.input.onAnyGesture = () => {

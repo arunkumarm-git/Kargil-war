@@ -1,0 +1,182 @@
+"""Generate natural neural male voice-acting MP3 clips using edge-tts.
+
+Creates assets/voice/*.mp3 and assets/voice/manifest.json so VoiceSystem plays
+authentic, distinct male voices offline in the browser without robotic Web Speech API.
+Run: python scripts/generate-voices.py
+"""
+import asyncio
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+import edge_tts
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT_DIR = ROOT / "assets" / "voice"
+
+# Distinct confirmed-working Microsoft Neural MALE voices per character.
+# (Note: en-IN-PrabhatNeural and hi-IN-MadhurNeural currently return NoAudioReceived on the free endpoint.)
+VOICE_CAST = {
+    "local shepherd": {
+        "voice": "en-US-BrianNeural",
+        "rate": "-8%",
+        "pitch": "-8Hz",
+        "fallback_voice": "en-US-BrianNeural",
+    },
+    "havildar thapa": {
+        "voice": "en-US-ChristopherNeural",
+        "rate": "-5%",
+        "pitch": "-7Hz",
+        "fallback_voice": "en-US-ChristopherNeural",
+    },
+    "sepoy arjun singh": {
+        "voice": "en-US-AndrewMultilingualNeural",
+        "rate": "+2%",
+        "pitch": "+0Hz",
+        "fallback_voice": "en-US-AndrewNeural",
+    },
+    "lt. sameer rao": {
+        "voice": "en-GB-OliverNeural",
+        "rate": "+2%",
+        "pitch": "-3Hz",
+        "fallback_voice": "en-GB-OliverNeural",
+    },
+    "imran (radio)": {
+        "voice": "en-US-GuyNeural",
+        "rate": "+7%",
+        "pitch": "+2Hz",
+        "fallback_voice": "en-US-GuyNeural",
+    },
+    "battalion hq (radio)": {
+        "voice": "en-US-SteffanNeural",
+        "rate": "-2%",
+        "pitch": "-6Hz",
+        "fallback_voice": "en-US-SteffanNeural",
+    },
+    "naik joseph": {
+        "voice": "en-AU-WilliamMultilingualNeural",
+        "rate": "-2%",
+        "pitch": "-4Hz",
+        "fallback_voice": "en-AU-WilliamMultilingualNeural",
+    },
+}
+
+# Exact dialogue lines (speaker, text) across Ch 0, Ch 1, chapter-manager, and squad-ai.
+LINES = [
+    # Chapter 0 — Base Tactical Range
+    ("Havildar Thapa", "They dig in, crouch, and flank now. Hold G to cook a frag grenade, Space to vault low sandbags."),
+    ("Havildar Thapa", "Stop the Radio Caller before his flare finishes — or backup hits the ridge!"),
+    ("Havildar Thapa", "Crate cover splinters under fire. Flank right or flush the bunker with G."),
+    ("Havildar Thapa", "Sharp work, Arjun. Ready for the shepherd patrol."),
+
+    # Chapter 1 — Act I & II: Shepherd's Warning & HQ Briefing
+    ("Local Shepherd", "Sahib, listen! I went looking for my yak above the Jubbar stream — men are digging stone walls up in the snow."),
+    ("Local Shepherd", "They had heavy rifles and wore no army mark I know. And there are NO footprints leading up from our side."),
+    ("Battalion HQ (Radio)", "[STATIC] Copy your report. Expect 4 to 6 winter infiltrators. Send a light recon patrol to verify and log coordinates."),
+    ("Lt. Sameer Rao", "Do NOT get pinned in a frontal fight. Check the radio map and kit crate, Arjun — then follow Thapa north."),
+    ("Lt. Sameer Rao", "Stay low on the spur. Log all four bearings if you spot more than a camp."),
+
+    # Chapter 1 — Act III: Ascent & Clues
+    ("Havildar Thapa", "Pace your breathing up the switchbacks. Keep eyes on the snow."),
+    ("Havildar Thapa", "Fresh snow-cleared boot prints coming down from the north crest — none climbed from our side."),
+    ("Havildar Thapa", "Weathered tins and cut climbing stakes. They have been up here for weeks — not days."),
+    ("Havildar Thapa", "Stay crouched behind the stone ledge! Scan the ridge across the gorge for smoke, radio masts, and glint."),
+
+    # Chapter 1 — Act IV & V: Ambush, Smoke & Retreat
+    ("Havildar Thapa", "We are spotted! Red flare up — break contact and sprint back down to the outpost!"),
+    ("Imran (Radio)", "[STATIC] Coordinates logged — WAIT, that is a full platoon! Break contact NOW!"),
+    ("Havildar Thapa", "Heavy plunging fire! Throw smoke with T NOW to break their sightline and run!"),
+    ("Havildar Thapa", "Good smoke! They lost visual — MOVE, down to the bridge now!"),
+
+    # Chapter 1 — Thapa Hit Movie Cutscene & Carry Rescue
+    ("Havildar Thapa", "Bridge is covered — keep sprinting, Arjun! Go, go—"),
+    ("Sepoy Arjun Singh", "THAPA!! Hold on, Havildar sahib — I am right here!"),
+    ("Lt. Sameer Rao", "Get him on your shoulder, Arjun! We are laying covering fire from the gate — GO!"),
+    ("Havildar Thapa", "Move, Arjun… drop smoke if they pin us! Get us behind those sandbags!"),
+
+    # Chapter 1 — Ending Cutscene
+    ("Sepoy Arjun Singh", "The whole ridge is dug in… They were waiting for us. That was no patrol of five or six men."),
+    ("Havildar Thapa", "Those bunkers were not built in a day."),
+
+    # Shared Tactical Callouts (chapter-manager.js & squad-ai.js)
+    ("Havildar Thapa", "Radio man! Drop him before the flare brings reinforcements!"),
+    ("Havildar Thapa", "Backup on the ridge! Use cover and grenades!"),
+    ("Havildar Thapa", "Smoke out! Stay prone, Arjun — I have got your back!"),
+    ("Havildar Thapa", "Radio caller on the ridge — suppress him before backup arrives!"),
+]
+
+
+def norm_key(speaker: str, text: str) -> str:
+    clean = re.sub(r"\[STATIC\]", "", text, flags=re.IGNORECASE)
+    clean = re.sub(r"\s+", " ", clean).strip().lower()
+    return f"{speaker.strip().lower()}|{clean}"
+
+
+def tts_text(text: str) -> str:
+    t = re.sub(r"\[STATIC\]", "", text, flags=re.IGNORECASE).strip()
+    # Natural prosody cleanup so neural TTS pauses naturally without reading punctuation oddly
+    t = t.replace("go—", "go!").replace("—", ", ").replace("…", "... ")
+    # Expand single-key letters/abbreviations slightly where helpful for speech clarity
+    t = re.sub(r"\bNO\b", "no", t)
+    t = re.sub(r"\bNOT\b", "not", t)
+    t = re.sub(r"\bNOW\b", "now", t)
+    t = re.sub(r"\bWAIT\b", "wait", t)
+    t = re.sub(r"\bMOVE\b", "move", t)
+    t = re.sub(r"\bGO\b", "go", t)
+    t = re.sub(r"\bTHAPA!!", "Thapa!", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t
+
+
+async def synthesize_one(idx: int, speaker: str, text: str):
+    key = norm_key(speaker, text)
+    cast = VOICE_CAST[speaker.strip().lower()]
+    spoken = tts_text(text)
+
+    slug = re.sub(r"[^a-z0-9]+", "_", speaker.lower()).strip("_")
+    h = hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]
+    filename = f"{idx:02d}_{slug}_{h}.mp3"
+    out_path = OUT_DIR / filename
+
+    attempts = [
+        (cast["voice"], cast["rate"], cast["pitch"]),
+        (cast["voice"], cast["rate"], "+0Hz"),
+        (cast["fallback_voice"], "+0%", "+0Hz"),
+    ]
+    last_err = None
+    for voice, rate, pitch in attempts:
+        try:
+            comm = edge_tts.Communicate(spoken, voice=voice, rate=rate, pitch=pitch)
+            await comm.save(str(out_path))
+            size = out_path.stat().st_size if out_path.exists() else 0
+            if size > 1024:
+                print(f"OK   {filename:34s} {size:6d}B  [{voice} {rate} {pitch}]")
+                return key, f"assets/voice/{filename}"
+        except Exception as e:
+            last_err = e
+    raise RuntimeError(f"Failed to synthesize ({speaker}): {spoken} -> {last_err}")
+
+
+async def main():
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    # Remove stale mp3s so manifest stays clean
+    for old in OUT_DIR.glob("*.mp3"):
+        old.unlink()
+
+    sem = asyncio.Semaphore(4)
+    async def run_guarded(i, sp, tx):
+        async with sem:
+            return await synthesize_one(i, sp, tx)
+
+    results = await asyncio.gather(*(run_guarded(i + 1, sp, tx) for i, (sp, tx) in enumerate(LINES)))
+    manifest = {k: v for k, v in results}
+    manifest_path = OUT_DIR / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    total_kb = sum(p.stat().st_size for p in OUT_DIR.glob("*.mp3")) / 1024.0
+    print(f"\nGenerated {len(manifest)} natural male voice clips ({total_kb:.1f} KB total) -> {manifest_path}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
