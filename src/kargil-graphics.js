@@ -222,11 +222,11 @@ G.heightFog = () => {
   const C = T.ShaderChunk;
   C.fog_pars_vertex = '#ifdef USE_FOG\nvarying vec3 vFogW;\n#endif';
   C.fog_vertex = `#ifdef USE_FOG
-    vec3 fogT = mvPosition.xyz - viewMatrix[3].xyz;
+    vec3 _kFogT = mvPosition.xyz - viewMatrix[3].xyz;
     vFogW = vec3(
-      dot(fogT, viewMatrix[0].xyz),
-      dot(fogT, viewMatrix[1].xyz),
-      dot(fogT, viewMatrix[2].xyz)
+      dot(_kFogT, viewMatrix[0].xyz),
+      dot(_kFogT, viewMatrix[1].xyz),
+      dot(_kFogT, viewMatrix[2].xyz)
     );
   #endif`;
   C.fog_pars_fragment = `#ifdef USE_FOG
@@ -237,25 +237,25 @@ G.heightFog = () => {
     varying vec3 vFogW;
   #endif`;
   C.fog_fragment = `#ifdef USE_FOG
-    vec3 fRay = vFogW - cameraPosition;
-    float fLen = length(fRay);
-    vec3 fDir = fRay / max(fLen, 0.0001);
-    float fy0 = max(cameraPosition.y - uFogBaseY, -8.0);
-    float fy1 = max(vFogW.y - uFogBaseY, -8.0);
-    float fdy = fy1 - fy0;
-    float fk = max(uFogHeightFalloff, 0.001);
-    float fAvgH = abs(fk * fdy) > 0.0025
-      ? (exp(-fk * fy0) - exp(-fk * fy1)) / (fk * fdy)
-      : exp(-fk * 0.5 * (fy0 + fy1));
-    fAvgH = clamp(fAvgH, 0.0, 2.2);
-    float fDepth = fLen * fogDensity * (0.24 + 1.52 * fAvgH);
-    float fAmt = clamp(1.0 - exp(-fDepth), 0.0, 1.0);
-    float fHMix = clamp(1.0 - fAvgH * 0.68, 0.0, 1.0);
-    vec3 fBase = mix(uFogGroundColor, uFogHorizonColor, fHMix);
-    float fSun = max(dot(fDir, uSunDir), 0.0);
-    float fScat = pow(fSun, uSunScatterPower) * uSunScatterStrength * (0.28 + 0.72 * fAmt);
-    vec3 fCol = mix(fBase, uSunScatterColor, clamp(fScat, 0.0, 0.92));
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, fCol, fAmt);
+    vec3 _kFogRay = vFogW - cameraPosition;
+    float _kFogLen = length(_kFogRay);
+    vec3 _kFogDir = _kFogRay / max(_kFogLen, 0.0001);
+    float _kFogY0 = max(cameraPosition.y - uFogBaseY, -8.0);
+    float _kFogY1 = max(vFogW.y - uFogBaseY, -8.0);
+    float _kFogDy = _kFogY1 - _kFogY0;
+    float _kFogK = max(uFogHeightFalloff, 0.001);
+    float _kFogAvgH = abs(_kFogK * _kFogDy) > 0.0025
+      ? (exp(-_kFogK * _kFogY0) - exp(-_kFogK * _kFogY1)) / (_kFogK * _kFogDy)
+      : exp(-_kFogK * 0.5 * (_kFogY0 + _kFogY1));
+    _kFogAvgH = clamp(_kFogAvgH, 0.0, 2.2);
+    float _kFogDepth = _kFogLen * fogDensity * (0.24 + 1.52 * _kFogAvgH);
+    float _kFogAmt = clamp(1.0 - exp(-_kFogDepth), 0.0, 1.0);
+    float _kFogHMix = clamp(1.0 - _kFogAvgH * 0.68, 0.0, 1.0);
+    vec3 _kFogBase = mix(uFogGroundColor, uFogHorizonColor, _kFogHMix);
+    float _kFogSun = max(dot(_kFogDir, uSunDir), 0.0);
+    float _kFogScat = pow(_kFogSun, uSunScatterPower) * uSunScatterStrength * (0.28 + 0.72 * _kFogAmt);
+    vec3 _kFogCol = mix(_kFogBase, uSunScatterColor, clamp(_kFogScat, 0.0, 0.92));
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, _kFogCol, _kFogAmt);
   #endif`;
 
   // Declare fog uniforms in UniformsLib.fog so every built-in material compiles cleanly

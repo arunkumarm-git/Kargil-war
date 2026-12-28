@@ -697,9 +697,11 @@ export class CombatSystem {
     // Plus smooth tangent slide steering so enemies steer around cover instead of running forever!
     const eRad = 0.44;
     let blockedObs = null;
-    // O(1) spatial hash obstacle lookup (reuses BallisticsSystem's ObstacleGrid when available!)
+    // O(1) spatial hash obstacle lookup around the enemy's new position
+    const exNow = e.mesh.position.x;
+    const ezNow = e.mesh.position.z;
     const obsList = this.ballistics?.grid?.all?.length
-      ? this.ballistics.grid.querySegment(a.x, a.z, b.x, b.z)
+      ? this.ballistics.grid.querySegment(exNow - 1.2, ezNow - 1.2, exNow + 1.2, ezNow + 1.2)
       : this.obstacles;
     for (let i = 0; i < obsList.length; i++) {
       const o = obsList[i];
