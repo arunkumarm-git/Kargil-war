@@ -10,6 +10,7 @@
    Act IV  — High Recon Spur: Long-range Binoculars [B] across 58m gorge to locate 4 hidden positions
    Act V   — Plunging Fire Ambush, Flank Pincers at Stream Bridge, Mortar Warnings, Friendly Covering Fire & Ending */
 import { THREE } from '../core/three-global.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, createSoldier, createYakAsset, createGoatAsset, placeOnTerrain } from '../core/model-loader.js';
 import {
@@ -110,46 +111,61 @@ function makeWalkableHeight(rawH, b) {
 
 function addBridge(world, rawH, b) {
   const g = new THREE.Group();
-  const plankMat = new THREE.MeshStandardMaterial({ color: 0x5d4329, roughness: 0.94 });
-  const postMat = new THREE.MeshStandardMaterial({ color: 0x3b2b1a, roughness: 0.95 });
+  const woodTex = KargilGraphics.woodTextures();
+  const plankMat = new THREE.MeshStandardMaterial({ color: 0x6b4d2e, map: woodTex.map, normalMap: woodTex.normalMap, roughness: 0.94 });
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x3b2b1a, normalMap: woodTex.normalMap, roughness: 0.95 });
   const walkable = makeWalkableHeight(rawH, b);
 
-  // Sloped/flat deck planks aligned 1:1 with walkable heightAt()!
+  // Merge all deck planks into 1 draw call, and all pilings + handrails into 1 draw call!
+  const plankGeos = [];
   for (let z = b.zNorth; z <= b.zSouth; z += 0.95) {
     const y = walkable(b.bx, z);
-    const p = new THREE.Mesh(new THREE.BoxGeometry(b.halfW * 2.0, 0.22, 0.88), plankMat);
-    p.position.set(b.bx, y - 0.11, z);
-    p.castShadow = p.receiveShadow = true;
-    g.add(p);
+    const pg = new THREE.BoxGeometry(b.halfW * 2.0, 0.22, 0.88);
+    pg.translate(b.bx, y - 0.11, z);
+    plankGeos.push(pg);
   }
+  const plankBatch = new THREE.Mesh(mergeGeometries(plankGeos), plankMat);
+  plankBatch.castShadow = plankBatch.receiveShadow = true;
+  plankGeos.forEach((geo) => geo.dispose());
+  g.add(plankBatch);
 
-  // Timber support pilings planted firmly into the riverbed + handrails
+  const postGeos = [];
   [-b.halfW + 0.16, b.halfW - 0.16].forEach((ox) => {
     for (let z = b.zNorth; z <= b.zSouth; z += 3.6) {
       const topY = walkable(b.bx, z);
       const bedY = rawH(b.bx + ox, z) - 0.8;
       const pileH = Math.max(1.2, topY + 1.08 - bedY);
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, pileH, 0.18), postMat);
-      post.position.set(b.bx + ox, bedY + pileH * 0.5, z);
-      post.castShadow = true;
-      g.add(post);
+      const pg = new THREE.BoxGeometry(0.18, pileH, 0.18);
+      pg.translate(b.bx + ox, bedY + pileH * 0.5, z);
+      postGeos.push(pg);
     }
     for (let z = b.zNorth; z < b.zSouth; z += 3.6) {
       const z2 = Math.min(b.zSouth, z + 3.6);
       const y1 = walkable(b.bx, z) + 1.02;
       const y2 = walkable(b.bx, z2) + 1.02;
       const segLen = Math.hypot(z2 - z, y2 - y1);
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.12, segLen), postMat);
-      rail.position.set(b.bx + ox, (y1 + y2) * 0.5, (z + z2) * 0.5);
-      rail.rotation.x = Math.atan2(y1 - y2, z2 - z);
-      g.add(rail);
+      const rg = new THREE.BoxGeometry(0.13, 0.12, segLen);
+      rg.rotateX(Math.atan2(y1 - y2, z2 - z));
+      rg.translate(b.bx + ox, (y1 + y2) * 0.5, (z + z2) * 0.5);
+      postGeos.push(rg);
     }
   });
+  const postBatch = new THREE.Mesh(mergeGeometries(postGeos), postMat);
+  postBatch.castShadow = true;
+  postGeos.forEach((geo) => geo.dispose());
+  g.add(postBatch);
 
-  // Wind-reactive faded Himalayan prayer flags strung along both bridge rails!
-  const flagColors = [0x3b6ea5, 0xd8d3c8, 0xb83c32, 0x457d50, 0xd8a832];
+  // Batch all 20 wind-reactive Himalayan prayer flags into 1 InstancedMesh (down from 20 meshes + 20 materials!)
+  const flagColors = [0x3b6ea5, 0xd8d3c8, 0xb83c32, 0x457d50, 0xd8a832].map((h) => new THREE.Color(h));
   const flagEntries = [];
-  const ropeMat = new THREE.MeshBasicMaterial({ color: 0x3a2f22 });
+  const ropeMat = new THREE.LineBasicMaterial({ color: 0x3a2f22 });
+  const fGeo = new THREE.PlaneGeometry(0.28, 0.34, 1, 2);
+  fGeo.translate(0, -0.17, 0);
+  const fMat = new THREE.MeshStandardMaterial({ roughness: 0.92, side: THREE.DoubleSide });
+  const flagIM = new THREE.InstancedMesh(fGeo, fMat, 24);
+  const fDummy = new THREE.Object3D();
+  let fIdx = 0;
+
   [-b.halfW + 0.16, b.halfW - 0.16].forEach((ox, sideIdx) => {
     const startZ = b.zNorth + 0.4;
     const endZ = b.zSouth - 0.4;
@@ -161,25 +177,22 @@ function addBridge(world, rawH, b) {
       const sag = Math.sin(u * Math.PI) * 0.28;
       pts.push(new THREE.Vector3(b.bx + ox, walkable(b.bx, z) + 1.48 - sag, z));
     }
-    const ropeGeo = new THREE.BufferGeometry().setFromPoints(pts);
-    g.add(new THREE.Line(ropeGeo, ropeMat));
-
+    g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), ropeMat));
     for (let i = 1; i < count; i++) {
       const p = pts[i];
-      const fGeo = new THREE.PlaneGeometry(0.28, 0.34, 1, 2);
-      fGeo.translate(0, -0.17, 0);
-      const fMat = new THREE.MeshStandardMaterial({
-        color: flagColors[(i + sideIdx * 2) % flagColors.length],
-        roughness: 0.92,
-        side: THREE.DoubleSide,
-      });
-      const flag = new THREE.Mesh(fGeo, fMat);
-      flag.position.copy(p);
-      flag.rotation.y = Math.PI * 0.5;
-      g.add(flag);
-      flagEntries.push({ mesh: flag, phase: i * 0.7 + sideIdx * 1.4 });
+      flagEntries.push({ idx: fIdx, px: p.x, py: p.y, pz: p.z, phase: i * 0.7 + sideIdx * 1.4 });
+      fDummy.position.copy(p);
+      fDummy.rotation.set(0, Math.PI * 0.5, 0.4);
+      fDummy.updateMatrix();
+      flagIM.setMatrixAt(fIdx, fDummy.matrix);
+      flagIM.setColorAt(fIdx, flagColors[(i + sideIdx * 2) % flagColors.length]);
+      fIdx++;
     }
   });
+  flagIM.count = fIdx;
+  if (flagIM.instanceColor) flagIM.instanceColor.needsUpdate = true;
+  flagIM.computeBoundingSphere();
+  g.add(flagIM);
 
   world.add(g);
   return {
@@ -187,9 +200,12 @@ function addBridge(world, rawH, b) {
     update(t, gust = 0.5) {
       for (const fe of flagEntries) {
         const amp = 0.32 + gust * 0.72;
-        fe.mesh.rotation.z = amp + Math.sin(t * (5.2 + gust * 6.5) + fe.phase) * (0.18 + gust * 0.22);
-        fe.mesh.rotation.y = Math.PI * 0.5 + Math.cos(t * 3.8 + fe.phase) * 0.16 * gust;
+        fDummy.position.set(fe.px, fe.py, fe.pz);
+        fDummy.rotation.set(0, Math.PI * 0.5 + Math.cos(t * 3.8 + fe.phase) * 0.16 * gust, amp + Math.sin(t * (5.2 + gust * 6.5) + fe.phase) * (0.18 + gust * 0.22));
+        fDummy.updateMatrix();
+        flagIM.setMatrixAt(fe.idx, fDummy.matrix);
       }
+      flagIM.instanceMatrix.needsUpdate = true;
     },
   };
 }
@@ -287,6 +303,7 @@ export default {
       heightAt: rawH,
       quality,
       fogDensityOverride: this.fogDensityOverride,
+      fogBaseY: 2.0,
     });
 
     const obstacles = [];
@@ -319,6 +336,17 @@ export default {
     const fireY = H(fireX, fireZ);
     const brazier = placeOnTerrain(createAsset('bonfire'), H, fireX, fireZ, 0);
     world.add(brazier);
+    // Promoted Survival Pack storytelling props around the valley outpost camp!
+    const safeProp = (kind, x, z, ry = 0, scaleH = undefined) => {
+      try {
+        world.add(placeOnTerrain(createAsset(kind, scaleH), H, x, z, ry));
+      } catch {}
+    };
+    safeProp('wood_log', fireX + 1.05, fireZ + 0.55, 0.7, 0.28);
+    safeProp('pot', fireX + 0.45, fireZ - 0.15, 0.3, 0.26);
+    safeProp('gas_can', 8.2, 116.8, -0.5, 0.48);
+    safeProp('backpack', -8.1, 116.0, 1.2, 0.52);
+    safeProp('canteen', -4.0, 114.6, 0.4, 0.26);
     const ember = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: KargilGraphics.starFlareTexture(),
@@ -1014,18 +1042,24 @@ export default {
       if (this._breathTimer <= 0) {
         this._breathTimer = 1.65 + Math.random() * 0.9;
         const windX = 0.28 + gustWave * 0.55;
+        if (!this._breathPool) this._breathPool = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
         const emitters = [];
         if (!player.firstPersonEye && !cutscene.active) {
-          emitters.push(player.position.clone().add(new THREE.Vector3(-Math.sin(player.yaw) * 0.22, player.prone ? 0.52 : player.crouching ? 1.15 : 1.52, -Math.cos(player.yaw) * 0.22)));
+          emitters.push(this._breathPool[0].set(
+            player.position.x - Math.sin(player.yaw) * 0.22,
+            player.position.y + (player.prone ? 0.52 : player.crouching ? 1.15 : 1.52),
+            player.position.z - Math.cos(player.yaw) * 0.22
+          ));
         }
         if (this._thapa && !this.carry?.carrying && this._thapa.parent === ctx.world) {
-          emitters.push(this._thapa.position.clone().add(new THREE.Vector3(0, 1.48, 0.2)));
+          emitters.push(this._breathPool[1].set(this._thapa.position.x, this._thapa.position.y + 1.48, this._thapa.position.z + 0.2));
         }
         if (this._shepherd && player.position.z > 88) {
-          emitters.push(this._shepherd.position.clone().add(new THREE.Vector3(0, 1.42, 0.18)));
+          emitters.push(this._breathPool[2].set(this._shepherd.position.x, this._shepherd.position.y + 1.42, this._shepherd.position.z + 0.18));
         }
         if (this._animals.length > 0 && player.position.z > 88) {
-          emitters.push(this._animals[0].mesh.position.clone().add(new THREE.Vector3(0.45, 0.95, 0.65)));
+          const ap = this._animals[0].mesh.position;
+          emitters.push(this._breathPool[3].set(ap.x + 0.45, ap.y + 0.95, ap.z + 0.65));
         }
         if (emitters.length) {
           const pick = emitters[Math.floor(Math.random() * emitters.length)];

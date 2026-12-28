@@ -136,9 +136,17 @@ export default {
     const H = land.userData.heightAt;
     this._H = H;
 
-    atmosphere.apply('storm', { heightAt: H, quality, fogDensityOverride: this.fogDensityOverride });
+    atmosphere.apply('storm', { heightAt: H, quality, fogDensityOverride: this.fogDensityOverride, fogBaseY: 6.0 });
     world.add(KargilGraphics.horizonPeaks(360, 185));
     world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 120 : 280, 190, (x, z) => Math.abs(x) < 6 && z > 42));
+    // Hero snow-dusted rock outcrops framing Tiger Hill climb approaches
+    const tigerRockMat = KargilGraphics.rockMaterial(11.5, quality !== 'low');
+    [
+      [-11, 96, 2.2], [11.5, 92, 2.4], [-14, 34, 2.3], [14, 30, 2.1],
+      [-24, -18, 2.5], [24, -22, 2.6], [-12, -46, 2.0], [14, -48, 2.1],
+    ].forEach(([bx, bz, br]) => {
+      world.add(placeOnTerrain(KargilGraphics.boulder(br, tigerRockMat), H, bx, bz, bx * 0.25, br * 0.22));
+    });
 
     const obstacles = [];
     // 4 Glowing Warming Braziers guiding Arjun through the howling blizzard!

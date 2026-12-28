@@ -7,6 +7,7 @@ import { THREE } from '../core/three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, createSoldier, placeOnTerrain } from '../core/model-loader.js';
 import { StealthFeature } from '../features/stealth.js';
+import { NightVisionFeature } from '../features/night-vision.js';
 import { AltitudeStamina } from '../features/altitude.js';
 import { BriefingMap } from '../features/briefing-map.js';
 
@@ -198,6 +199,7 @@ export default {
       heightAt: H,
       quality,
       fogDensityOverride: this.fogDensityOverride,
+      fogBaseY: 2.0,
     });
 
     // Moonlit silhouettes, scree rocks & distant twinkling NH-1D lights far down the south cliff!
@@ -413,6 +415,7 @@ export default {
       },
     });
     this.altitude = new AltitudeStamina(featureHud, player, audio);
+    this.nvg = new NightVisionFeature(featureHud, { engine: ctx.engine, atmosphere, input, audio, hud, camera: ctx.camera });
     this.briefingMap = new BriefingMap(featureHud, input, audio);
 
     // Checkpoints
@@ -450,10 +453,10 @@ export default {
               title: 'OPERATION VIJAY — NIGHT ASSAULT PLAN',
               svgInner: CH3_MAP_SVG,
               steps: [
+                'Press <strong>[N]</strong> to flip down <strong>Night Vision Goggles</strong> (watch battery & flares).',
                 'Climb quietly — watch the <strong>Noise Meter</strong> & gravel!',
                 'Dodge bunker searchlights; use <strong>[E] silent takedown</strong> (+12 ammo).',
-                'Clear <strong>Bunker 1</strong> (West) & <strong>Bunker 2</strong> (East).',
-                'Push summit <strong>Bunker 3</strong> to capture Tololing!',
+                'Clear <strong>Bunker 1</strong> (West), <strong>Bunker 2</strong> (East), & summit <strong>Bunker 3</strong>!',
               ],
             });
           },
@@ -484,6 +487,8 @@ export default {
           this.briefingMap.hideCutsceneOverlay();
           this.phase = 'stealth';
           this.stealth.setEnabled(true);
+          this.nvg.setEnabled(true);
+          hud.showToast('Press [N] to toggle Night Vision Goggles', 3.4);
           ctx.input.requestPointerLock();
         },
       }
@@ -501,6 +506,7 @@ export default {
     this.endingTriggered = true;
     this.phase = 'ending';
     this.stealth.setEnabled(false);
+    if (this.nvg) this.nvg.setEnabled(false);
     this._summitFlag.visible = true;
 
     const { cutscene, atmosphere, audio } = ctx;
@@ -627,6 +633,9 @@ export default {
     if (this.altitude) {
       this.altitude.update(dt, { active: !cutscene.active && this.phase !== 'ending' });
     }
+    if (this.nvg) {
+      this.nvg.update(dt, { flareActive: this._illumTimer > 0 });
+    }
     if (cutscene.active) return;
 
     // Active smoke concealment lowers detection inside StealthFeature
@@ -700,8 +709,8 @@ export default {
       compass.setObjective({ label: `BUNKER ${nextIdx + 1}`, x: nb.x, z: nb.z });
       hud.setObjective(
         player.position.z > 24
-          ? 'Stealth climb Tololing! Watch Noise Meter, dodge searchlights, [E] takedowns.'
-          : `Clear all 3 fortified bunkers (${nb.name} ahead!).`,
+          ? 'Stealth climb Tololing! [N] Night Vision · Watch Noise Meter · [E] takedowns.'
+          : `Clear all 3 fortified bunkers (${nb.name} ahead · [N] NVG).`,
         `BUNKERS: ${clearedCount} / 3 · HOSTILES: ${combat.aliveCount()}`
       );
     } else {
@@ -719,6 +728,7 @@ export default {
       bunkerCleared: [...this._bunkerCleared],
       summitFlareLaunched: this.summitFlareLaunched,
       stealth: this.stealth ? this.stealth.getState() : null,
+      nvg: this.nvg ? this.nvg.getState() : null,
     };
   },
 
@@ -738,6 +748,10 @@ export default {
       this.allowEnemyFire = !!this.stealth.compromised;
       if (this._lastCtx?.squad) this._lastCtx.squad.setStealthMode(!this.stealth.compromised);
     }
+    if (this.nvg) {
+      this.nvg.setEnabled(this.phase !== 'intro' && this.phase !== 'ending');
+      this.nvg.restoreState(data.nvg);
+    }
     if (this.altitude) this.altitude.reset();
   },
 
@@ -751,6 +765,10 @@ export default {
     if (this.stealth) {
       this.stealth.dispose();
       this.stealth = null;
+    }
+    if (this.nvg) {
+      this.nvg.dispose();
+      this.nvg = null;
     }
     if (this.altitude) {
       this.altitude.dispose();

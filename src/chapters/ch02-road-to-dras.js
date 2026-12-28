@@ -407,41 +407,47 @@ function createBlastCulvert(world, obstacles, x, y, z, label) {
   return { x, z, halfW: 3.1, halfD: 5.0, label, lamp };
 }
 
-function addHighwayRoadAndDetails(world, H) {
-  const roadMat = new THREE.MeshStandardMaterial({
-    color: 0x3b3e42,
-    roughness: 0.92,
-    metalness: 0.04,
-    side: THREE.DoubleSide,
-  });
-  const dashMat = new THREE.MeshBasicMaterial({ color: 0xd8bd68, side: THREE.DoubleSide });
+function addHighwayRoadAndDetails(world, H, usePbr = true) {
+  const roadMat = usePbr
+    ? KargilGraphics.asphaltMaterial()
+    : new THREE.MeshStandardMaterial({ color: 0x3b3e42, roughness: 0.92, metalness: 0.04, side: THREE.DoubleSide });
+  const steelTex = KargilGraphics.paintedSteelTextures(0x5d646b);
   const railMat = new THREE.MeshStandardMaterial({
-    color: 0x5d646b,
-    roughness: 0.78,
-    metalness: 0.22,
+    map: steelTex.map,
+    normalMap: steelTex.normalMap,
+    roughness: 0.72,
+    metalness: 0.38,
     side: THREE.DoubleSide,
   });
-  const barrierMat = new THREE.MeshStandardMaterial({ color: 0x9aa09a, roughness: 0.9 });
+  const barrierMat = new THREE.MeshStandardMaterial({
+    color: 0x9aa09a,
+    normalMap: KargilGraphics.burlapNormalMap(),
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.92,
+  });
   const postMat = new THREE.MeshStandardMaterial({ color: 0xd8d5cc, roughness: 0.85 });
 
-  // Build ONE continuous curved asphalt ribbon (ZERO twisting/piano-key gaps/Euler bugs!)
+  // Build ONE continuous curved asphalt ribbon WITH UVs (layered 2K KTX2 tarmac + worn lane dashes!)
   const roadVerts = [];
+  const roadUvs = [];
   const roadIdx = [];
-  const dashVerts = [];
-  const dashIdx = [];
   const railVerts = [];
   const railIdx = [];
   const halfW = 6.0;
   const step = 2.5;
   let vRoad = 0;
-  let vDash = 0;
   let vRail = 0;
   let sampleIdx = 0;
+  let roadLen = 0;
 
+  // Batch all guardrail support posts into 1 InstancedMesh!
+  const postPositions = [];
   for (let z = 144; z >= -132; z -= step) {
     const cx = roadCenterX(z);
     const cy = roadSlopeY(z) + 0.09; // flush cleanly just above terrain mesh
     roadVerts.push(cx - halfW, cy, z, cx + halfW, cy, z);
+    roadUvs.push(0, roadLen, 1, roadLen);
+    roadLen += step;
     if (vRoad > 0) {
       const a = vRoad - 2;
       const b = vRoad - 1;
@@ -451,7 +457,6 @@ function addHighwayRoadAndDetails(world, H) {
     }
     vRoad += 2;
 
-    // Continuous East guardrail ribbon along cx + 5.9
     const rx = cx + 5.95;
     railVerts.push(rx, cy + 0.62, z, rx, cy + 0.92, z);
     if (vRail > 0) {
@@ -463,42 +468,30 @@ function addHighwayRoadAndDetails(world, H) {
     }
     vRail += 2;
 
-    // Guardrail support posts every 7.5 m
-    if (sampleIdx % 3 === 0) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.95, 0.16), postMat);
-      post.position.set(rx, cy + 0.44, z);
-      world.add(post);
-    }
-
-    // Crisp dashed yellow centerline quad segments directly aligned to spline
-    if (sampleIdx % 4 === 0 && z - step >= -132) {
-      const z2 = z - step * 1.65;
-      const cx2 = roadCenterX(z2);
-      const cy2 = roadSlopeY(z2) + 0.13;
-      dashVerts.push(
-        cx - 0.13, cy + 0.04, z,
-        cx + 0.13, cy + 0.04, z,
-        cx2 - 0.13, cy2, z2,
-        cx2 + 0.13, cy2, z2
-      );
-      dashIdx.push(vDash, vDash + 2, vDash + 1, vDash + 1, vDash + 2, vDash + 3);
-      vDash += 4;
-    }
+    if (sampleIdx % 3 === 0) postPositions.push([rx, cy + 0.44, z]);
     sampleIdx++;
   }
+  const postIM = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.95, 0.16), postMat, postPositions.length);
+  const pd = new THREE.Object3D();
+  postPositions.forEach(([px, py, pz], i) => {
+    pd.position.set(px, py, pz);
+    pd.rotation.set(0, 0, 0);
+    pd.scale.set(1, 1, 1);
+    pd.updateMatrix();
+    postIM.setMatrixAt(i, pd.matrix);
+  });
+  postIM.count = postPositions.length;
+  postIM.computeBoundingSphere();
+  world.add(postIM);
 
   const roadGeo = new THREE.BufferGeometry();
   roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadVerts, 3));
+  roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUvs, 2));
   roadGeo.setIndex(roadIdx);
   roadGeo.computeVertexNormals();
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.receiveShadow = true;
   world.add(roadMesh);
-
-  const dashGeo = new THREE.BufferGeometry();
-  dashGeo.setAttribute('position', new THREE.Float32BufferAttribute(dashVerts, 3));
-  dashGeo.setIndex(dashIdx);
-  world.add(new THREE.Mesh(dashGeo, dashMat));
 
   const railGeo = new THREE.BufferGeometry();
   railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railVerts, 3));
@@ -506,35 +499,46 @@ function addHighwayRoadAndDetails(world, H) {
   railGeo.computeVertexNormals();
   world.add(new THREE.Mesh(railGeo, railMat));
 
-  // Concrete jersey blast barriers staggered along road (3 tight colliders matching box shape!)
+  // Batch concrete jersey blast barriers into 1 InstancedMesh!
   const barriers = [];
   const barrierZs = [110, 68, 52, 16, 2, -32, -50, -86, -100];
+  const barrierIM = new THREE.InstancedMesh(new THREE.BoxGeometry(1.05, 1.15, 3.6), barrierMat, barrierZs.length);
+  barrierIM.castShadow = barrierIM.receiveShadow = true;
   barrierZs.forEach((bz, i) => {
     const side = i % 2 === 0 ? -4.0 : 3.4;
     const rotY = i % 2 === 0 ? 0.12 : -0.15;
     const bx = roadCenterX(bz) + side;
     const by = H(bx, bz);
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.15, 3.6), barrierMat);
-    bar.position.set(bx, by + 0.55, bz);
-    bar.rotation.y = rotY;
-    bar.castShadow = bar.receiveShadow = true;
-    world.add(bar);
-    // 3 tight circular colliders along barrier spine (no invisible bubble blocking bullets in front!)
+    pd.position.set(bx, by + 0.55, bz);
+    pd.rotation.set(0, rotY, 0);
+    pd.scale.set(1, 1, 1);
+    pd.updateMatrix();
+    barrierIM.setMatrixAt(i, pd.matrix);
     const sx = Math.sin(rotY);
     const cz = Math.cos(rotY);
     [-1.15, 0, 1.15].forEach((off) => {
       barriers.push({ x: bx + sx * off, z: bz + cz * off, r: 0.58, h: 1.15 });
     });
   });
+  barrierIM.count = barrierZs.length;
+  barrierIM.computeBoundingSphere();
+  world.add(barrierIM);
 
-  // Painted milepost stones
-  [120, 48, -42, -118].forEach((mz) => {
+  // Batch painted milepost stones into 1 InstancedMesh!
+  const mileZs = [120, 48, -42, -118];
+  const mileIM = new THREE.InstancedMesh(new THREE.BoxGeometry(0.6, 1.1, 0.35), postMat, mileZs.length);
+  mileIM.castShadow = true;
+  mileZs.forEach((mz, i) => {
     const mx = roadCenterX(mz) + 5.2;
-    const stone = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.1, 0.35), postMat);
-    stone.position.set(mx, H(mx, mz) + 0.5, mz);
-    stone.castShadow = true;
-    world.add(stone);
+    pd.position.set(mx, H(mx, mz) + 0.5, mz);
+    pd.rotation.set(0, 0, 0);
+    pd.scale.set(1, 1, 1);
+    pd.updateMatrix();
+    mileIM.setMatrixAt(i, pd.matrix);
   });
+  mileIM.count = mileZs.length;
+  mileIM.computeBoundingSphere();
+  world.add(mileIM);
 
   return barriers;
 }
@@ -622,25 +626,37 @@ export default {
       heightAt: H,
       quality,
       fogDensityOverride: this.fogDensityOverride,
+      fogBaseY: 0.0,
     });
 
     // Real Dras River shimmering in the east gorge + sculpted Tololing massif + flurries!
     world.add(KargilGraphics.horizonPeaks(360, 175));
     world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 140 : 380, 220, (x, z) => Math.abs(x - roadCenterX(z)) < 13));
     world.add(KargilGraphics.junipers(H, quality === 'low' ? 12 : 34, 150, 12, (x, z) => Math.abs(x - roadCenterX(z)) < 14 || x < roadCenterX(z) - 8));
-    // River sheet flowing N-S through east gorge floor (x ~ +34m)
-    const riverMat = new THREE.MeshStandardMaterial({ color: 0x457b98, roughness: 0.25, metalness: 0.35, transparent: true, opacity: 0.88 });
-    const river = new THREE.Mesh(new THREE.PlaneGeometry(24, 340).rotateX(-Math.PI / 2), riverMat);
+    // Animated glacial Dras River flowing N-S through east gorge floor (x ~ +34m)
+    const riverGeo = new THREE.PlaneGeometry(340, 26, 56, 6).rotateX(-Math.PI / 2).rotateY(Math.PI / 2);
+    const river = KargilGraphics.glacialWater(riverGeo, {
+      flowDir: new THREE.Vector2(0.0, 1.0),
+      speed: 1.15,
+      deepColor: 0x163242,
+      shallowColor: 0x4f8aa0,
+    });
     river.position.set(34, -10.8, 0);
     world.add(river);
     createSculptedTololingMassif(world);
 
-    // Light mountain snow flurries in daylight
-    this._snow = KargilGraphics.snowfallHeavy(quality === 'low' ? 450 : 1100, 180, 62);
+    // Light mountain snow flurries in a tight player-following box (fixes unused 3rd arg!)
+    this._snow = KargilGraphics.snowfallHeavy(quality === 'low' ? 420 : 1050, 72);
     world.add(this._snow);
 
-    // Painted highway + jersey blast barriers + guardrails
-    const barrierObs = addHighwayRoadAndDetails(world, H);
+    // Layered 2K KTX2 highway + jersey blast barriers + guardrails
+    const barrierObs = addHighwayRoadAndDetails(world, H, quality !== 'low');
+    // Promoted Survival Pack convoy props at staging shoulder
+    try {
+      const sx = roadCenterX(124);
+      world.add(placeOnTerrain(createAsset('gas_can', 0.5), H, sx - 4.8, 124, 0.35));
+      world.add(placeOnTerrain(createAsset('propane_tank', 0.72), H, sx - 4.1, 125.2, -0.4));
+    } catch {}
     const obstacles = barrierObs.map((b) => ({
       x: b.x,
       z: b.z,

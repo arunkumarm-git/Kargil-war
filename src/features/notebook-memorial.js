@@ -116,7 +116,10 @@ export class NotebookMemorialFeature {
       this.notebookEl = null;
     }
 
-    if (this.audio) this.audio.play('memorialChord');
+    if (this.audio) {
+      this.audio.play('memorialChord');
+      this.audio.setEndingMusic?.(true);
+    }
     if (this.onMemorialShown) this.onMemorialShown();
 
     const motesHtml = Array.from({ length: 18 }, (_, i) => {
@@ -142,7 +145,8 @@ export class NotebookMemorialFeature {
       </p>
       <div class="mem-tribute">
         In grateful remembrance of all <strong>674 bravehearts</strong> of <strong>Operation Vijay (1999)</strong> inscribed on the National War Memorial — thank you for giving your today for our tomorrow.<br>
-        <em>Roll of Honour sourced from nationalwarmemorial.gov.in. Note: Sepoy Arjun Singh, Havildar Thapa, Lt. Sameer Rao, Naik Joseph, Imran, and Priya are fictional story characters.</em>
+        <em>Roll of Honour sourced from nationalwarmemorial.gov.in. Note: Sepoy Arjun Singh, Havildar Thapa, Lt. Sameer Rao, Naik Joseph, Imran, and Priya are fictional story characters.</em><br>
+        <span style="opacity:.78;font-size:11px;letter-spacing:.06em;">♪ Vande Mataram — Raag Desh instrumental</span>
       </div>
       <div class="mem-actions">
         <button type="button" class="nb-btn" id="mem-honour-btn">Roll of Honour · Credits (674)</button>
@@ -159,6 +163,7 @@ export class NotebookMemorialFeature {
 
   dispose() {
     window.removeEventListener('keydown', this._onKeyDown);
+    if (this.audio) this.audio.setEndingMusic?.(false);
     if (this.honour) this.honour.dispose();
     if (this.notebookEl && this.notebookEl.parentNode) this.notebookEl.parentNode.removeChild(this.notebookEl);
     if (this.memorialEl && this.memorialEl.parentNode) this.memorialEl.parentNode.removeChild(this.memorialEl);

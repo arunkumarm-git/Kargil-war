@@ -13,6 +13,7 @@ import { CombatSystem } from './combat.js';
 import { SquadAISystem } from './squad-ai.js';
 import { CompassBar } from './compass.js';
 import { DecalSystem } from './decals.js';
+import { OcclusionCuller } from './culling.js';
 import { StatsTracker } from './stats.js';
 import { CutscenePlayer } from './cutscene.js';
 import { RollOfHonourOverlay } from '../features/roll-of-honour.js';
@@ -54,6 +55,8 @@ export class ChapterManager {
     this.squad = new SquadAISystem(this.engine.worldGroup, this.audio, this.ballistics);
     this.decals = new DecalSystem(this.engine.worldGroup);
     this.decals.setQuality(this.engine.quality);
+    this.occluder = new OcclusionCuller();
+    this._menuTarget = new THREE.Vector3();
     this.stats = new StatsTracker();
     this.checkpoints = new CheckpointSystem(this.engine.worldGroup, this.audio);
 
@@ -191,7 +194,7 @@ export class ChapterManager {
     const H = land.userData.heightAt;
     const Z = 16;
 
-    this.engine.atmosphere.apply('sunset', { heightAt: H, quality: this.engine.quality });
+    this.engine.atmosphere.apply('goldenHour', { heightAt: H, quality: this.engine.quality, fogBaseY: 0.0 });
     this.audio.setWind(0.03, 280);
 
     const grassN = this.engine.quality === 'low' ? 400 : 1400;
@@ -228,6 +231,7 @@ export class ChapterManager {
     this.menuBackdrop = null;
     this.squad.clear();
     this.decals.clear();
+    this.occluder.clear();
     this.compass.clear();
     this.compass.setVisible(false);
     this.physics.clear();
@@ -323,6 +327,24 @@ export class ChapterManager {
 
       chapter.init(this._createContext());
       this.decals.configure({ heightAt: this.player.heightAt });
+      // Pull camera.far tightly to fog extinction ceiling (zero quality loss, saves vertex/depth work!)
+      const fogDensity = this.engine.scene.fog?.density ?? 0.0052;
+      this.engine.syncFarPlaneToFog(fogDensity);
+      const maxFogDist = Math.min(480, -Math.log(0.006) / Math.max(0.0005, fogDensity * 0.24));
+      this.occluder.configure(this.player.heightAt, maxFogDist);
+      // Register static world children (terrain chunks, boulders, bunkers, scree groups) for ridge occlusion
+      for (const child of this.engine.worldGroup.children) {
+        if (child.name === 'chunked-terrain' && child.userData?.chunks) {
+          for (const chunk of child.userData.chunks) {
+            this.occluder.registerObject(chunk, { marginTop: 2.2, isChunk: true, cullByFog: false });
+          }
+        } else if (child.isGroup && child.children.length > 0 && child.children[0].isInstancedMesh) {
+          // Scree / sandbag / prop groups (skip sky/horizon groups by radius guard inside culler)
+          if (child.children.length <= 12) this.occluder.registerObject(child, { marginTop: 1.0, cullByFog: true });
+        }
+      }
+      // Pre-compile all active scene shaders to avoid first-shot/explosion stutter!
+      this.engine.warmup();
       this.hud.setPeacefulMode(!!chapter.isPeaceful);
 
       this.mode = 'playing';
@@ -490,6 +512,13 @@ export class ChapterManager {
       else if (this.mode === 'pause') this.resume();
     }
 
+    if (this.mode === 'pause') {
+      // Freeze shadow-map redraws while paused (zero idle GPU waste on laptop iGPUs!)
+      this.engine.renderer.shadowMap.autoUpdate = false;
+    } else if (!this.engine.renderer.shadowMap.autoUpdate && this.engine.quality !== 'low') {
+      this.engine.renderer.shadowMap.autoUpdate = true;
+    }
+
     if (this.mode === 'menu' && this.menuBackdrop) {
       document.body.classList.remove('aim-active');
       this.menuAngle += dt * 0.08;
@@ -502,7 +531,7 @@ export class ChapterManager {
       const camY = Math.max(cy + 3.2, H(camX, camZ) + 1.6);
       this.engine.camera.position.set(camX, camY, camZ);
       this.engine.camera.lookAt(0, cy + 0.5, Z);
-      this.engine.atmosphere.followTarget(new THREE.Vector3(0, cy, Z));
+      this.engine.atmosphere.followTarget(this._menuTarget.set(0, cy, Z));
     } else if (this.mode === 'playing' && this.activeChapter) {
       const peaceful = !!this.activeChapter.isPeaceful;
       document.body.classList.toggle('aim-active', !this.cutscene.active && !peaceful);
@@ -566,8 +595,11 @@ export class ChapterManager {
       this.hud.update(dt, this.player, this.engine.fps, false);
     }
 
+    if (this.mode === 'playing' && !this.activeChapter?.isPeaceful) {
+      this.occluder.update(this.engine.camera);
+    }
     this.audio.updateGust(this.engine.atmosphere.currentGust);
-    this.engine.render(dt);
+    this.engine.render(dt, this.occluder.occludedCount);
     this.input.endFrame();
   }
 

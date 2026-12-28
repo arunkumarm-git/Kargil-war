@@ -2,24 +2,25 @@
    kneel-radio, grenade throw, flinch), local Kargil shepherd, and mountain goats.
    Units: metres, +Z forward. */
 import { THREE } from './three-global.js';
+import { KargilGraphics } from '../kargil-graphics.js';
 
 const texCache = new Map();
 
-function camoMaterial(key, base, spots, n = 90, size = 26) {
+function camoMaterial(key, base, spots, n = 110, size = 24) {
   if (texCache.has(key)) return texCache.get(key);
   const c = document.createElement('canvas');
-  c.width = c.height = 256;
+  c.width = c.height = 512;
   const g = c.getContext('2d');
   g.fillStyle = base;
-  g.fillRect(0, 0, 256, 256);
+  g.fillRect(0, 0, 512, 512);
   for (let i = 0; i < n; i++) {
     g.fillStyle = spots[i % spots.length];
     g.beginPath();
     g.ellipse(
-      Math.random() * 256,
-      Math.random() * 256,
+      Math.random() * 512,
+      Math.random() * 512,
+      Math.random() * size * 2 + 4,
       Math.random() * size + 2,
-      Math.random() * size * 0.5 + 1,
       Math.random() * 3,
       0,
       7
@@ -29,16 +30,37 @@ function camoMaterial(key, base, spots, n = 90, size = 26) {
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.92, metalness: 0.04 });
+  t.userData.shared = true;
+  const m = new THREE.MeshStandardMaterial({
+    map: t,
+    normalMap: KargilGraphics.fabricNormalMap(),
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.92,
+    metalness: 0.02,
+    envMapIntensity: 0.65,
+  });
+  m.userData.shared = true;
   texCache.set(key, m);
   return m;
 }
 
 const solidMatCache = new Map();
-function smat(color, roughness = 0.85, metalness = 0.05) {
-  const key = `${color}_${roughness}_${metalness}`;
+function smat(color, roughness = 0.82, metalness = 0.04, kind = '') {
+  const key = `${color}_${roughness}_${metalness}_${kind}`;
   if (solidMatCache.has(key)) return solidMatCache.get(key);
-  const m = new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true });
+  const opts = { color, roughness, metalness, envMapIntensity: metalness > 0.4 ? 1.15 : 0.68 };
+  if (kind === 'burlap') {
+    opts.normalMap = KargilGraphics.burlapNormalMap();
+    opts.normalScale = new THREE.Vector2(1.0, 1.0);
+  } else if (kind === 'fabric') {
+    opts.normalMap = KargilGraphics.fabricNormalMap();
+    opts.normalScale = new THREE.Vector2(0.7, 0.7);
+  } else if (kind === 'wood') {
+    opts.normalMap = KargilGraphics.woodTextures().normalMap;
+    opts.normalScale = new THREE.Vector2(0.9, 0.9);
+  }
+  const m = new THREE.MeshStandardMaterial(opts);
+  m.userData.shared = true;
   solidMatCache.set(key, m);
   return m;
 }
@@ -55,12 +77,16 @@ function box(p, w, h, d, m, x = 0, y = 0, z = 0) {
   return addMesh(p, new THREE.BoxGeometry(w, h, d), m, x, y, z);
 }
 
-function cyl(p, r, h, m, x = 0, y = 0, z = 0, r2 = r, s = 10) {
+function cyl(p, r, h, m, x = 0, y = 0, z = 0, r2 = r, s = 14) {
   return addMesh(p, new THREE.CylinderGeometry(r, r2, h, s), m, x, y, z);
 }
 
-function ball(p, r, m, x = 0, y = 0, z = 0) {
-  return addMesh(p, new THREE.SphereGeometry(r, 10, 8), m, x, y, z);
+function ball(p, r, m, x = 0, y = 0, z = 0, ws = 16, hs = 12) {
+  return addMesh(p, new THREE.SphereGeometry(r, ws, hs), m, x, y, z);
+}
+
+function cap(p, r, len, m, x = 0, y = 0, z = 0) {
+  return addMesh(p, new THREE.CapsuleGeometry(r, len, 6, 12), m, x, y, z);
 }
 
 function grp(p, x = 0, y = 0, z = 0) {
@@ -148,43 +174,48 @@ export function createTacticalSoldier(who = 'arjun', weaponId = 'insas') {
   const root = grp();
   const hip = grp(root, 0, 0.9, 0);
 
-  // Legs with hip + knee pivots
+  // Legs with smooth CapsuleGeometry thigh/shin + sculpted combat boots
   const buildLeg = (side) => {
-    const thighPivot = grp(hip, side * 0.13, 0, 0);
-    box(thighPivot, 0.175, 0.39, 0.185, cloth, 0, -0.195, 0);
+    const thighPivot = grp(hip, side * 0.128, 0, 0);
+    cap(thighPivot, 0.088, 0.25, cloth, 0, -0.195, 0).scale.set(1.0, 1.0, 1.06);
     const knee = grp(thighPivot, 0, -0.39, 0);
-    box(knee, 0.155, 0.37, 0.165, cloth, 0, -0.185, 0);
-    box(knee, 0.175, 0.13, 0.25, boot, 0, -0.41, 0.045);
+    cap(knee, 0.078, 0.24, cloth, 0, -0.185, 0);
+    const bootM = smat(boot, 0.72, 0.06);
+    const foot = cap(knee, 0.075, 0.12, bootM, 0, -0.415, 0.045);
+    foot.rotation.x = Math.PI / 2;
+    foot.scale.set(1.08, 1.0, 0.85);
     return { thigh: thighPivot, knee };
   };
   const legL = buildLeg(-1);
   const legR = buildLeg(1);
 
-  // Torso (waist pivot so crouching/peeking/hunching tilts cleanly)
+  // Smooth anatomical torso, contoured plate carrier, pouches & winter scarf
   const torso = grp(hip, 0, 0.02, 0);
-  box(torso, 0.46, 0.56, 0.27, cloth, 0, 0.3, 0);
-  box(torso, 0.48, 0.09, 0.29, 0x35311e, 0, 0.04, 0); // Belt
-  box(torso, 0.42, 0.34, 0.3, rigColor, 0, 0.31, 0.01); // Tactical vest/webbing
-  // Magazine pouches, shoulder straps & winter collar/scarf for crisp high-altitude silhouette
-  const pouchCol = isEnemy ? 0x3b362b : 0x373c22;
-  [-0.12, 0, 0.12].forEach((px) => box(torso, 0.09, 0.14, 0.07, pouchCol, px, 0.22, 0.175));
-  [-0.14, 0.14].forEach((sx) => box(torso, 0.065, 0.32, 0.05, pouchCol, sx, 0.42, 0.155));
-  cyl(torso, 0.165, 0.11, isEnemy ? 0x3f3930 : 0x4b422d, 0, 0.59, 0, 0.155, 8); // Neck scarf / gaiter
+  cap(torso, 0.185, 0.28, cloth, 0, 0.30, 0).scale.set(1.22, 1.0, 0.78);
+  cyl(torso, 0.235, 0.085, smat(0x34301c, 0.88, 0.04, 'burlap'), 0, 0.05, 0, 0.24, 14).scale.set(1.05, 1.0, 0.68); // Belt
+  const vestMat = smat(rigColor, 0.9, 0.04, 'burlap');
+  box(torso, 0.4, 0.33, 0.285, vestMat, 0, 0.315, 0.01); // Plate carrier
+  // Small non-silhouette gear excluded from shadow map pass (saves shadow vertex cost!)
+  const pouchCol = smat(isEnemy ? 0x3b362b : 0x373c22, 0.92, 0.03, 'burlap');
+  [-0.12, 0, 0.12].forEach((px) => { box(torso, 0.09, 0.14, 0.07, pouchCol, px, 0.22, 0.175).castShadow = false; });
+  [-0.14, 0.14].forEach((sx) => { box(torso, 0.065, 0.32, 0.05, pouchCol, sx, 0.42, 0.155).castShadow = false; });
+  cyl(torso, 0.165, 0.11, smat(isEnemy ? 0x3f3930 : 0x4b422d, 0.94, 0.02, 'fabric'), 0, 0.59, 0, 0.155, 14).castShadow = false; // Neck scarf / gaiter
 
   if (who === 'gunner') {
-    box(torso, 0.56, 0.14, 0.3, 0x5c5540, 0, 0.53, 0); // Heavy shoulder pauldrons
-    box(torso, 0.36, 0.1, 0.06, 0x9b8244, 0, 0.3, 0.17); // Ammo bandolier
+    box(torso, 0.56, 0.14, 0.3, smat(0x5c5540, 0.88, 0.05, 'burlap'), 0, 0.53, 0); // Heavy shoulder pauldrons
+    box(torso, 0.36, 0.1, 0.06, smat(0x9b8244, 0.6, 0.45), 0, 0.3, 0.17); // Brass ammo bandolier
   }
 
   // Backpack & role markers
-  const pack = box(torso, 0.36, 0.42, 0.18, isEnemy ? 0x565041 : 0x50532c, 0, 0.34, -0.22);
+  const pack = cap(torso, 0.12, 0.24, smat(isEnemy ? 0x565041 : 0x50532c, 0.92, 0.02, 'burlap'), 0, 0.34, -0.22);
+  pack.scale.set(1.38, 1.0, 0.72);
   let radioBeacon = null;
   if (who === 'imran' || who === 'caller') {
     box(torso, 0.24, 0.3, 0.12, smat(0x232629, 0.45, 0.65), 0, 0.38, -0.35);
-    cyl(torso, 0.008, 0.85, smat(0x111111, 0.4, 0.8), 0.1, 0.9, -0.35);
+    cyl(torso, 0.008, 0.85, smat(0x111111, 0.4, 0.8), 0.1, 0.9, -0.35, 0.005, 8);
     if (who === 'caller') {
       radioBeacon = new THREE.Mesh(
-        new THREE.SphereGeometry(0.055, 8, 8),
+        new THREE.SphereGeometry(0.055, 10, 8),
         new THREE.MeshBasicMaterial({ color: 0xffa833 })
       );
       radioBeacon.position.set(0.1, 1.33, -0.35);
@@ -196,28 +227,31 @@ export function createTacticalSoldier(who = 'arjun', weaponId = 'insas') {
     box(torso, 0.04, 0.14, 0.02, 0xc0262c, 0, 0.36, -0.32);
   }
 
-  // Head + removable helmet (pops off on headshot!)
+  // Head + smooth ballistic helmet (with glossy reflective goggle lenses!)
   const head = grp(torso, 0, 0.61, 0);
-  ball(head, 0.145, skin, 0, 0.14, 0);
-  const helmet = ball(head, 0.175, helmetCol, 0, 0.2, 0);
-  helmet.scale.y = 0.72;
-  // Tactical helmet goggle band + dark tinted ski/dust goggles rim
-  box(head, 0.32, 0.055, 0.04, 0x1e2022, 0, 0.21, 0.145);
-  box(head, 0.13, 0.048, 0.03, smat(0x283640, 0.25, 0.65), -0.07, 0.21, 0.165);
-  box(head, 0.13, 0.048, 0.03, smat(0x283640, 0.25, 0.65), 0.07, 0.21, 0.165);
-  if (who === 'rao' || who === 'driver') box(head, 0.28, 0.03, 0.13, 0x31361e, 0, 0.18, 0.16);
-  if (who === 'thapa') box(head, 0.14, 0.028, 0.03, 0x2a2019, 0, 0.095, 0.138);
-  if (who === 'flanker') box(head, 0.26, 0.06, 0.26, 0x352e27, 0, 0.11, 0);
+  ball(head, 0.142, smat(skin, 0.76, 0.02), 0, 0.14, 0, 16, 12);
+  const helmet = ball(head, 0.175, smat(helmetCol, 0.68, 0.14, 'fabric'), 0, 0.205, 0, 18, 12);
+  helmet.scale.set(1.0, 0.73, 1.04);
+  // Tactical helmet goggle band + reflective tinted ski/dust goggles
+  box(head, 0.32, 0.052, 0.04, smat(0x1e2022, 0.8), 0, 0.21, 0.145);
+  box(head, 0.13, 0.048, 0.032, smat(0x283640, 0.12, 0.82), -0.07, 0.21, 0.166);
+  box(head, 0.13, 0.048, 0.032, smat(0x283640, 0.12, 0.82), 0.07, 0.21, 0.166);
+  if (who === 'rao' || who === 'driver') box(head, 0.28, 0.03, 0.13, smat(0x31361e, 0.82), 0, 0.18, 0.16);
+  if (who === 'thapa') box(head, 0.14, 0.028, 0.03, smat(0x2a2019, 0.9), 0, 0.095, 0.138);
+  if (who === 'flanker') box(head, 0.26, 0.06, 0.26, smat(0x352e27, 0.9, 0.02, 'fabric'), 0, 0.11, 0);
 
-  // Arms
+  // Smooth anatomical arms
   const buildArm = (side) => {
-    const sh = grp(torso, side * 0.3, 0.52, 0);
-    box(sh, 0.125, 0.48, 0.125, cloth, 0, -0.24, 0);
-    box(sh, 0.11, 0.11, 0.11, skin, 0, -0.52, 0);
+    const sh = grp(torso, side * 0.295, 0.52, 0);
+    cap(sh, 0.064, 0.34, cloth, 0, -0.24, 0);
+    ball(sh, 0.058, smat(skin, 0.78, 0.02), 0, -0.51, 0, 12, 10);
     return sh;
   };
   const armL = buildArm(-1);
   const armR = buildArm(1);
+
+  // Grounding contact shadow blob beneath every soldier (helps hugely on shadows & Low tier!)
+  root.add(KargilGraphics.createContactShadow(0.6, 0.8));
 
   // Rifle anchored to torso right hand space (hidden for unarmed convoy driver)
   let rifle = createRifle(weaponId);
@@ -450,30 +484,30 @@ export function createTacticalSoldier(who = 'arjun', weaponId = 'insas') {
 /* Local Kargil shepherd for Chapter 1 opening scene. */
 export function createShepherd() {
   const g = grp();
-  const phiran = smat(0x7c6852, 0.96, 0.02); // Warm wool cloak
-  const shawl = smat(0xa89274, 0.95, 0.02);
-  const turban = smat(0xddd2be, 0.92, 0.02);
-  const skin = 0x9c6b49;
+  const phiran = smat(0x7c6852, 0.96, 0.02, 'fabric'); // Warm wool cloak
+  const shawl = smat(0xa89274, 0.95, 0.02, 'fabric');
+  const turban = smat(0xddd2be, 0.92, 0.02, 'fabric');
+  const skin = smat(0x9c6b49, 0.78, 0.02);
 
-  // Lower robe / legs
-  cyl(g, 0.2, 0.85, phiran, 0, 0.43, 0, 0.28, 10);
+  // Smooth lower robe
+  cyl(g, 0.2, 0.85, phiran, 0, 0.43, 0, 0.29, 16);
   const torso = grp(g, 0, 0.85, 0);
-  box(torso, 0.46, 0.56, 0.3, phiran, 0, 0.28, 0);
-  box(torso, 0.52, 0.16, 0.34, shawl, 0, 0.48, 0); // Wrapped shawl over shoulders
+  cap(torso, 0.18, 0.26, phiran, 0, 0.28, 0).scale.set(1.22, 1.0, 0.8);
+  cyl(torso, 0.26, 0.16, shawl, 0, 0.48, 0, 0.28, 16).scale.set(1.04, 1.0, 0.74);
 
   const head = grp(torso, 0, 0.6, 0);
-  ball(head, 0.145, skin, 0, 0.14, 0);
-  box(head, 0.16, 0.08, 0.08, 0xd9d4cc, 0, 0.05, 0.11); // Grey beard
-  const cap = cyl(head, 0.175, 0.12, turban, 0, 0.24, 0, 0.165, 10);
-  cap.rotation.x = -0.08;
+  ball(head, 0.145, skin, 0, 0.14, 0, 16, 12);
+  cap(head, 0.06, 0.06, smat(0xd9d4cc, 0.94, 0.0), 0, 0.06, 0.1).scale.set(1.3, 1.0, 0.7); // Grey beard
+  const capMesh = cyl(head, 0.175, 0.13, turban, 0, 0.24, 0, 0.162, 16);
+  capMesh.rotation.x = -0.08;
 
   const armL = grp(torso, -0.28, 0.48, 0);
-  box(armL, 0.12, 0.48, 0.12, phiran, 0, -0.22, 0);
-  // Walking staff in left hand
-  cyl(armL, 0.022, 1.55, smat(0x523926, 0.9), -0.04, -0.08, 0.18, 0.018, 6);
+  cap(armL, 0.064, 0.34, phiran, 0, -0.22, 0);
+  cyl(armL, 0.022, 1.55, smat(0x523926, 0.9, 0.02, 'wood'), -0.04, -0.08, 0.18, 0.018, 8);
 
   const armR = grp(torso, 0.28, 0.48, 0);
-  box(armR, 0.12, 0.48, 0.12, phiran, 0, -0.22, 0);
+  cap(armR, 0.064, 0.34, phiran, 0, -0.22, 0);
+  g.add(KargilGraphics.createContactShadow(0.62, 0.75));
 
   g.userData.setPose = (pose = 'idle', t = 0) => {
     if (pose === 'point') {

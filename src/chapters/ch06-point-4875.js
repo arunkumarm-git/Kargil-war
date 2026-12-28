@@ -149,7 +149,7 @@ export default {
     const H = land.userData.heightAt;
     this._H = H;
 
-    atmosphere.apply('dusk', { heightAt: H, quality, fogDensityOverride: this.fogDensityOverride });
+    atmosphere.apply('dusk', { heightAt: H, quality, fogDensityOverride: this.fogDensityOverride, fogBaseY: 6.0 });
     world.add(KargilGraphics.horizonPeaks(320, 155));
     world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 110 : 250, 165, (x, z) => Math.abs(x) < 12 && z > 14 && z < 46));
 
@@ -173,8 +173,9 @@ export default {
       [-21, 20.5, 2.0],
       [21, 20.5, 2.0],
     ];
+    const ridgeRockMat = KargilGraphics.rockMaterial(18.0, quality !== 'low');
     for (const [rx, rz, rr] of ridgeRocks) {
-      const rock = placeOnTerrain(createAsset('rock', rr * 0.9), H, rx, rz, rx * 0.37);
+      const rock = placeOnTerrain(KargilGraphics.boulder(rr * 0.9, ridgeRockMat), H, rx, rz, rx * 0.37, rr * 0.22);
       world.add(rock);
       obstacles.push({ x: rx, z: rz, r: rr * 0.9, h: rr * 1.15, y: H(rx, rz), blocksLOS: true, material: 'rock' });
     }

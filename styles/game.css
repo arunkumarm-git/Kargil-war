@@ -2187,3 +2187,128 @@ kbd {
   line-height: 1.65;
   color: rgba(226, 210, 184, 0.76);
 }
+
+/* Chapter 3 Tactical Dual-Tube Night Vision Goggles (NVG) */
+#nvg-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+#nvg-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  transition: opacity 0.08s linear;
+}
+#nvg-css-tint {
+  position: fixed;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 50%, rgba(72, 255, 118, 0.16), rgba(14, 92, 34, 0.42));
+  mix-blend-mode: screen;
+  backdrop-filter: saturate(0.18) brightness(1.38) contrast(1.18);
+}
+#nvg-scanlines {
+  position: fixed;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 20, 6, 0.14) 3px
+  );
+  opacity: 0.48;
+}
+.nvg-svg-mask {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+}
+#nvg-flash {
+  position: fixed;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 50%, rgba(215, 255, 224, 0.92), rgba(68, 224, 108, 0.65));
+}
+#nvg-hdg {
+  position: fixed;
+  left: 50%;
+  top: 56px;
+  transform: translateX(-50%);
+  padding: 2px 9px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #a8ffbe;
+  background: rgba(6, 22, 10, 0.58);
+  border: 1px solid rgba(114, 255, 152, 0.35);
+  border-radius: 4px;
+  text-shadow: 0 0 8px rgba(100, 255, 140, 0.6);
+}
+#nvg-gate-warn {
+  position: fixed;
+  left: 50%;
+  top: 86px;
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #fff6d4;
+  background: rgba(140, 64, 14, 0.78);
+  border: 1px solid rgba(255, 210, 120, 0.65);
+  border-radius: 4px;
+  animation: pulseRadio 0.42s ease-in-out infinite alternate;
+}
+#nvg-hud {
+  position: fixed;
+  right: 18px;
+  bottom: 138px;
+  width: 174px;
+  padding: 7px 10px;
+  background: rgba(8, 16, 12, 0.76);
+  border: 1px solid rgba(114, 255, 152, 0.28);
+  border-radius: 6px;
+  backdrop-filter: blur(4px);
+  z-index: 12;
+}
+#nvg-hud.is-on {
+  border-color: rgba(114, 255, 152, 0.68);
+  box-shadow: 0 0 14px rgba(80, 255, 130, 0.22);
+}
+.nvg-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #b4f4c6;
+  letter-spacing: 0.05em;
+}
+.nvg-row kbd {
+  padding: 0 4px;
+  font-size: 9.5px;
+  background: rgba(114, 255, 152, 0.14);
+  border: 1px solid rgba(114, 255, 152, 0.38);
+  border-radius: 3px;
+  color: #e6ffec;
+}
+.nvg-track {
+  width: 100%;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+  overflow: hidden;
+}
+#nvg-batt-fill {
+  height: 100%;
+  width: 100%;
+  background: #5c9874;
+  transition: width 0.08s linear;
+}

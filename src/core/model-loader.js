@@ -7,10 +7,12 @@ import { THREE } from './three-global.js';
 import '../kargil-assets.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { createTacticalSoldier, createShepherd, createMountainGoat, createYak, createRifle } from './characters.js';
 
 const gltfLoader = new GLTFLoader();
+gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 const fbxLoader = new FBXLoader();
 
 let manifestSet = null;
@@ -70,6 +72,8 @@ export async function preloadRuntimeModels() {
     await loadManifest();
     const tasks = [];
     const gltfs = [
+      'models/props/yak.glb',
+      'models/props/goat.glb',
       'models/props/yak.gltf',
       'models/props/goat.gltf',
     ];
@@ -83,9 +87,22 @@ export async function preloadRuntimeModels() {
       'models/weapons/slr.fbx',
       'models/weapons/carbine.fbx',
       'models/equipment/radio.fbx',
+      'models/equipment/backpack.fbx',
+      'models/equipment/canteen.fbx',
+      'models/equipment/bandages.fbx',
+      'models/equipment/first_aid_hard.fbx',
+      'models/equipment/compass.fbx',
+      'models/equipment/scope.fbx',
+      'models/equipment/bipod.fbx',
       'models/structures/tent.fbx',
       'models/props/bonfire.fbx',
+      'models/props/bonfire_fire.fbx',
       'models/props/ration_can.fbx',
+      'models/props/gas_can.fbx',
+      'models/props/wood_log.fbx',
+      'models/props/propane_tank.fbx',
+      'models/props/can_closed.fbx',
+      'models/props/pot.fbx',
       'models/equipment/medkit.fbx',
       'models/equipment/flaregun.fbx',
     ];
@@ -167,10 +184,23 @@ export function tryCreateProp(name, targetHeight = 1.2) {
   const fbxMap = {
     tent: 'models/structures/tent.fbx',
     bonfire: 'models/props/bonfire.fbx',
+    bonfire_fire: 'models/props/bonfire_fire.fbx',
     radio: 'models/equipment/radio.fbx',
     medkit: 'models/equipment/medkit.fbx',
     ration_can: 'models/props/ration_can.fbx',
     flaregun: 'models/equipment/flaregun.fbx',
+    backpack: 'models/equipment/backpack.fbx',
+    canteen: 'models/equipment/canteen.fbx',
+    bandages: 'models/equipment/bandages.fbx',
+    first_aid_hard: 'models/equipment/first_aid_hard.fbx',
+    compass: 'models/equipment/compass.fbx',
+    scope: 'models/equipment/scope.fbx',
+    bipod: 'models/equipment/bipod.fbx',
+    gas_can: 'models/props/gas_can.fbx',
+    wood_log: 'models/props/wood_log.fbx',
+    propane_tank: 'models/props/propane_tank.fbx',
+    can_closed: 'models/props/can_closed.fbx',
+    pot: 'models/props/pot.fbx',
   };
   if (fbxMap[name] && fbxCache.has(fbxMap[name])) {
     const clone = fbxCache.get(fbxMap[name]).clone(true);
@@ -184,8 +214,8 @@ export function tryCreateProp(name, targetHeight = 1.2) {
   }
 
   const gltfMap = {
-    yak: { path: 'models/props/yak.gltf', tint: 0x3b2d24, h: 1.48 },
-    goat: { path: 'models/props/goat.gltf', tint: null, h: 0.96 },
+    yak: { path: hasAsset('models/props/yak.glb') ? 'models/props/yak.glb' : 'models/props/yak.gltf', tint: 0x3b2d24, h: 1.48 },
+    goat: { path: hasAsset('models/props/goat.glb') ? 'models/props/goat.glb' : 'models/props/goat.gltf', tint: null, h: 0.96 },
   };
   if (gltfMap[name] && glbCache.has(gltfMap[name].path)) {
     const entry = glbCache.get(gltfMap[name].path);
@@ -287,17 +317,25 @@ export function createSoldier(who = 'arjun', weaponId = 'insas') {
   if (!entry) {
     if (who === 'shepherd') return createShepherd();
     const soldier = createTacticalSoldier(who, weaponId);
-    // Use unmistakable per-weapon silhouettes (orange-mag INSAS, long scoped walnut SLR, compact SMG, shoulder RL-1)!
-    soldier.userData.swapWeaponModel = (newWeaponId) => {
-      if (newWeaponId === 'rl1') {
+    // Use preloaded sculpted Quaternius FBX rifles when available; fall back to procedural createRifle!
+    const attachRealOrFallback = (wId) => {
+      if (wId === 'rl1') {
         if (soldier.userData.parts?.rifle) soldier.userData.parts.rifle.visible = false;
         return;
       }
-      const nextGun = createRifle(newWeaponId);
+      if (who === 'driver') return;
+      const realGun = createWeaponModel(wId);
+      if (realGun && soldier.userData.attachWeaponVisual) {
+        soldier.userData.attachWeaponVisual(realGun);
+        return;
+      }
+      const nextGun = createRifle(wId);
       if (nextGun && soldier.userData.attachWeaponVisual) {
         soldier.userData.attachWeaponVisual(nextGun);
       }
     };
+    attachRealOrFallback(weaponId);
+    soldier.userData.swapWeaponModel = attachRealOrFallback;
     return soldier;
   }
 
@@ -501,17 +539,25 @@ export function createSoldier(who = 'arjun', weaponId = 'insas') {
 }
 
 export function createAsset(kind, ...args) {
-  if (kind === 'tent') {
-    const real = tryCreateProp('tent', 2.8);
-    if (real) return real;
-  } else if (kind === 'radio') {
-    const real = tryCreateProp('radio', 0.55);
-    if (real) return real;
-  } else if (kind === 'medkit') {
-    const real = tryCreateProp('medkit', 0.35);
-    if (real) return real;
-  } else if (kind === 'bonfire') {
-    const real = tryCreateProp('bonfire', 0.65);
+  const propHeights = {
+    tent: 2.8,
+    radio: 0.55,
+    medkit: 0.35,
+    bonfire: 0.65,
+    bonfire_fire: 0.9,
+    backpack: 0.55,
+    canteen: 0.32,
+    bandages: 0.24,
+    first_aid_hard: 0.32,
+    compass: 0.22,
+    gas_can: 0.48,
+    wood_log: 0.34,
+    propane_tank: 0.72,
+    can_closed: 0.18,
+    pot: 0.28,
+  };
+  if (propHeights[kind] !== undefined) {
+    const real = tryCreateProp(kind, args[0] && typeof args[0] === 'number' ? args[0] : propHeights[kind]);
     if (real) return real;
   }
   const A = getKargilAssets();
@@ -521,7 +567,7 @@ export function createAsset(kind, ...args) {
   const obj = A[kind](...args);
   obj.traverse((o) => {
     const m = o.material;
-    if (m && m.color && [0x151515, 0x222426, 0x2b2d22].includes(m.color.getHex())) {
+    if (m && !m.userData?.shared && m.color && [0x151515, 0x222426, 0x2b2d22].includes(m.color.getHex())) {
       m.metalness = 0.72;
       m.roughness = 0.42;
     }
@@ -557,7 +603,7 @@ export function disposeObject(root) {
     }
     const mats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : [];
     for (const mat of mats) {
-      if (!mat || disposedMats.has(mat)) continue;
+      if (!mat || mat.userData?.shared || disposedMats.has(mat)) continue;
       disposedMats.add(mat);
       for (const value of Object.values(mat)) {
         if (value && value.isTexture && !value.userData?.shared && !disposedTexs.has(value)) {

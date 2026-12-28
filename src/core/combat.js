@@ -273,8 +273,12 @@ export class CombatSystem {
       const sy = a.y + (b.y - a.y) * t;
       if (this.heightAt(sx, sz) > sy + 0.35) return false;
     }
-    for (let i = 0; i < this.obstacles.length; i++) {
-      const o = this.obstacles[i];
+    // O(1) spatial hash obstacle lookup (reuses BallisticsSystem's ObstacleGrid when available!)
+    const obsList = this.ballistics?.grid?.all?.length
+      ? this.ballistics.grid.querySegment(a.x, a.z, b.x, b.z)
+      : this.obstacles;
+    for (let i = 0; i < obsList.length; i++) {
+      const o = obsList[i];
       if (!o.blocksLOS || o.isRoof) continue;
       const ox = o.x - a.x;
       const oz = o.z - a.z;
@@ -693,8 +697,12 @@ export class CombatSystem {
     // Plus smooth tangent slide steering so enemies steer around cover instead of running forever!
     const eRad = 0.44;
     let blockedObs = null;
-    for (let i = 0; i < this.obstacles.length; i++) {
-      const o = this.obstacles[i];
+    // O(1) spatial hash obstacle lookup (reuses BallisticsSystem's ObstacleGrid when available!)
+    const obsList = this.ballistics?.grid?.all?.length
+      ? this.ballistics.grid.querySegment(a.x, a.z, b.x, b.z)
+      : this.obstacles;
+    for (let i = 0; i < obsList.length; i++) {
+      const o = obsList[i];
       if (o.isRoof) continue;
       const base = o.y ?? this.heightAt(o.x, o.z);
       if (e.mesh.position.y > base + (o.h || 1.6)) continue;
@@ -1054,7 +1062,13 @@ export class CombatSystem {
       }
 
       e.crouchFactor += (targetCrouch - e.crouchFactor) * Math.min(1, dt * 8);
-      e.mesh.userData.setPose(pose, e.walkCycle + performance.now() * 0.001, dt);
+      // Distance-based animation tick LOD (60Hz < 28m, 20Hz 28-60m, 10Hz > 60m)
+      e._poseAccum = (e._poseAccum || 0) + dt;
+      const poseInterval = distToPlayer < 28 ? 0 : distToPlayer < 60 ? 0.05 : 0.1;
+      if (e._poseAccum >= poseInterval || pose === 'dead') {
+        e.mesh.userData.setPose(pose, e.walkCycle + performance.now() * 0.001, e._poseAccum);
+        e._poseAccum = 0;
+      }
     }
 
     // Update explosions

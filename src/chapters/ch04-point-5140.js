@@ -57,17 +57,27 @@ function addSealedBunker(world, obstacles, H, x, z, ry = 0, name = 'bunker') {
   return { name, x, y, z };
 }
 
-function createTigerHillBackdrop(world) {
-  const g = new THREE.Group();
-  const darkRock = new THREE.MeshStandardMaterial({ color: 0x2f3640, roughness: 0.96, flatShading: true });
-  const snowCap = new THREE.MeshStandardMaterial({ color: 0xaab8c8, roughness: 0.85, flatShading: true });
-  const spire = new THREE.Mesh(new THREE.ConeGeometry(78, 122, 6), darkRock);
+function createTigerHillBackdrop(world, usePbr = true) {
+  // Sculpted high-segment ridged massif instead of 6-sided cones!
+  const segs = 40;
+  const geo = new THREE.ConeGeometry(88, 134, segs, 12, false);
+  const p = geo.attributes.position;
+  const ao = new Float32Array(p.count);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const ny = (y + 67) / 134;
+    const ridge = KargilGraphics.ridged(x * 0.032 + 2.4, z * 0.032 + 6.1);
+    const scaleR = 1.0 + (ridge - 0.35) * 0.52 * (1.0 - ny * 0.45);
+    p.setXYZ(i, x * scaleR * 1.28, y + (ridge - 0.3) * 14 * (1.0 - ny * 0.3), z * scaleR * 0.72);
+    ao[i] = Math.max(0.55, Math.min(1.0, 0.72 + ny * 0.28));
+  }
+  geo.setAttribute('aAO', new THREE.BufferAttribute(ao, 1));
+  geo.computeVertexNormals();
+  const spire = new THREE.Mesh(geo, KargilGraphics.rockMaterial(96, usePbr));
   spire.position.set(8, 66, -185);
-  spire.scale.set(1.25, 1.0, 0.72);
-  const cap = new THREE.Mesh(new THREE.ConeGeometry(34, 48, 6), snowCap);
-  cap.position.set(8, 108, -185);
-  g.add(spire, cap);
-  world.add(g);
+  world.add(spire);
 }
 
 const CH4_MAP_SVG = `
@@ -129,10 +139,10 @@ export default {
     const H = land.userData.heightAt;
     this._H = H;
 
-    atmosphere.apply('dusk', { heightAt: H, quality, fogDensityOverride: this.fogDensityOverride });
+    atmosphere.apply('dusk', { heightAt: H, quality, fogDensityOverride: this.fogDensityOverride, fogBaseY: 2.4 });
     world.add(KargilGraphics.horizonPeaks(360, 175));
     world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 120 : 320, 190, (x, z) => Math.abs(x - 12) < 6));
-    createTigerHillBackdrop(world);
+    createTigerHillBackdrop(world, quality !== 'low');
 
     const obstacles = [];
     // Ridge boulder cover on mid ledge & summit flank

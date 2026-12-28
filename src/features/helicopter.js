@@ -23,24 +23,27 @@ function makeSmokeTex() {
 
 function buildGunshipMesh() {
   const g = new THREE.Group();
-  const hullMat = new THREE.MeshStandardMaterial({ color: 0x3b403c, roughness: 0.65, metalness: 0.35 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e2124, roughness: 0.55, metalness: 0.6 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x263947, roughness: 0.18, metalness: 0.78 });
-  const stripeMat = new THREE.MeshBasicMaterial({ color: 0x9b2f24 });
+  const hullTex = KargilGraphics.paintedSteelTextures(0x3a403b);
+  const hullMat = new THREE.MeshStandardMaterial({ map: hullTex.map, normalMap: hullTex.normalMap, normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.58, metalness: 0.42, envMapIntensity: 1.05 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e2124, roughness: 0.45, metalness: 0.72, envMapIntensity: 1.1 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x263947, roughness: 0.08, metalness: 0.9, envMapIntensity: 1.5 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0x9b2f24, roughness: 0.62, metalness: 0.15 });
 
-  // Main fuselage
-  const body = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.85, 6.2), hullMat);
+  // Sculpted tapered fuselage
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.98, 4.4, 8, 16).rotateX(Math.PI / 2), hullMat);
+  body.scale.set(1.06, 0.94, 1.0);
   body.castShadow = true;
   g.add(body);
 
-  // Tapered armored nose + cockpit canopy
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(1.65, 1.25, 2.3), hullMat);
-  nose.position.set(0, -0.25, 4.0);
-  nose.rotation.x = 0.15;
+  // Tapered armored nose + reflective curved cockpit canopy
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.92, 16, 12), hullMat);
+  nose.scale.set(0.92, 0.68, 1.55);
+  nose.position.set(0, -0.22, 3.6);
   g.add(nose);
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.95, 2.5), glassMat);
-  canopy.position.set(0, 0.45, 3.0);
-  canopy.rotation.x = 0.36;
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.84, 16, 12), glassMat);
+  canopy.scale.set(0.9, 0.62, 1.6);
+  canopy.position.set(0, 0.42, 2.75);
+  canopy.rotation.x = 0.28;
   g.add(canopy);
 
   // Nose autocannon turret

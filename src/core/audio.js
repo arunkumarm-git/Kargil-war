@@ -13,6 +13,11 @@ export class AudioSystem {
     this._menuNodes = [];
     this._menuMotifTimer = null;
     this._menuMotifIdx = 0;
+    this.endingMusicActive = false;
+    this.endingMusicGain = null;
+    this._endingNodes = [];
+    this._endingTimer = null;
+    this._endingStep = 0;
     this.unlocked = false;
     this.onChange = null;
     this.samples = new Map(); // name -> AudioBuffer (optional CC0 files in assets/audio/)
@@ -260,6 +265,169 @@ export class AudioSystem {
     this._applyMenuMusicGain();
   }
 
+  /* Solemn Vande Mataram (Raag Desh, Key of D) instrumental tribute for the Epilogue Memorial & Credits.
+     Features a warm tanpura drone, soft pad swells, and an expressive bansuri-style flute melody. */
+  _startEndingMusic() {
+    if (!this.ctx || this.endingMusicGain) return;
+    const now = this.ctx.currentTime;
+    const master = this.ctx.createGain();
+    master.gain.value = 0;
+    master.connect(this.ctx.destination);
+    this.endingMusicGain = master;
+
+    const droneFilter = this.ctx.createBiquadFilter();
+    droneFilter.type = 'lowpass';
+    droneFilter.frequency.value = 380;
+    droneFilter.Q.value = 0.7;
+    droneFilter.connect(master);
+
+    const nodes = [];
+    for (const [freq, type, gainVal] of [[73.42, 'sine', 0.16], [110.0, 'triangle', 0.085], [146.83, 'sine', 0.095]]) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      g.gain.value = gainVal;
+      osc.connect(g).connect(droneFilter);
+      osc.start(now);
+      nodes.push(osc);
+    }
+    this._endingNodes = nodes;
+    this._endingStep = 0;
+    this._applyEndingMusicGain();
+    this._scheduleVandeMataramVerse(450);
+  }
+
+  _playBansuriNote(freq, delay, dur, peakVol = 0.11) {
+    if (!this.ctx || !this.endingMusicGain || this.muted) return;
+    const t = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator();
+    const harm = this.ctx.createOscillator();
+    const vib = this.ctx.createOscillator();
+    const vibGain = this.ctx.createGain();
+    const flt = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    harm.type = 'triangle';
+    harm.frequency.setValueAtTime(freq * 2.0, t);
+
+    vib.type = 'sine';
+    vib.frequency.value = 4.9;
+    vibGain.gain.setValueAtTime(0.0, t);
+    vibGain.gain.linearRampToValueAtTime(freq * 0.0085, t + Math.min(0.45, dur * 0.4));
+    vib.connect(vibGain);
+    vibGain.connect(osc.frequency);
+
+    const harmGain = this.ctx.createGain();
+    harmGain.gain.value = 0.14;
+    flt.type = 'lowpass';
+    flt.frequency.setValueAtTime(1650, t);
+    flt.Q.value = 0.9;
+
+    const atk = Math.min(0.24, dur * 0.28);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(peakVol, t + atk);
+    g.gain.setValueAtTime(peakVol * 0.88, t + Math.max(atk, dur * 0.65));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.35);
+
+    osc.connect(flt);
+    harm.connect(harmGain).connect(flt);
+    flt.connect(g).connect(this.endingMusicGain);
+
+    osc.start(t);
+    harm.start(t);
+    vib.start(t);
+    const stopAt = t + dur + 0.45;
+    osc.stop(stopAt);
+    harm.stop(stopAt);
+    vib.stop(stopAt);
+  }
+
+  _playPadChord(freqs, delay, dur, peakVol = 0.032) {
+    if (!this.ctx || !this.endingMusicGain || this.muted) return;
+    const t = this.ctx.currentTime + delay;
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.value = 680;
+    flt.connect(this.endingMusicGain);
+    for (const f of freqs) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(peakVol, t + 1.1);
+      g.gain.setValueAtTime(peakVol * 0.9, t + Math.max(1.1, dur - 1.2));
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.4);
+      osc.connect(g).connect(flt);
+      osc.start(t);
+      osc.stop(t + dur + 0.5);
+    }
+  }
+
+  _scheduleVandeMataramVerse(delayMs = 200) {
+    if (this._endingTimer) clearTimeout(this._endingTimer);
+    // Traditional solemn Raag Desh notes in D (Sa=D4=293.66 Hz)
+    const VM_PHRASES = [
+      // "Vande Mataram"
+      { chord: [146.83, 220.0, 293.66], notes: [[293.66, 0.72], [329.63, 0.65], [392.0, 0.85], [440.0, 1.05], [392.0, 0.6], [440.0, 1.35]] },
+      // "Vande Mataram" (higher lift)
+      { chord: [196.0, 246.94, 293.66], notes: [[392.0, 0.72], [440.0, 0.65], [554.37, 0.85], [587.33, 1.05], [554.37, 0.6], [587.33, 1.45]] },
+      // "Sujalam, suphalam"
+      { chord: [146.83, 220.0, 369.99], notes: [[659.25, 0.75], [587.33, 0.62], [554.37, 0.62], [493.88, 0.7], [440.0, 1.15], [440.0, 0.52], [493.88, 0.58], [392.0, 0.7], [369.99, 0.62], [329.63, 0.65], [293.66, 1.25]] },
+      // "Malayaja sheetalam"
+      { chord: [220.0, 277.18, 329.63], notes: [[329.63, 0.58], [369.99, 0.55], [392.0, 0.58], [440.0, 0.88], [392.0, 0.55], [369.99, 0.55], [329.63, 0.95], [329.63, 0.52], [369.99, 0.52], [392.0, 0.62], [369.99, 0.55], [329.63, 0.62], [293.66, 1.35]] },
+      // "Shasyashyamalam Mataram"
+      { chord: [196.0, 246.94, 293.66], notes: [[293.66, 0.62], [329.63, 0.58], [392.0, 0.65], [440.0, 0.95], [392.0, 0.55], [369.99, 0.55], [329.63, 0.85], [392.0, 0.58], [440.0, 0.62], [554.37, 0.78], [587.33, 1.45]] },
+      // Closing "Vande Mataram"
+      { chord: [146.83, 220.0, 293.66], notes: [[554.37, 0.78], [493.88, 0.65], [440.0, 1.05], [392.0, 0.68], [440.0, 0.78], [392.0, 0.58], [369.99, 0.62], [329.63, 0.68], [293.66, 2.2]] },
+    ];
+
+    this._endingTimer = setTimeout(() => {
+      this._endingTimer = null;
+      if (!this.endingMusicActive || !this.ctx || !this.endingMusicGain) return;
+      if (this.ctx.state !== 'running') {
+        this._scheduleVandeMataramVerse(1000);
+        return;
+      }
+      const phrase = VM_PHRASES[this._endingStep % VM_PHRASES.length];
+      let t = 0;
+      for (const [freq, dur] of phrase.notes) {
+        this._playBansuriNote(freq, t, dur * 0.96, 0.125);
+        this._playBansuriNote(freq, t + 0.52, dur * 0.65, 0.022);
+        t += dur;
+      }
+      this._playPadChord(phrase.chord, 0, t + 0.5, 0.036);
+
+      const isVerseEnd = (this._endingStep % VM_PHRASES.length) === VM_PHRASES.length - 1;
+      this._endingStep += 1;
+      this._scheduleVandeMataramVerse(Math.round((t + (isVerseEnd ? 2.6 : 0.45)) * 1000));
+    }, delayMs);
+  }
+
+  _applyEndingMusicGain() {
+    if (!this.ctx || !this.endingMusicGain) return;
+    const target = this.endingMusicActive && !this.muted ? 0.68 : 0;
+    const tc = target > 0 ? 0.8 : 0.35;
+    this.endingMusicGain.gain.setTargetAtTime(target, this.ctx.currentTime, tc);
+  }
+
+  setEndingMusic(active) {
+    this.endingMusicActive = !!active;
+    if (this.endingMusicActive) {
+      this.setMenuMusic(false);
+      this.unlock();
+      if (!this.endingMusicGain) this._startEndingMusic();
+      else if (!this._endingTimer) this._scheduleVandeMataramVerse(350);
+    } else if (this._endingTimer) {
+      clearTimeout(this._endingTimer);
+      this._endingTimer = null;
+    }
+    this._applyEndingMusicGain();
+  }
+
   dispose() {
     if (this._menuMotifTimer) {
       clearTimeout(this._menuMotifTimer);
@@ -274,6 +442,20 @@ export class AudioSystem {
     }
     this._menuNodes = [];
     this.menuMusicGain = null;
+
+    if (this._endingTimer) {
+      clearTimeout(this._endingTimer);
+      this._endingTimer = null;
+    }
+    for (const node of this._endingNodes) {
+      try {
+        node.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    this._endingNodes = [];
+    this.endingMusicGain = null;
   }
 
   updateGust(gust = 0.5) {
@@ -308,6 +490,7 @@ export class AudioSystem {
       this.howlGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
     }
     this._applyMenuMusicGain();
+    this._applyEndingMusicGain();
     if (this.onChange) this.onChange(this.muted);
     return this.muted;
   }

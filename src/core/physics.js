@@ -24,8 +24,39 @@ export class PhysicsSystem {
       gravity: new CANNON.Vec3(0, -18.5, 0),
     });
     this.world.allowSleep = true;
-    this.world.broadphase = new CANNON.NaiveBroadphase();
+    this.world.broadphase = new CANNON.SAPBroadphase(this.world);
     this.world.solver.iterations = 6;
+
+    // Shared pooled geometries/materials (zero mid-combat shader/geometry churn!)
+    this._plankGeo = new THREE.BoxGeometry(1, 1, 1);
+    this._plankMats = [
+      new THREE.MeshStandardMaterial({ color: 0x6f5333, roughness: 0.92 }),
+      new THREE.MeshStandardMaterial({ color: 0x563f24, roughness: 0.92 }),
+    ];
+    this._plankMats.forEach((m) => (m.userData.shared = true));
+    this._helmetGeo = new THREE.SphereGeometry(0.175, 10, 8);
+    this._helmetGeo.scale(1, 0.7, 1);
+    this._helmetMatCache = new Map();
+    this._pebbleGeo = new THREE.IcosahedronGeometry(1, 0);
+    this._pebbleMat = new THREE.MeshStandardMaterial({ color: 0x7b7166, roughness: 0.95 });
+    this._pebbleMat.userData.shared = true;
+    this._ragMats = {
+      enemy: new THREE.MeshStandardMaterial({ color: 0x726a57, roughness: 0.94 }),
+      ally: new THREE.MeshStandardMaterial({ color: 0x5f6840, roughness: 0.94 }),
+      skin: new THREE.MeshStandardMaterial({ color: 0xa86f48, roughness: 0.85 }),
+    };
+    Object.values(this._ragMats).forEach((m) => (m.userData.shared = true));
+
+    // 1-draw-call InstancedMesh brass shell casing pool
+    this._maxCasings = TIER_LIMITS.high.casings;
+    this._casingGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.045, 5);
+    this._casingMat = new THREE.MeshStandardMaterial({ color: 0xd9b355, metalness: 0.85, roughness: 0.28 });
+    this._casingMat.userData.shared = true;
+    this._casingMesh = new THREE.InstancedMesh(this._casingGeo, this._casingMat, this._maxCasings);
+    this._casingMesh.count = 0;
+    this._casingMesh.frustumCulled = false;
+    this._casingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this._casingDummy = new THREE.Object3D();
 
     this.dynamicItems = []; // { body, mesh, radius, restitution, age, maxAge, bounceSfx }
     this.ragdolls = []; // { bodies, meshes, constraints, age, maxAge }
@@ -133,10 +164,8 @@ export class PhysicsSystem {
         const w = 0.22 + Math.random() * 0.45;
         const h = 0.06 + Math.random() * 0.06;
         const d = 0.14 + Math.random() * 0.16;
-        const mesh = new THREE.Mesh(
-          new THREE.BoxGeometry(w, h, d),
-          new THREE.MeshStandardMaterial({ color: i % 2 ? 0x6f5333 : 0x563f24, roughness: 0.92 })
-        );
+        const mesh = new THREE.Mesh(this._plankGeo, this._plankMats[i & 1]);
+        mesh.scale.set(w, h, d);
         mesh.castShadow = true;
         const ix = (dir ? dir.x * 4 : 0) + (Math.random() - 0.5) * 6;
         const iy = 2.6 + Math.random() * 4.5;
@@ -187,9 +216,12 @@ export class PhysicsSystem {
   }
 
   spawnHelmetPop(pos, impulseDir, colorHex = 0x867e67) {
-    const geo = new THREE.SphereGeometry(0.175, 8, 6);
-    geo.scale(1, 0.7, 1);
-    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.65, metalness: 0.2 }));
+    if (!this._helmetMatCache.has(colorHex)) {
+      const hm = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.65, metalness: 0.2 });
+      hm.userData.shared = true;
+      this._helmetMatCache.set(colorHex, hm);
+    }
+    const mesh = new THREE.Mesh(this._helmetGeo, this._helmetMatCache.get(colorHex));
     mesh.castShadow = true;
     this._spawnDebrisBody(
       mesh,
@@ -209,30 +241,22 @@ export class PhysicsSystem {
 
   spawnLoosePebble(x, z, vel = { x: 0, y: 0, z: 1.5 }) {
     const r = 0.08 + Math.random() * 0.12;
-    const mesh = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(r, 0),
-      new THREE.MeshStandardMaterial({ color: 0x7b7166, roughness: 0.95 })
-    );
+    const mesh = new THREE.Mesh(this._pebbleGeo, this._pebbleMat);
+    mesh.scale.setScalar(r);
     this._spawnDebrisBody(mesh, x, this.heightAt(x, z) + r + 0.1, z, vel, r, 0.35, 6);
   }
 
-  /* Lightweight brass shell casing ejected from Arjun's rifle */
+  /* Pooled 1-draw-call InstancedMesh brass shell casing ejected from Arjun's rifle */
   spawnShellCasing(pos, rightDir) {
     const cap = TIER_LIMITS[this.quality].casings;
-    if (this.casings.length >= cap) {
-      const old = this.casings.shift();
-      this.worldGroup.remove(old.mesh);
-      old.mesh.geometry.dispose();
-      old.mesh.material.dispose();
-    }
-    const mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.011, 0.011, 0.045, 5),
-      new THREE.MeshStandardMaterial({ color: 0xd9b355, metalness: 0.85, roughness: 0.28 })
-    );
-    mesh.position.copy(pos);
-    this.worldGroup.add(mesh);
+    if (this.casings.length >= cap) this.casings.shift();
+    if (!this._casingMesh.parent) this.worldGroup.add(this._casingMesh);
     this.casings.push({
-      mesh,
+      x: pos.x,
+      y: pos.y,
+      z: pos.z,
+      rxA: 0,
+      rzA: 0,
       vx: rightDir.x * (2.6 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.6,
       vy: 2.1 + Math.random() * 0.9,
       vz: rightDir.z * (2.6 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.6,
@@ -243,7 +267,7 @@ export class PhysicsSystem {
     });
   }
 
-  /* 6-segment physics ragdoll on enemy death (head, torso, arms, legs) */
+  /* 6-segment physics ragdoll on enemy death using shared cached materials */
   spawnRagdoll(pos, yaw, impulseVec, isHeadshot = false, isEnemy = true) {
     const cap = TIER_LIMITS[this.quality].ragdolls;
     while (this.ragdolls.length >= cap) {
@@ -251,11 +275,8 @@ export class PhysicsSystem {
       this._removeRagdoll(old);
     }
 
-    const clothMat = new THREE.MeshStandardMaterial({
-      color: isEnemy ? 0x726a57 : 0x5f6840,
-      roughness: 0.94,
-    });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xa86f48, roughness: 0.85 });
+    const clothMat = isEnemy ? this._ragMats.enemy : this._ragMats.ally;
+    const skinMat = this._ragMats.skin;
 
     const mkPart = (w, h, d, mass, lx, ly, lz, mat) => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -537,14 +558,16 @@ export class PhysicsSystem {
     for (let i = this.dynamicItems.length - 1; i >= 0; i--) {
       const item = this.dynamicItems[i];
       item.age += dt;
-      this._constrainToTerrain(item.body, item.radius, item.restitution, 0.8);
-      item.mesh.position.set(item.body.position.x, item.body.position.y, item.body.position.z);
-      item.mesh.quaternion.set(
-        item.body.quaternion.x,
-        item.body.quaternion.y,
-        item.body.quaternion.z,
-        item.body.quaternion.w
-      );
+      if (item.body.sleepState !== CANNON.Body.SLEEPING) {
+        this._constrainToTerrain(item.body, item.radius, item.restitution, 0.8);
+        item.mesh.position.set(item.body.position.x, item.body.position.y, item.body.position.z);
+        item.mesh.quaternion.set(
+          item.body.quaternion.x,
+          item.body.quaternion.y,
+          item.body.quaternion.z,
+          item.body.quaternion.w
+        );
+      }
       if (item.age >= item.maxAge) {
         this.world.removeBody(item.body);
         this.worldGroup.remove(item.mesh);
@@ -553,11 +576,12 @@ export class PhysicsSystem {
       }
     }
 
-    // Update ragdolls
+    // Update ragdolls (skip transform sync when all 6 parts sleep!)
     for (let i = this.ragdolls.length - 1; i >= 0; i--) {
       const rag = this.ragdolls[i];
       rag.age += dt;
       for (const p of rag.parts) {
+        if (p.body.sleepState === CANNON.Body.SLEEPING) continue;
         this._constrainToTerrain(p.body, p.radius, 0.14, 0.78);
         p.mesh.position.set(p.body.position.x, p.body.position.y, p.body.position.z);
         p.mesh.quaternion.set(
@@ -662,19 +686,20 @@ export class PhysicsSystem {
       }
     }
 
-    // Update brass shell casings
+    // Update pooled brass shell casings (1 InstancedMesh draw call!)
+    const cd = this._casingDummy;
     for (let i = this.casings.length - 1; i >= 0; i--) {
       const c = this.casings[i];
       c.age += dt;
       c.vy -= 14 * dt;
-      c.mesh.position.x += c.vx * dt;
-      c.mesh.position.y += c.vy * dt;
-      c.mesh.position.z += c.vz * dt;
-      c.mesh.rotation.x += c.rx * dt;
-      c.mesh.rotation.z += c.rz * dt;
-      const gy = this.heightAt(c.mesh.position.x, c.mesh.position.z) + 0.025;
-      if (c.mesh.position.y < gy) {
-        c.mesh.position.y = gy;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.z += c.vz * dt;
+      c.rxA += c.rx * dt;
+      c.rzA += c.rz * dt;
+      const gy = this.heightAt(c.x, c.z) + 0.025;
+      if (c.y < gy) {
+        c.y = gy;
         c.vy = Math.abs(c.vy) * 0.35;
         c.vx *= 0.5;
         c.vz *= 0.5;
@@ -684,12 +709,20 @@ export class PhysicsSystem {
         }
       }
       if (c.age > 3.5) {
-        this.worldGroup.remove(c.mesh);
-        c.mesh.geometry.dispose();
-        c.mesh.material.dispose();
         this.casings.splice(i, 1);
       }
     }
+    if (this.casings.length > 0 && !this._casingMesh.parent) this.worldGroup.add(this._casingMesh);
+    this._casingMesh.count = this.casings.length;
+    for (let i = 0; i < this.casings.length; i++) {
+      const c = this.casings[i];
+      cd.position.set(c.x, c.y, c.z);
+      cd.rotation.set(c.rxA, 0, c.rzA);
+      cd.scale.set(1, 1, 1);
+      cd.updateMatrix();
+      this._casingMesh.setMatrixAt(i, cd.matrix);
+    }
+    if (this.casings.length > 0) this._casingMesh.instanceMatrix.needsUpdate = true;
   }
 
   clearDynamic() {
@@ -724,12 +757,9 @@ export class PhysicsSystem {
       disposeObject(p.ring);
     }
     this.pickups = [];
-    for (const c of this.casings) {
-      this.worldGroup.remove(c.mesh);
-      c.mesh.geometry.dispose();
-      c.mesh.material.dispose();
-    }
     this.casings = [];
+    this._casingMesh.count = 0;
+    if (this._casingMesh.parent) this._casingMesh.parent.remove(this._casingMesh);
   }
 
   clear() {

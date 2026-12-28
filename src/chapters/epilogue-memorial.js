@@ -13,15 +13,28 @@ function buildCourtyard(world) {
   const group = new THREE.Group();
   const swayItems = [];
 
-  // Warm sandstone ground courtyard
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0xc9a980, roughness: 0.92, metalness: 0.0 });
+  // Warm textured sandstone ground courtyard
+  const sandTex = KargilGraphics.sandstoneTextures();
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: sandTex.map,
+    normalMap: sandTex.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.9,
+    metalness: 0.0,
+  });
   const floor = new THREE.Mesh(new THREE.BoxGeometry(34, 0.4, 34), floorMat);
   floor.position.set(0, -0.2, 0);
   floor.receiveShadow = true;
   group.add(floor);
 
   // Subtle decorative veranda platform slab (north side)
-  const deckMat = new THREE.MeshStandardMaterial({ color: 0xd9bf9a, roughness: 0.88 });
+  const deckMat = new THREE.MeshStandardMaterial({
+    color: 0xe6d2b4,
+    map: sandTex.map,
+    normalMap: sandTex.normalMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.86,
+  });
   const deck = new THREE.Mesh(new THREE.BoxGeometry(16, 0.24, 6.5), deckMat);
   deck.position.set(0, 0.12, -5.2);
   deck.receiveShadow = true;
@@ -34,9 +47,20 @@ function buildCourtyard(world) {
   outer.receiveShadow = true;
   group.add(outer);
 
-  // Whitewashed home back wall & side courtyard walls
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0xede0cb, roughness: 0.92 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0xa6633e, roughness: 0.86 });
+  // Whitewashed textured plaster walls
+  const plasterTex = KargilGraphics.plasterTextures();
+  const wallMat = new THREE.MeshStandardMaterial({
+    map: plasterTex.map,
+    normalMap: plasterTex.normalMap,
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    roughness: 0.92,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0xa6633e,
+    normalMap: plasterTex.normalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughness: 0.86,
+  });
 
   const backWall = new THREE.Mesh(new THREE.BoxGeometry(16, 4.4, 0.6), wallMat);
   backWall.position.set(0, 2.2, -8.2);
@@ -85,30 +109,40 @@ function buildCourtyard(world) {
     group.add(p);
   }
 
-  // Wedding marigold garlands draped between veranda pillars (leftover from sister's wedding!)
-  const mariColors = [0xffa31a, 0xff7b14, 0xffc633];
+  // Wedding marigold garlands batched into 3 InstancedMeshes (down from 36 draw calls + 36 materials!)
+  const mariColors = [0xffa31a, 0xff7b14, 0xffc633].map((h) => new THREE.Color(h));
+  const beadGeo = new THREE.DodecahedronGeometry(0.14, 0);
+  const beadMat = new THREE.MeshStandardMaterial({ roughness: 0.85 });
+  const beadDummy = new THREE.Object3D();
   for (let s = 0; s < pillarXs.length - 1; s++) {
     const x1 = pillarXs[s];
     const x2 = pillarXs[s + 1];
-    const span = new THREE.Group();
     const beads = 11;
+    const im = new THREE.InstancedMesh(beadGeo, beadMat, beads + 1);
     for (let i = 0; i <= beads; i++) {
       const u = i / beads;
-      const gx = THREE.MathUtils.lerp(x1, x2, u);
-      const gy = 3.68 - Math.sin(u * Math.PI) * 0.58;
-      const flower = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.14, 0),
-        new THREE.MeshStandardMaterial({ color: mariColors[i % mariColors.length], roughness: 0.85 })
-      );
-      flower.position.set(gx, gy, -2.02);
-      span.add(flower);
+      beadDummy.position.set(THREE.MathUtils.lerp(x1, x2, u), 3.68 - Math.sin(u * Math.PI) * 0.58, -2.02);
+      beadDummy.rotation.set(0, i * 0.5, 0);
+      beadDummy.scale.setScalar(1);
+      beadDummy.updateMatrix();
+      im.setMatrixAt(i, beadDummy.matrix);
+      im.setColorAt(i, mariColors[i % mariColors.length]);
     }
-    group.add(span);
-    swayItems.push(span);
+    im.count = beads + 1;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.computeBoundingSphere();
+    group.add(im);
+    swayItems.push(im);
   }
 
   // Wooden courtyard table (focal point: plate of sweets, note, Thapa's notebook & diya!)
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4628, roughness: 0.84 });
+  const woodTex = KargilGraphics.woodTextures();
+  const woodMat = new THREE.MeshStandardMaterial({
+    map: woodTex.map,
+    normalMap: woodTex.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.78,
+  });
   const tableTop = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.12, 1.35), woodMat);
   tableTop.position.set(0, 0.96, -4.1);
   tableTop.castShadow = true;
@@ -281,7 +315,7 @@ export default {
 
     const H = (x, z) => (Math.abs(x) < 8 && z < -2 && z > -8.4 ? 0.24 : 0);
     this._H = H;
-    atmosphere.apply('memorial', { heightAt: H, quality, snowOverride: 0 });
+    atmosphere.apply('memorial', { heightAt: H, quality, snowOverride: 0, fogBaseY: 0.0 });
     this._courtyard = buildCourtyard(world);
 
     const obstacles = [
