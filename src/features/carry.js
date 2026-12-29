@@ -4,6 +4,7 @@
    - Slows movement, blocks sprint/prone, allows Smoke [T] while carrying!
    - Restores cleanly from checkpoints. */
 import { THREE } from '../core/three-global.js';
+import { KargilGraphics } from '../kargil-graphics.js';
 
 export class CarryFeature {
   constructor(worldGroup, player, input, hud, audio) {
@@ -69,11 +70,11 @@ export class CarryFeature {
     }
 
     this.ring = new THREE.Mesh(
-      new THREE.RingGeometry(1.1, 1.38, 28),
-      new THREE.MeshBasicMaterial({
+      KargilGraphics.markerGeometry(1.4),
+      new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(),
         color: 0xffb84d,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.5,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -104,8 +105,15 @@ export class CarryFeature {
     // Attach wounded soldier horizontally across Arjun's shoulders!
     if (this.woundedMesh) {
       this.player.mesh.add(this.woundedMesh);
-      this.woundedMesh.position.set(0.08, 1.36, -0.22);
-      this.woundedMesh.rotation.set(0.1, Math.PI * 0.5, Math.PI * 0.45);
+      if (this.woundedMesh.userData.rig) {
+        // The rig has its own carried pose, authored in the carrier's space
+        this.player.mesh.userData.carrying = true;
+        this.woundedMesh.position.set(0, 0, 0);
+        this.woundedMesh.rotation.set(0, 0, 0);
+      } else {
+        this.woundedMesh.position.set(0.08, 1.36, -0.22);
+        this.woundedMesh.rotation.set(0.1, Math.PI * 0.5, Math.PI * 0.45);
+      }
       this.woundedMesh.userData.setPose('wounded', 0, 0.1);
     }
     this.audio.play('vault');
@@ -117,6 +125,7 @@ export class CarryFeature {
     if (!this.carrying) return;
     this.carrying = false;
     this.player.carrying = false;
+    this.player.mesh.userData.carrying = false;
     const fx = this.player.position.x - Math.sin(this.player.yaw) * 0.85;
     const fz = this.player.position.z - Math.cos(this.player.yaw) * 0.85;
     const fy = heightAt ? heightAt(fx, fz) : this.player.position.y;
@@ -132,7 +141,7 @@ export class CarryFeature {
       this.ring.position.set(fx, fy + 0.14, fz);
       this.ring.visible = true;
     }
-    this.audio.play('step');
+    this.audio.step(fx, fy, fz, { own: true });
   }
 
   complete() {
@@ -140,6 +149,7 @@ export class CarryFeature {
     this.carrying = false;
     this.bandaging = false;
     this.player.carrying = false;
+    this.player.mesh.userData.carrying = false;
     this.clearRing();
     if (this.woundedMesh && this.woundedMesh.parent === this.player.mesh) {
       this.worldGroup.add(this.woundedMesh);

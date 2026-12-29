@@ -1,7 +1,10 @@
 /* Reusable in-engine cinematic cutscene controller.
    Supports multi-shot camera interpolation, lookAt tracking, actor pose updates,
-   synced subtitles, and [Space]/[E] skip. */
+   synced subtitles, and [Space]/[E] skip. Also runs interactive scenes (interactive-scene.js). */
 import { THREE } from './three-global.js';
+
+const SKIP_SHOTS = 'Press <kbd>Space</kbd> or <kbd>E</kbd> to skip';
+const SKIP_SCENE = 'Hold <kbd>Enter</kbd> to skip the scene';
 
 export class CutscenePlayer {
   constructor(camera, hud, player, input) {
@@ -11,6 +14,7 @@ export class CutscenePlayer {
     this.input = input;
 
     this.active = false;
+    this.scene = null; // InteractiveScene being played, if any
     this.shots = [];
     this.shotIdx = 0;
     this.shotTime = 0;
@@ -35,7 +39,6 @@ export class CutscenePlayer {
       if (onComplete) onComplete();
       return;
     }
-    this.active = true;
     this.shots = shots;
     this.shotIdx = 0;
     this.shotTime = 0;
@@ -43,16 +46,28 @@ export class CutscenePlayer {
     this.postSpeechGrace = 0;
     this.hasWaitedSpeech = false;
     this.isSpeakingFn = isSpeakingFn;
-    this.onComplete = onComplete;
+    this._begin(onComplete, hidePlayer, SKIP_SHOTS);
+    this._enterShot(0);
+  }
 
+  /* Plays an InteractiveScene in place of a list of shots. */
+  runScene(scene, script, onComplete = null) {
+    this._begin(onComplete, false, SKIP_SCENE);
+    this.scene = scene;
+    scene._end = () => this.stop(true);
+    scene.start(script);
+  }
+
+  _begin(onComplete, hidePlayer, skipHint) {
+    this.active = true;
+    this.onComplete = onComplete;
     this.player.cameraLock = true;
     this.player.canShoot = false;
     this.player.overrideHideMesh = hidePlayer;
-    if (hidePlayer) this.player.mesh.visible = false;
+    this.player.mesh.visible = !hidePlayer;
 
     this.hud.clearSubtitles();
-    this.hud.setCutsceneMode(true);
-    this._enterShot(0);
+    this.hud.setCutsceneMode(true, skipHint);
   }
 
   _enterShot(idx) {
@@ -85,6 +100,9 @@ export class CutscenePlayer {
     const cb = this.onComplete;
     this.onComplete = null;
     this.shots = [];
+    const scene = this.scene;
+    this.scene = null;
+    scene?.dispose(runCallback);
 
     this.player.cameraLock = false;
     this.player.canShoot = true;
@@ -100,6 +118,10 @@ export class CutscenePlayer {
 
   update(dt) {
     if (!this.active) return false;
+    if (this.scene) {
+      this.scene.update(dt);
+      return true;
+    }
 
     if (
       this.input.consumeGlobalJustPressed('Space') ||

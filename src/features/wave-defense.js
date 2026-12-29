@@ -3,6 +3,7 @@
    - Places finite single-use supply crates ([E]) with NO infinite respawns.
    - Tracks inter-wave breather countdown, perimeter warning, and checkpoint snapshots. */
 import { THREE } from '../core/three-global.js';
+import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, placeOnTerrain } from '../core/model-loader.js';
 
 export class WaveDefenseFeature {
@@ -96,11 +97,11 @@ export class WaveDefenseFeature {
       this.world.add(band);
 
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(1.15, 1.38, 24).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({
+        KargilGraphics.markerGeometry(1.4).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(),
           color: c.medic ? 0xff6b62 : c.frag ? 0xffb84d : 0x85d3ff,
           transparent: true,
-          opacity: 0.55,
+          opacity: 0.4,
           side: THREE.DoubleSide,
           depthWrite: false,
         })
@@ -244,10 +245,12 @@ export class WaveDefenseFeature {
         this.combat.blackboard.lastKnownPlayerPos = this.player.position.clone();
         continue;
       }
-      const nx = e.mesh.position.x + (dx / d) * ap.speed * dt;
-      const nz = e.mesh.position.z + (dz / d) * ap.speed * dt;
-      e.mesh.position.set(nx, this.heightAt(nx, nz), nz);
-      e.mesh.rotation.y = Math.atan2(dx, dz);
+      this.combat.stepToward(e, ap.x, ap.z, ap.speed, dt);
+      if (e.state !== 'waveAdvance') { // Held up by an obstacle: fight from there
+        e._waveApproach = null;
+        e.alerted = true;
+        continue;
+      }
       e.walkCycle = (e.walkCycle || 0) + dt * 1.25;
       e.mesh.userData.setPose?.('sprint', e.walkCycle, dt);
     }

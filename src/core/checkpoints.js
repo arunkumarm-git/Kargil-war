@@ -1,6 +1,8 @@
 /* Checkpoint beacons, state snapshots, and localStorage progress persistence. */
 import { THREE } from './three-global.js';
+import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, disposeObject } from './model-loader.js';
+import { sanitizeSettings } from './settings.js';
 
 const STORAGE_KEY = 'kargil-war-progress-v1';
 
@@ -13,6 +15,7 @@ export function loadProgress() {
         quality: 'high',
         muted: false,
         difficulty: 'kargil',
+        settings: sanitizeSettings(null),
       };
     }
     const parsed = JSON.parse(raw);
@@ -21,9 +24,10 @@ export function loadProgress() {
       quality: ['low', 'medium', 'high'].includes(parsed.quality) ? parsed.quality : 'high',
       muted: !!parsed.muted,
       difficulty: parsed.difficulty === 'standard' ? 'standard' : 'kargil',
+      settings: sanitizeSettings(parsed.settings),
     };
   } catch {
-    return { completed: [], quality: 'high', muted: false, difficulty: 'kargil' };
+    return { completed: [], quality: 'high', muted: false, difficulty: 'kargil', settings: sanitizeSettings(null) };
   }
 }
 
@@ -51,12 +55,17 @@ export class CheckpointSystem {
     beacon.position.set(x + 1.2, gy, z);
     this.worldGroup.add(beacon);
 
+    // The marker is draped over the ground so slopes don't cut through it
+    const geo = KargilGraphics.markerGeometry(Math.max(1.45, radius * 0.75));
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setZ(i, heightAt(x + p.getX(i), z - p.getY(i)) - heightAt(x, z));
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(Math.max(1.2, radius * 0.65), Math.max(1.45, radius * 0.72), 28),
+      geo,
       new THREE.MeshBasicMaterial({
+        map: KargilGraphics.markerTexture(),
         color: isStart ? 0x8be09e : 0xffb000,
         transparent: true,
-        opacity: isStart ? 0.25 : 0.65,
+        opacity: isStart ? 0.18 : 0.5,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -101,7 +110,7 @@ export class CheckpointSystem {
         if (!player.dead && dist <= cp.radius) {
           cp.activated = true;
           cp.ring.material.color.setHex(0x8be09e);
-          cp.ring.material.opacity = 0.22;
+          cp.ring.material.opacity = 0.16;
           const data = getChapterData ? getChapterData() : null;
           this.captureSnapshot(cp.id, player, combat, data);
           this.audio.play('checkpoint');

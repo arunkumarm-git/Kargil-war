@@ -5,6 +5,7 @@
 import { THREE } from '../core/three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, createSoldier, placeOnTerrain } from '../core/model-loader.js';
+import { createBarriers, createCulvert, createGuardRail, createHowitzer, createHut, createMilestones, createTruck } from '../core/scenery-props.js';
 import { ArtillerySystem } from '../features/artillery.js';
 import { CarryFeature } from '../features/carry.js';
 import { BriefingMap } from '../features/briefing-map.js';
@@ -22,64 +23,6 @@ function roadSlopeY(z) {
 const CULVERT_ZS = [88, 36, -16, -68];
 const LEDGE_ZS = [50, -14];
 const BATTERY_ZS = [-79, -91];
-
-function createHowitzerGun() {
-  const g = new THREE.Group();
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0x3b4036, roughness: 0.72, metalness: 0.45 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e2022, roughness: 0.65, metalness: 0.55 });
-  const shieldMat = new THREE.MeshStandardMaterial({ color: 0x4b5142, roughness: 0.82, metalness: 0.3 });
-
-  // Split-trail steel carriage + 2 heavy rubber wheels
-  [-0.78, 0.78].forEach((side) => {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 2.3), steelMat);
-    leg.position.set(side * 0.8, 0.34, -0.9);
-    leg.rotation.y = side * 0.36;
-    leg.castShadow = true;
-    g.add(leg);
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.28, 12).rotateZ(Math.PI / 2), darkMat);
-    wheel.position.set(side * 1.15, 0.58, 0.2);
-    wheel.castShadow = true;
-    g.add(wheel);
-  });
-
-  // Angled armored gun shield
-  const shield = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.35, 0.14), shieldMat);
-  shield.position.set(0, 1.18, 0.65);
-  shield.rotation.x = -0.25;
-  shield.castShadow = true;
-  g.add(shield);
-
-  // Elevating breech + long heavy steel barrel (+Z pointing East down onto highway!)
-  const barrelPivot = new THREE.Group();
-  barrelPivot.position.set(0, 1.12, 0.35);
-  barrelPivot.rotation.x = -0.24; // Elevated firing angle!
-  const breech = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.46, 0.95), darkMat);
-  breech.position.set(0, 0, -0.25);
-  const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.145, 3.85, 10).rotateX(Math.PI / 2), steelMat);
-  tube.position.set(0, 0, 1.85);
-  tube.castShadow = true;
-  const brake = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.28, 0.36), darkMat);
-  brake.position.set(0, 0, 3.78);
-  barrelPivot.add(breech, tube, brake);
-  g.add(barrelPivot);
-
-  const flash = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: KargilGraphics.starFlareTexture(),
-      color: 0xffaa38,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
-  flash.position.set(0, 1.95, 4.15);
-  flash.scale.setScalar(4.6);
-  g.add(flash);
-
-  g.userData = { barrelPivot, flash };
-  return g;
-}
 
 function createHighwayHeightFn() {
   return (x, z) => {
@@ -153,217 +96,10 @@ function createHighwayHeightFn() {
   };
 }
 
-function createSculptedTololingMassif(world) {
-  const g = new THREE.Group();
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.94, flatShading: true });
-  const snowMat = new THREE.MeshStandardMaterial({ color: 0xc8d2da, roughness: 0.82, flatShading: true });
-
-  const peaks = [
-    { x: -64, z: -205, r: 58, h: 68 },
-    { x: -16, z: -222, r: 66, h: 86 },
-    { x: 34, z: -214, r: 54, h: 72 },
-    { x: 88, z: -198, r: 62, h: 60 },
-    { x: -102, z: -186, r: 52, h: 56 },
-  ];
-  peaks.forEach((p, idx) => {
-    const base = new THREE.Mesh(new THREE.ConeGeometry(p.r, p.h, 7), rockMat);
-    base.position.set(p.x, p.h * 0.42, p.z);
-    base.rotation.y = idx * 0.7;
-    base.scale.set(1.25, 1.0, 0.78);
-    g.add(base);
-
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(p.r * 0.44, p.h * 0.36, 7), snowMat);
-    cap.position.set(p.x, p.h * 0.76, p.z);
-    cap.rotation.y = idx * 0.7;
-    cap.scale.set(1.22, 1.0, 0.75);
-    g.add(cap);
-  });
-  world.add(g);
-}
-
-function createConvoyTruck(variant = 'ammo') {
-  const g = new THREE.Group();
-  const oliveMat = new THREE.MeshStandardMaterial({ color: 0x424a32, roughness: 0.86, metalness: 0.16 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x2a2f22, roughness: 0.78, metalness: 0.3 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.72, metalness: 0.4 });
-  // Muted military canvas (no glowing pure white box!)
-  const canvasCol = variant === 'med' ? 0x8e8d7e : variant === 'mail' ? 0x675d48 : 0x55583c;
-  const canvasMat = new THREE.MeshStandardMaterial({ color: canvasCol, roughness: 0.96 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x263540, roughness: 0.22, metalness: 0.65 });
-
-  // Heavy chassis + front steel bumper & bullbar
-  const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.52, 6.4), darkMat);
-  chassis.position.set(0, 0.84, 0);
-  chassis.castShadow = chassis.receiveShadow = true;
-  g.add(chassis);
-
-  const bumper = new THREE.Mesh(new THREE.BoxGeometry(2.52, 0.28, 0.32), trimMat);
-  bumper.position.set(0, 0.88, 3.16);
-  g.add(bumper);
-
-  // Hood + grille slats + side mirrors
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.84, 1.52), oliveMat);
-  hood.position.set(0, 1.44, 2.28);
-  hood.castShadow = true;
-  g.add(hood);
-  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.52, 0.08), darkMat);
-  grille.position.set(0, 1.42, 3.06);
-  g.add(grille);
-
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.28, 1.58), oliveMat);
-  cab.position.set(0, 1.78, 0.95);
-  cab.castShadow = true;
-  g.add(cab);
-  const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.14, 1.66), trimMat);
-  cabRoof.position.set(0, 2.46, 0.95);
-  g.add(cabRoof);
-
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.58, 0.08), glassMat);
-  windshield.position.set(0, 2.0, 1.74);
-  g.add(windshield);
-
-  [-1.24, 1.24].forEach((mx) => {
-    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.34, 0.22), darkMat);
-    mirror.position.set(mx, 1.98, 1.52);
-    g.add(mirror);
-  });
-
-  // Exhaust smokestack
-  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.1, 8), darkMat);
-  exhaust.position.set(1.18, 2.05, 0.08);
-  g.add(exhaust);
-
-  // Rear cargo wood bed + ribbed canvas canopy
-  const bed = new THREE.Mesh(new THREE.BoxGeometry(2.42, 0.62, 3.78), trimMat);
-  bed.position.set(0, 1.32, -1.25);
-  g.add(bed);
-  const cargo = new THREE.Mesh(new THREE.BoxGeometry(2.32, 1.56, 3.68), canvasMat);
-  cargo.position.set(0, 2.16, -1.25);
-  cargo.castShadow = cargo.receiveShadow = true;
-  g.add(cargo);
-
-  // Canvas hoop ribs for silhouette detail
-  [-2.6, -1.7, -0.8, 0.1].forEach((rz) => {
-    const rib = new THREE.Mesh(new THREE.BoxGeometry(2.38, 1.62, 0.12), trimMat);
-    rib.position.set(0, 2.16, rz);
-    rib.material = canvasMat;
-    g.add(rib);
-  });
-
-  // Rear tailgate slats + brake taillights
-  const tailgate = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.72, 0.12), trimMat);
-  tailgate.position.set(0, 1.52, -3.14);
-  g.add(tailgate);
-  const tailMat = new THREE.MeshBasicMaterial({ color: 0xb83024 });
-  [-0.92, 0.92].forEach((lx) => {
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.06), tailMat);
-    tl.position.set(lx, 1.0, -3.21);
-    g.add(tl);
-  });
-
-  // Muted military Red-Cross emblem panel for medical/ration truck
-  if (variant === 'med') {
-    const badgeMat = new THREE.MeshBasicMaterial({ color: 0xd4cfc2 });
-    const red = new THREE.MeshBasicMaterial({ color: 0x9e2422 });
-    [-1.18, 1.18].forEach((sx) => {
-      const sq = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.86, 0.86), badgeMat);
-      sq.position.set(sx, 2.18, -1.25);
-      const hBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.62), red);
-      const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.62, 0.18), red);
-      hBar.position.set(sx, 2.18, -1.25);
-      vBar.position.set(sx, 2.18, -1.25);
-      g.add(sq, hBar, vBar);
-    });
-  }
-
-  // Headlight glow discs
-  const lampMat = new THREE.MeshBasicMaterial({ color: 0xffdf9a });
-  [-0.78, 0.78].forEach((lx) => {
-    const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.17, 10), lampMat);
-    lamp.position.set(lx, 1.32, 3.06);
-    g.add(lamp);
-  });
-
-  // 4 rotating wheels + fenders
-  const wheelGeo = new THREE.CylinderGeometry(0.54, 0.54, 0.36, 12);
-  wheelGeo.rotateZ(Math.PI / 2);
-  const wheels = [];
-  [
-    [-1.22, 0.54, 2.0],
-    [1.22, 0.54, 2.0],
-    [-1.22, 0.54, -1.7],
-    [1.22, 0.54, -1.7],
-  ].forEach(([wx, wy, wz]) => {
-    const w = new THREE.Mesh(wheelGeo, darkMat);
-    w.position.set(wx, wy, wz);
-    w.castShadow = true;
-    g.add(w);
-    wheels.push(w);
-    const fender = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 1.24), trimMat);
-    fender.position.set(wx, wy + 0.56, wz);
-    g.add(fender);
-  });
-
-  g.userData.wheels = wheels;
-  g.userData.exhaust = exhaust;
-  g.userData.cargo = cargo;
-  return g;
-}
-
 /* Reinforced concrete walk-in blast culvert with REAL obstacle colliders on back/end walls
    so the player enters smoothly from the road and NEVER clips into concrete roofs or cliffs! */
 function createBlastCulvert(world, obstacles, x, y, z, label) {
-  const g = new THREE.Group();
-  const concMat = new THREE.MeshStandardMaterial({ color: 0x6e726e, roughness: 0.94, metalness: 0.04 });
-  const darkConc = new THREE.MeshStandardMaterial({ color: 0x4f534f, roughness: 0.96 });
-  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xc99c38, roughness: 0.8 });
-
-  // Raised concrete pad floor flush with highway
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.24, 11.4), darkConc);
-  floor.position.set(0, 0.02, 0);
-  floor.receiveShadow = true;
-  g.add(floor);
-
-  // Tall 4.35 m concrete roof (keeps third-person camera clean inside!)
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.72, 11.4), concMat);
-  roof.position.set(0, 4.35, 0);
-  roof.castShadow = roof.receiveShadow = true;
-  g.add(roof);
-
-  // Back concrete retaining wall
-  const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.75, 4.2, 11.4), concMat);
-  backWall.position.set(-2.82, 2.1, 0);
-  backWall.castShadow = backWall.receiveShadow = true;
-  g.add(backWall);
-
-  // North & south side pillars (leaving wide open East face facing road!)
-  [-5.1, 5.1].forEach((sz) => {
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(6.0, 4.15, 0.65), concMat);
-    pillar.position.set(0, 2.08, sz);
-    pillar.castShadow = true;
-    g.add(pillar);
-    // Corner blast sandbags on road edge
-    const sb = createAsset('sandbagWall', 3, 2);
-    sb.position.set(2.55, 0.08, sz > 0 ? sz - 1.2 : sz + 1.2);
-    sb.rotation.y = Math.PI * 0.5;
-    g.add(sb);
-  });
-
-  // Yellow hazard stripe along front fascia
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.36, 11.4), stripeMat);
-  stripe.position.set(3.18, 4.28, 0);
-  g.add(stripe);
-
-  // Red-Cross banner strip on Culvert 3 Aid Station
-  if (label.includes('AID')) {
-    const tarp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.75, 2.8), new THREE.MeshBasicMaterial({ color: 0xc8c2b4 }));
-    tarp.position.set(3.2, 3.65, 0);
-    const rh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.56), new THREE.MeshBasicMaterial({ color: 0xa42422 }));
-    const rv = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 0.16), new THREE.MeshBasicMaterial({ color: 0xa42422 }));
-    rh.position.set(3.2, 3.65, 0);
-    rv.position.set(3.2, 3.65, 0);
-    g.add(tarp, rh, rv);
-  }
+  const g = createCulvert(label.includes('AID'));
 
   // Interior warm beacon lamp
   const lamp = new THREE.Sprite(
@@ -411,37 +147,16 @@ function addHighwayRoadAndDetails(world, H, usePbr = true) {
   const roadMat = usePbr
     ? KargilGraphics.asphaltMaterial()
     : new THREE.MeshStandardMaterial({ color: 0x3b3e42, roughness: 0.92, metalness: 0.04, side: THREE.DoubleSide });
-  const steelTex = KargilGraphics.paintedSteelTextures(0x5d646b);
-  const railMat = new THREE.MeshStandardMaterial({
-    map: steelTex.map,
-    normalMap: steelTex.normalMap,
-    roughness: 0.72,
-    metalness: 0.38,
-    side: THREE.DoubleSide,
-  });
-  const barrierMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa09a,
-    normalMap: KargilGraphics.burlapNormalMap(),
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: 0.92,
-  });
-  const postMat = new THREE.MeshStandardMaterial({ color: 0xd8d5cc, roughness: 0.85 });
-
   // Build ONE continuous curved asphalt ribbon WITH UVs (layered 2K KTX2 tarmac + worn lane dashes!)
   const roadVerts = [];
   const roadUvs = [];
   const roadIdx = [];
-  const railVerts = [];
-  const railIdx = [];
   const halfW = 6.0;
   const step = 2.5;
   let vRoad = 0;
-  let vRail = 0;
-  let sampleIdx = 0;
   let roadLen = 0;
 
-  // Batch all guardrail support posts into 1 InstancedMesh!
-  const postPositions = [];
+  const railPoints = [];
   for (let z = 144; z >= -132; z -= step) {
     const cx = roadCenterX(z);
     const cy = roadSlopeY(z) + 0.09; // flush cleanly just above terrain mesh
@@ -457,32 +172,9 @@ function addHighwayRoadAndDetails(world, H, usePbr = true) {
     }
     vRoad += 2;
 
-    const rx = cx + 5.95;
-    railVerts.push(rx, cy + 0.62, z, rx, cy + 0.92, z);
-    if (vRail > 0) {
-      const a = vRail - 2;
-      const b = vRail - 1;
-      const c = vRail;
-      const d = vRail + 1;
-      railIdx.push(a, c, b, b, c, d);
-    }
-    vRail += 2;
-
-    if (sampleIdx % 3 === 0) postPositions.push([rx, cy + 0.44, z]);
-    sampleIdx++;
+    railPoints.push([cx + 5.95, cy, z]);
   }
-  const postIM = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.95, 0.16), postMat, postPositions.length);
-  const pd = new THREE.Object3D();
-  postPositions.forEach(([px, py, pz], i) => {
-    pd.position.set(px, py, pz);
-    pd.rotation.set(0, 0, 0);
-    pd.scale.set(1, 1, 1);
-    pd.updateMatrix();
-    postIM.setMatrixAt(i, pd.matrix);
-  });
-  postIM.count = postPositions.length;
-  postIM.computeBoundingSphere();
-  world.add(postIM);
+  world.add(createGuardRail(railPoints));
 
   const roadGeo = new THREE.BufferGeometry();
   roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadVerts, 3));
@@ -493,52 +185,21 @@ function addHighwayRoadAndDetails(world, H, usePbr = true) {
   roadMesh.receiveShadow = true;
   world.add(roadMesh);
 
-  const railGeo = new THREE.BufferGeometry();
-  railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railVerts, 3));
-  railGeo.setIndex(railIdx);
-  railGeo.computeVertexNormals();
-  world.add(new THREE.Mesh(railGeo, railMat));
-
-  // Batch concrete jersey blast barriers into 1 InstancedMesh!
   const barriers = [];
   const barrierZs = [110, 68, 52, 16, 2, -32, -50, -86, -100];
-  const barrierIM = new THREE.InstancedMesh(new THREE.BoxGeometry(1.05, 1.15, 3.6), barrierMat, barrierZs.length);
-  barrierIM.castShadow = barrierIM.receiveShadow = true;
-  barrierZs.forEach((bz, i) => {
-    const side = i % 2 === 0 ? -4.0 : 3.4;
-    const rotY = i % 2 === 0 ? 0.12 : -0.15;
-    const bx = roadCenterX(bz) + side;
-    const by = H(bx, bz);
-    pd.position.set(bx, by + 0.55, bz);
-    pd.rotation.set(0, rotY, 0);
-    pd.scale.set(1, 1, 1);
-    pd.updateMatrix();
-    barrierIM.setMatrixAt(i, pd.matrix);
-    const sx = Math.sin(rotY);
-    const cz = Math.cos(rotY);
-    [-1.15, 0, 1.15].forEach((off) => {
-      barriers.push({ x: bx + sx * off, z: bz + cz * off, r: 0.58, h: 1.15 });
-    });
-  });
-  barrierIM.count = barrierZs.length;
-  barrierIM.computeBoundingSphere();
-  world.add(barrierIM);
+  world.add(createBarriers(barrierZs.map((z, i) => {
+    const ry = i % 2 === 0 ? 0.12 : -0.15;
+    const x = roadCenterX(z) + (i % 2 === 0 ? -4.0 : 3.4);
+    for (const off of [-1.15, 0, 1.15]) {
+      barriers.push({ x: x + Math.sin(ry) * off, z: z + Math.cos(ry) * off, r: 0.58, h: 1.15 });
+    }
+    return { x, y: H(x, z) + 0.05, z, ry };
+  })));
 
-  // Batch painted milepost stones into 1 InstancedMesh!
-  const mileZs = [120, 48, -42, -118];
-  const mileIM = new THREE.InstancedMesh(new THREE.BoxGeometry(0.6, 1.1, 0.35), postMat, mileZs.length);
-  mileIM.castShadow = true;
-  mileZs.forEach((mz, i) => {
-    const mx = roadCenterX(mz) + 5.2;
-    pd.position.set(mx, H(mx, mz) + 0.5, mz);
-    pd.rotation.set(0, 0, 0);
-    pd.scale.set(1, 1, 1);
-    pd.updateMatrix();
-    mileIM.setMatrixAt(i, pd.matrix);
-  });
-  mileIM.count = mileZs.length;
-  mileIM.computeBoundingSphere();
-  world.add(mileIM);
+  world.add(createMilestones([120, 48, -42, -118].map((z) => {
+    const x = roadCenterX(z) + 5.2;
+    return { x, y: H(x, z), z, rz: Math.sin(z) * 0.05 };
+  })));
 
   return barriers;
 }
@@ -594,6 +255,8 @@ const CH2_MAP_SVG = `
   <text x="415" y="95" font-family="monospace" font-size="11" fill="#4f3e26" font-weight="bold">TOLOLING HEIGHTS ↑</text>
 `;
 
+const BOUNDS = { minX: -32, maxX: 18, minZ: -130, maxZ: 144 }; // Where the player can go
+
 export default {
   id: 'ch02-road-to-dras',
   label: 'CH 2',
@@ -608,6 +271,10 @@ export default {
   historicalNote:
     'Historical Context: Throughout May 1999, enemy artillery positioned on Tololing and surrounding ridges directly overlooked NH-1D (the Srinagar–Leh highway), the sole lifeline carrying food, ammunition, and mail to Dras and Kargil. Convoys pushed through under constant shell warnings before Indian forces recaptured the heights in June. The squad and gunship skirmish depicted here are fictionalized for gameplay.',
 
+  surfaceAt(x, z) {
+    return Math.abs(x - roadCenterX(z)) <= 6 ? 'road' : null;
+  },
+
   init(ctx) {
     const { world, player, combat, squad, compass, physics, checkpoints, hud, atmosphere, quality, cutscene, featureHud, input, audio, decals, ballistics } = ctx;
 
@@ -617,6 +284,7 @@ export default {
       erosionSteps: quality === 'low' ? 6 : 12,
       heightFn: createHighwayHeightFn(),
       usePbr: quality !== 'low',
+      crags: { ...BOUNDS, maxX: 62 },
     });
     world.add(land);
     const H = land.userData.heightAt;
@@ -643,7 +311,20 @@ export default {
     });
     river.position.set(34, -10.8, 0);
     world.add(river);
-    createSculptedTololingMassif(world);
+    // Tololing beyond Dras
+    world.add(KargilGraphics.massif([
+      { x: -64, z: -212, r: 78, h: 78 },
+      { x: -14, z: -232, r: 92, h: 104 },
+      { x: 38, z: -222, r: 76, h: 86 },
+      { x: 92, z: -206, r: 80, h: 70 },
+      { x: -108, z: -196, r: 70, h: 64 },
+    ], { snowY: 48, seed: 1.3 }));
+    // Boulders and grass either side of the valley, clear of the road, shelters and river
+    const riverside = { minX: BOUNDS.minX, maxX: 62, minZ: BOUNDS.minZ, maxZ: BOUNDS.maxZ };
+    world.add(KargilGraphics.crags(H, { inner: riverside, area: 320, n: quality === 'low' ? 14 : 44, mat: KargilGraphics.rockMaterial(18.0, quality !== 'low') }));
+    if (quality !== 'low') {
+      world.add(KargilGraphics.grass(H, quality === 'high' ? 1500 : 800, 230, 17, (x, z, y) => Math.abs(x - roadCenterX(z)) < 7.5 || x < roadCenterX(z) - 12 || y < -9));
+    }
 
     // Light mountain snow flurries in a tight player-following box (fixes unused 3rd arg!)
     this._snow = KargilGraphics.snowfallHeavy(quality === 'low' ? 420 : 1050, 72);
@@ -682,8 +363,8 @@ export default {
       const ry = H(rx, rz);
       const crate = placeOnTerrain(createAsset('crate'), H, rx, rz, 0.2);
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.95, 1.25, 24),
-        new THREE.MeshBasicMaterial({ color: 0xff9f38, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false })
+        KargilGraphics.markerGeometry(1.3),
+        new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(), color: 0xff9f38, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false })
       );
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(rx, ry + 0.14, rz);
@@ -704,6 +385,11 @@ export default {
     this._mapPos = mapCratePos;
 
     world.add(placeOnTerrain(createAsset('tent'), H, roadCenterX(-124) - 8.5, -124, 1.3));
+    // Village houses behind the camp, past the edge of the playable area
+    [[-15, -139, 0.12], [-6.5, -142, -0.06], [9.5, -140, -0.16]].forEach(([dx, z, ry], i) => {
+      const x = roadCenterX(z) + dx;
+      world.add(placeOnTerrain(createHut(i), H, x, z, ry, 0.35));
+    });
     world.add(placeOnTerrain(createAsset('sandbagWall', 8, 3), H, roadCenterX(-118) + 3.2, -118, 0.1));
     const flag = placeOnTerrain(createAsset('flag'), H, roadCenterX(-123) + 5.8, -123, 0);
     world.add(flag);
@@ -717,16 +403,16 @@ export default {
     // 3 Active Detailed Convoy Trucks WITH solid metal collision & bullet/LOS-blocking colliders!
     const variants = ['ammo', 'med', 'mail'];
     this._trucks = variants.map((v, idx) => {
-      const mesh = createConvoyTruck(v);
+      const mesh = createTruck(v);
       const zStart = 122 + idx * 11.5;
       const xStart = roadCenterX(zStart);
-      mesh.position.set(xStart, H(xStart, zStart), zStart);
+      mesh.position.set(xStart, H(xStart, zStart) + 0.09, zStart); // On the tarmac, which sits above the ground
       mesh.rotation.y = Math.PI;
       world.add(mesh);
 
       // 3 overlapping metal cylinder colliders per truck (front cab, mid cargo, rear bed)
       const colliders = [0, 1, 2].map(() => {
-        const col = { x: xStart, z: zStart, r: 1.48, h: 3.15, y: H(xStart, zStart), blocksLOS: true, material: 'metal' };
+        const col = { x: xStart, z: zStart, r: 1.48, h: 3.15, y: H(xStart, zStart), blocksLOS: true, material: 'metal', moving: true };
         obstacles.push(col);
         return col;
       });
@@ -767,7 +453,7 @@ export default {
     player.configureWorld({
       heightAt: H,
       obstacles,
-      bounds: { minX: -32, maxX: 18, minZ: -130, maxZ: 144 },
+      bounds: BOUNDS,
       maxHealth: 100,
       magSize: 20,
       reserve: 80,
@@ -782,15 +468,15 @@ export default {
     this._howitzers = BATTERY_ZS.map((bz, idx) => {
       const hx = roadCenterX(bz) - 18.0;
       const hy = H(hx, bz);
-      const mesh = createHowitzerGun();
+      const mesh = createHowitzer();
       mesh.position.set(hx, hy, bz);
       mesh.rotation.y = Math.PI * 0.44; // Aimed east-southeast across NH-1D highway!
       world.add(mesh);
       world.add(placeOnTerrain(createAsset('sandbagWall', 5, 2), H, hx + 2.4, bz, Math.PI * 0.5));
       world.add(placeOnTerrain(createAsset('crate'), H, hx - 1.6, bz + 1.8, 0.3));
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(1.9, 2.35, 28),
-        new THREE.MeshBasicMaterial({ color: 0xff5a36, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false })
+        KargilGraphics.markerGeometry(2.5),
+        new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(), color: 0xff5a36, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })
       );
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(hx, hy + 0.16, bz);
@@ -864,6 +550,7 @@ export default {
       shelters: this._culverts,
       barriers: barrierObs,
       onImpact: (pos, radius) => {
+        combat.spawnExplosion(pos.x, pos.y, pos.z, 1.35);
         for (const t of this._trucks) {
           if (t.disabled) continue;
           const d = Math.hypot(t.mesh.position.x - pos.x, t.mesh.position.z - pos.z);
@@ -1012,7 +699,8 @@ export default {
           onStart: () => {
             audio.play('mortarWhistle');
             setTimeout(() => {
-              audio.play('grenadeBoom');
+              audio.play('grenadeBoom', { pos: { x: tx, y: ty, z: tz } });
+              combat.spawnExplosion(tx, ty + 0.5, tz + 3.5, 1.2);
               lead.disabled = true;
               lead.mesh.rotation.z = -0.18;
               lead.mesh.rotation.x = 0.08;
@@ -1080,8 +768,8 @@ export default {
     hz.ring.visible = false;
     hz.mesh.userData.barrelPivot.rotation.x = 0.55; // Broken drooping barrel!
     hz.mesh.rotation.z = 0.24;
-    ctx.audio.play('heliCrash');
-    ctx.combat.spawnExplosion(hz.pos.x, hz.pos.y + 1.1, hz.pos.z);
+    ctx.audio.play('heliCrash', { pos: hz.pos });
+    ctx.combat.spawnExplosion(hz.pos.x, hz.pos.y + 1.1, hz.pos.z, 1.5);
     ctx.combat.addSmokeWisp(new THREE.Vector3(hz.pos.x, hz.pos.y + 1.8, hz.pos.z));
     if (ctx.decals) ctx.decals.stampCrater(hz.pos.x, hz.pos.z, 2.2);
     ctx.player.screenShake = Math.max(ctx.player.screenShake || 0, 0.7);
@@ -1124,7 +812,7 @@ export default {
           speaker: 'Havildar Thapa',
           text: 'Look above Culvert Four! Those are the two howitzers shelling our highway! Silence them before we roll into Dras!',
           onStart: () => {
-            ctx.audio.play('explosion');
+            ctx.audio.play('explosion', { pos: h0.pos });
             if (h0.alive) h0.flashTimer = 0.25;
           },
           onUpdate: () => {
@@ -1347,7 +1035,7 @@ export default {
       const nx = roadCenterX(t.z);
       const nx2 = roadCenterX(t.z - 2.0);
       const bounce = t.speed > 0 ? Math.sin(this.time * 11 + idx * 1.4) * 0.04 : 0;
-      t.mesh.position.set(nx, this._H(nx, t.z) + bounce, t.z);
+      t.mesh.position.set(nx, this._H(nx, t.z) + 0.09 + bounce, t.z);
       t.mesh.rotation.y = Math.atan2(nx2 - nx, -2.0);
       syncTruckColliders(t, this._H);
       if (t.speed > 0 && t.mesh.userData.wheels) {
@@ -1411,7 +1099,7 @@ export default {
         if (!this.artyCleared && hz.fireCd <= 0 && !cutscene.active && player.position.z < 110) {
           hz.fireCd = 5.2 + Math.random() * 2.5;
           hz.flashTimer = 0.22;
-          if (Math.abs(player.position.z - hz.pos.z) < 95) ctx.audio.play('explosion');
+          ctx.audio.play('explosion', { pos: hz.pos, vol: 1.2 });
         }
       }
     }

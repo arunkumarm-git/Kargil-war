@@ -1,15 +1,19 @@
 /* Persistent Friendly Squad Companion AI (Thapa, Rao, Imran, Joseph).
-   Allies follow Arjun smoothly on walkable heightAt() (including bridges!),
+   Allies follow Arjun on walkable heightAt() (including bridges!), walking around obstacles,
    seek boulder/sandbag cover during firefights, crouch/peek, fire real 3D golden
    covering tracers that suppress hostiles, and call out contacts! */
 import { THREE } from './three-global.js';
 import { createSoldier } from './model-loader.js';
+import { turnTo } from './nav.js';
+
+const ALLY_RADIUS = 0.42;
 
 export class SquadAISystem {
   constructor(worldGroup, audio, ballistics) {
     this.worldGroup = worldGroup;
     this.audio = audio;
     this.ballistics = ballistics;
+    this.nav = null; // NavGrid, set by the chapter manager
     this.allies = [];
     this.heightAt = () => 0;
     this.obstacles = [];
@@ -68,15 +72,48 @@ export class SquadAISystem {
     return this.allies.find((a) => a.id === id) || null;
   }
 
-  _stepToward(ally, tx, tz, speed, dt) {
-    const dx = tx - ally.mesh.position.x;
-    const dz = tz - ally.mesh.position.z;
+  /* Returns true once he is there. */
+  _stepToward(ally, tx, tz, speed, dt, player) {
+    const p = ally.mesh.position;
+    const fromX = p.x, fromZ = p.z;
+    const wp = this.nav.steer(ally, p.x, p.z, tx, tz);
+    const dx = wp.x - p.x;
+    const dz = wp.z - p.z;
     const d = Math.hypot(dx, dz);
-    if (d < 0.7) return true;
-    ally.mesh.position.x += (dx / d) * speed * dt;
-    ally.mesh.position.z += (dz / d) * speed * dt;
-    ally.mesh.position.y = this.heightAt(ally.mesh.position.x, ally.mesh.position.z);
-    ally.mesh.rotation.y = Math.atan2(dx, dz);
+    if (d < 0.7 && wp.last) return true;
+    const step = speed * dt;
+    p.x += (dx / Math.max(d, 0.001)) * step;
+    p.z += (dz / Math.max(d, 0.001)) * step;
+
+    // Give the player and the other men room
+    for (const o of [player.position, ...this.allies.filter((a) => a !== ally && a.active).map((a) => a.mesh.position)]) {
+      const sx = p.x - o.x, sz = p.z - o.z;
+      const sd = Math.hypot(sx, sz);
+      if (sd < 0.9 && sd > 0.01) {
+        p.x += (sx / sd) * (0.9 - sd) * 0.5;
+        p.z += (sz / sd) * (0.9 - sd) * 0.5;
+      }
+    }
+
+    ally.ghost = Math.max(0, (ally.ghost || 0) - dt);
+    if (ally.ghost === 0) {
+      const wall = this.nav.pushOut(p, ALLY_RADIUS);
+      const moved = Math.hypot(p.x - fromX, p.z - fromZ);
+      if (wall && moved < step * 0.5) { // Slide around it, on the side nearer the goal
+        const side = -wall.z * dx + wall.x * dz >= 0 ? 1 : -1;
+        p.x += -wall.z * side * step * 0.8;
+        p.z += wall.x * side * step * 0.8;
+      }
+      const progress = Math.hypot(p.x - fromX, p.z - fromZ);
+      ally.stuck = progress < step * 0.4 ? (ally.stuck || 0) + dt : Math.max(0, (ally.stuck || 0) - dt);
+      if (ally.stuck > 2.5) { // Boxed in: better to clip through once than be left behind
+        ally.stuck = 0;
+        ally.ghost = 1.2;
+        ally.route = null;
+      }
+    }
+    p.y = this.heightAt(p.x, p.z);
+    turnTo(ally.mesh, Math.atan2(dx, dz), dt, 10);
     return false;
   }
 
@@ -85,15 +122,26 @@ export class SquadAISystem {
     let bestDist = maxRange;
     const ax = ally.mesh.position.x;
     const az = ally.mesh.position.z;
+    const eye = { x: ax, y: ally.mesh.position.y + 1.5, z: az };
     for (const e of combat.enemies) {
       if (!e.alive || !e.alerted) continue;
       const d = Math.hypot(e.mesh.position.x - ax, e.mesh.position.z - az);
-      if (d < bestDist) {
+      if (d < bestDist && combat.hasLineOfSight(eye, { x: e.mesh.position.x, y: e.mesh.position.y + 1.45, z: e.mesh.position.z })) {
         bestDist = d;
         best = e;
       }
     }
     return best;
+  }
+
+  /* The nearest enemy he can see, checked a few times a second. */
+  _visibleTarget(ally, combat, dt) {
+    ally.lookTimer = (ally.lookTimer || 0) - dt;
+    if (ally.lookTimer <= 0 || (ally.target && !ally.target.alive)) {
+      ally.lookTimer = 0.3 + Math.random() * 0.15;
+      ally.target = this._findTarget(ally, combat);
+    }
+    return ally.target;
   }
 
   update(dt, player, combat, hud, { engaged = true, physics = null } = {}) {
@@ -134,12 +182,12 @@ export class SquadAISystem {
         }
       }
 
-      const targetEnemy = engaged && !this.stealthMode ? this._findTarget(a, combat) : null;
+      const targetEnemy = engaged && !this.stealthMode ? this._visibleTarget(a, combat, dt) : null;
       let pose = 'idle';
       let moving = false;
 
       if (a.mode === 'hold' && a.holdTarget) {
-        const arrived = this._stepToward(a, a.holdTarget.x, a.holdTarget.z, 5.2, dt);
+        const arrived = this._stepToward(a, a.holdTarget.x, a.holdTarget.z, 5.2, dt, player);
         moving = !arrived;
         if (moving) {
           pose = this.stealthMode ? 'crouch' : 'sprint';
@@ -149,7 +197,9 @@ export class SquadAISystem {
         const tx = player.position.x + a.followOffset.x;
         const tz = player.position.z + a.followOffset.z;
         const dist = Math.hypot(tx - a.mesh.position.x, tz - a.mesh.position.z);
-        if (dist > 3.2) {
+        // Sets off once he falls behind, and keeps going until he has caught up
+        a.catchingUp = dist > (a.catchingUp ? 1.4 : 3.2);
+        if (a.catchingUp) {
           let spd = dist > 9 ? 6.4 : 4.6;
           if (player.prone) {
             spd = dist > 12 ? 3.4 : 1.85;
@@ -160,8 +210,11 @@ export class SquadAISystem {
           } else {
             pose = dist > 9 ? 'sprint' : 'walk';
           }
-          this._stepToward(a, tx, tz, spd, dt);
-          moving = true;
+          moving = !this._stepToward(a, tx, tz, spd, dt, player);
+          if (!moving) {
+            a.catchingUp = false;
+            pose = 'idle';
+          }
           a.walkCycle += dt * (player.prone ? 0.55 : pose === 'sprint' ? 1.3 : pose === 'crouch' ? 0.72 : 1.0);
         }
       }
@@ -178,7 +231,7 @@ export class SquadAISystem {
       if (targetEnemy && !moving) {
         const ex = targetEnemy.mesh.position.x;
         const ez = targetEnemy.mesh.position.z;
-        a.mesh.rotation.y = Math.atan2(ex - a.mesh.position.x, ez - a.mesh.position.z);
+        turnTo(a.mesh, Math.atan2(ex - a.mesh.position.x, ez - a.mesh.position.z), dt);
         pose = 'crouchAim';
 
         // Return real golden covering fire that suppresses enemies & chips health lightly!
@@ -203,7 +256,7 @@ export class SquadAISystem {
             effectiveRange: 100,
             maxDist: 145,
           });
-          this.audio.play('enemyShot');
+          this.audio.play('shotInsas', { pos: this._muzzle, vol: 0.8 });
 
           // Real suppression effect on target enemy so squad cover fire feels genuinely helpful!
           targetEnemy.suppression = Math.min(1, targetEnemy.suppression + 0.28);
@@ -225,6 +278,7 @@ export class SquadAISystem {
         if (a.stepDist >= 0.75) {
           a.stepDist = 0;
           a.footLeft = !a.footLeft;
+          this.audio.step(a.mesh.position.x, a.mesh.position.y, a.mesh.position.z, { vol: pose === 'sprint' ? 0.7 : pose === 'walk' ? 0.5 : 0.25 });
           this.onFootstep(a.mesh.position.x, a.mesh.position.z, a.mesh.rotation.y, a.footLeft);
         }
       }

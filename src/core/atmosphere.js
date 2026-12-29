@@ -40,6 +40,7 @@ export const ATMOSPHERE_PRESETS = {
     useSky: true,
     useHdri: false,
     bgColor: 0x87a3c2,
+    clouds: { cover: 0.47 },
   },
   // Signature Himalayan Golden Hour preset (low amber sun, cool lavender-blue shadows, glowing valley mist)
   goldenHour: {
@@ -76,6 +77,7 @@ export const ATMOSPHERE_PRESETS = {
     useHdri: true,
     hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
     bgColor: 0x997c74,
+    clouds: { cover: 0.49 },
   },
   sunset: {
     elevationDeg: 12,
@@ -111,6 +113,7 @@ export const ATMOSPHERE_PRESETS = {
     useHdri: true,
     hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
     bgColor: 0x8c7278,
+    clouds: { cover: 0.5 },
   },
   dawn: {
     elevationDeg: 9.5,
@@ -146,23 +149,24 @@ export const ATMOSPHERE_PRESETS = {
     useHdri: true,
     hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
     bgColor: 0x6f7f9e,
+    clouds: { cover: 0.47 },
   },
   dusk: {
-    elevationDeg: 6.5,
+    elevationDeg: 10,
     azimuthDeg: 252,
     turbidity: 7.4,
     rayleigh: 2.6,
     mie: 0.009,
-    sunColor: 0xff9a60,
-    sunIntensity: 2.65,
-    hemiSky: 0x687ba6,
-    hemiGround: 0x3b3330,
-    hemiIntensity: 0.82,
+    sunColor: 0xffa870,
+    sunIntensity: 3.3,
+    hemiSky: 0x8a9cc4,
+    hemiGround: 0x54483f,
+    hemiIntensity: 1.55,
     rimColor: 0x7c9fd4,
     rimIntensity: 0.65,
-    fogColor: 0x726e82,
-    fogGroundColor: 0xb0826c,
-    fogHorizonColor: 0x566485,
+    fogColor: 0x807c92,
+    fogGroundColor: 0xb8917e,
+    fogHorizonColor: 0x66759a,
     fogDensity: 0.0064,
     fogFalloff: 0.058,
     fogBaseY: 6.0,
@@ -172,7 +176,7 @@ export const ATMOSPHERE_PRESETS = {
     sunRayColor: 0xffa86a,
     sunRaysStrength: 0.9,
     grade: { shadowTint: 0xcddaf5, highlightTint: 0xffe4c4, contrast: 1.09, saturation: 1.1, vignette: 0.38 },
-    exposure: 0.72,
+    exposure: 0.76,
     mistCount: 38,
     snowCount: 1250,
     streakCount: 28,
@@ -181,6 +185,7 @@ export const ATMOSPHERE_PRESETS = {
     useHdri: true,
     hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
     bgColor: 0x3b4052,
+    clouds: { cover: 0.49, light: 0.85, shade: 0.85 },
   },
   night: {
     elevationDeg: 28,
@@ -188,16 +193,16 @@ export const ATMOSPHERE_PRESETS = {
     turbidity: 2,
     rayleigh: 0.25,
     mie: 0.002,
-    sunColor: 0xa4c2ff,
-    sunIntensity: 1.35,
-    hemiSky: 0x324670,
-    hemiGround: 0x141922,
-    hemiIntensity: 0.68,
+    sunColor: 0xb4c8f0,
+    sunIntensity: 1.7,
+    hemiSky: 0x5a7099,
+    hemiGround: 0x252c38,
+    hemiIntensity: 1.45,
     rimColor: 0x6a90c8,
-    rimIntensity: 0.48,
-    fogColor: 0x141e2e,
-    fogGroundColor: 0x1f2e42,
-    fogHorizonColor: 0x101826,
+    rimIntensity: 0.7,
+    fogColor: 0x1a2638,
+    fogGroundColor: 0x26364c,
+    fogHorizonColor: 0x1c2a40,
     fogDensity: 0.0095,
     fogFalloff: 0.055,
     fogBaseY: 2.0,
@@ -206,7 +211,7 @@ export const ATMOSPHERE_PRESETS = {
     sunScatterStrength: 0.28,
     sunRayColor: 0x8cb4ff,
     sunRaysStrength: 0.35,
-    grade: { shadowTint: 0xc8d8f5, highlightTint: 0xe6efff, contrast: 1.08, saturation: 0.92, vignette: 0.44 },
+    grade: { shadowTint: 0xc8d8f5, highlightTint: 0xe6efff, contrast: 1.06, saturation: 0.82, vignette: 0.38 },
     exposure: 0.92,
     mistCount: 26,
     snowCount: 1100,
@@ -214,7 +219,9 @@ export const ATMOSPHERE_PRESETS = {
     stars: true,
     useSky: false,
     useHdri: false,
-    bgColor: 0x0d1522,
+    bgColor: 0x0a1122,
+    skyDisc: 0xe8f0ff,
+    clouds: { cover: 0.42, light: 0.09, shade: 0.07 },
   },
   storm: {
     elevationDeg: 22,
@@ -248,7 +255,8 @@ export const ATMOSPHERE_PRESETS = {
     stars: false,
     useSky: false,
     useHdri: false,
-    bgColor: 0x8e9fae,
+    bgColor: 0x6c7d8f,
+    clouds: { cover: 0.62, light: 0.4, shade: 0.9 },
   },
   memorial: {
     elevationDeg: 13.5,
@@ -283,6 +291,7 @@ export const ATMOSPHERE_PRESETS = {
     useHdri: true,
     hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
     bgColor: 0xc7a582,
+    clouds: { cover: 0.44 },
   },
 };
 
@@ -310,7 +319,9 @@ function createStars() {
     opacity: 0.85,
     depthWrite: false,
   });
-  return new THREE.Points(geo, mat);
+  const stars = new THREE.Points(geo, mat);
+  stars.renderOrder = -2; // Behind the clouds
+  return stars;
 }
 
 function makeFallbackEnvDome(topHex, midHex, botHex) {
@@ -474,6 +485,8 @@ export class AtmosphereSystem {
       this.scene.environment = null;
     }
 
+    // Shares the background colour object, so cutscenes that fade scene.background also fade this sky
+    if (!p.useSky) this.group.add(KargilGraphics.gradientSky(this.scene.background, p.skyDisc));
     if (p.stars) this.group.add(createStars());
 
     this.hemiLight = new THREE.HemisphereLight(p.hemiSky, p.hemiGround, p.hemiIntensity);
@@ -505,8 +518,8 @@ export class AtmosphereSystem {
     this.rimLight.castShadow = false;
     this.group.add(this.rimLight);
 
-    if (quality === 'high' && p.useSky) {
-      this.clouds = KargilGraphics.clouds(this.sunDir);
+    if (quality !== 'low' && p.clouds) {
+      this.clouds = KargilGraphics.clouds(this.sunDir, p.clouds);
       this.group.add(this.clouds);
     }
 
@@ -587,6 +600,7 @@ export class AtmosphereSystem {
 
   clear() {
     this._applyToken++;
+    this.clouds?.userData.dispose();
     while (this.group.children.length > 0) {
       const child = this.group.children.pop();
       disposeObject(child);

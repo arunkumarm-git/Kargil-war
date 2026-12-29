@@ -26,8 +26,8 @@ export class ObstacleGrid {
     const cs = this.cellSize;
     for (let i = 0; i < obstacles.length; i++) {
       const o = obstacles[i];
-      const rx = o.isRoof ? (o.halfW || 2) : (o.r || 1);
-      const rz = o.isRoof ? (o.halfD || 2) : (o.r || 1);
+      const rx = o.isRoof ? (o.halfW || 2) : (o.r || 1) * (o.mesh ? 1.5 : 1); // A rock is wider than its walking circle
+      const rz = o.isRoof ? (o.halfD || 2) : (o.r || 1) * (o.mesh ? 1.5 : 1);
       const minX = Math.floor((o.x - rx) / cs);
       const maxX = Math.floor((o.x + rx) / cs);
       const minZ = Math.floor((o.z - rz) / cs);

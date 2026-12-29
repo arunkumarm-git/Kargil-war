@@ -657,11 +657,11 @@ export function createClueMarker(kind = 'tracks') {
 
   // Subtle glowing amber ground ring so clue is clearly readable
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.65, 0.82, 24),
-    new THREE.MeshBasicMaterial({
+    KargilGraphics.markerGeometry(0.85),
+    new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(),
       color: 0xffc866,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.45,
       side: THREE.DoubleSide,
       depthWrite: false,
     })

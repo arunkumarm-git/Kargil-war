@@ -47,8 +47,8 @@ function addWarmBrazier(world, H, x, z) {
   light.position.set(x, y + 1.2, z);
   world.add(light);
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(4.2, 4.7, 28).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0xff9e44, transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false })
+    KargilGraphics.markerGeometry(4.8).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(), color: 0xff9e44, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })
   );
   ring.position.set(x, y + 0.16, z);
   world.add(ring);
@@ -57,7 +57,7 @@ function addWarmBrazier(world, H, x, z) {
       map: KargilGraphics.starFlareTexture(),
       color: 0xffa042,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.35,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
@@ -108,6 +108,8 @@ const CH5_MAP_SVG = `
   <text x="95" y="148" font-family="monospace" font-size="10" fill="#ffd08a" font-weight="bold">CALL BOFORS [Y]</text>
 `;
 
+const BOUNDS = { minX: -34, maxX: 34, minZ: -70, maxZ: 122 }; // Where the player can go
+
 export default {
   id: 'ch05-tiger-hill',
   label: 'CH 5',
@@ -131,6 +133,7 @@ export default {
       erosionSteps: quality === 'low' ? 6 : 12,
       heightFn: createTigerHeightFn(),
       usePbr: quality !== 'low',
+      crags: { ...BOUNDS },
     });
     world.add(land);
     const H = land.userData.heightAt;
@@ -139,16 +142,19 @@ export default {
     atmosphere.apply('storm', { heightAt: H, quality, fogDensityOverride: this.fogDensityOverride, fogBaseY: 6.0 });
     world.add(KargilGraphics.horizonPeaks(360, 185));
     world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 120 : 280, 190, (x, z) => Math.abs(x) < 6 && z > 42));
+    world.add(KargilGraphics.crags(H, { inner: BOUNDS, area: 300, n: quality === 'low' ? 14 : 44, mat: KargilGraphics.rockMaterial(11.5, quality !== 'low') }));
+    const obstacles = [];
     // Hero snow-dusted rock outcrops framing Tiger Hill climb approaches
     const tigerRockMat = KargilGraphics.rockMaterial(11.5, quality !== 'low');
     [
       [-11, 96, 2.2], [11.5, 92, 2.4], [-14, 34, 2.3], [14, 30, 2.1],
       [-24, -18, 2.5], [24, -22, 2.6], [-12, -46, 2.0], [14, -48, 2.1],
     ].forEach(([bx, bz, br]) => {
-      world.add(placeOnTerrain(KargilGraphics.boulder(br, tigerRockMat), H, bx, bz, bx * 0.25, br * 0.22));
+      const rock = placeOnTerrain(KargilGraphics.boulder(br, tigerRockMat), H, bx, bz, bx * 0.25, br * 0.22);
+      world.add(rock);
+      obstacles.push({ x: bx, z: bz, r: br * 0.85, h: br * 1.1, y: H(bx, bz), blocksLOS: true, material: 'rock', mesh: rock });
     });
 
-    const obstacles = [];
     // 4 Glowing Warming Braziers guiding Arjun through the howling blizzard!
     this._braziers = [
       addWarmBrazier(world, H, 3.8, 108),
@@ -174,10 +180,12 @@ export default {
     this._flag = flag;
 
     // Player & Squad
+    if (quality !== 'low') world.add(KargilGraphics.snowDrifts(H, obstacles, { minY: 1, bounds: BOUNDS }));
+
     player.configureWorld({
       heightAt: H,
       obstacles,
-      bounds: { minX: -34, maxX: 34, minZ: -70, maxZ: 122 },
+      bounds: BOUNDS,
       maxHealth: 100,
       magSize: 20,
       reserve: 100,
@@ -430,6 +438,7 @@ export default {
           onUpdate: (_t, lt) => {
             const u = Math.min(1, lt / 4.0);
             if (atmosphere.scene.background?.isColor) atmosphere.scene.background.copy(startBg).lerp(goldBg, u);
+            if (atmosphere.clouds) atmosphere.clouds.material.uniforms.uOpacity.value = 1 - 0.7 * u;
           },
         },
         {

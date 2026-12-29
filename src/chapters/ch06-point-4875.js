@@ -81,7 +81,7 @@ function addWarmBrazier(world, H, x, z) {
       map: KargilGraphics.starFlareTexture(),
       color: 0xffa042,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.35,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
@@ -121,6 +121,8 @@ const CH6_MAP_SVG = `
   <text x="285" y="48" font-family="monospace" font-size="11.5" fill="#ffe4d8" font-weight="bold">POINT 4875 CREST</text>
 `;
 
+const BOUNDS = { minX: -28, maxX: 28, minZ: -44, maxZ: 60 }; // Where the player can go
+
 export default {
   id: 'ch06-point-4875',
   label: 'CH 6',
@@ -144,6 +146,7 @@ export default {
       erosionSteps: quality === 'low' ? 6 : 12,
       heightFn: createPoint4875HeightFn(),
       usePbr: quality !== 'low',
+      crags: { ...BOUNDS },
     });
     world.add(land);
     const H = land.userData.heightAt;
@@ -152,6 +155,7 @@ export default {
     atmosphere.apply('dusk', { heightAt: H, quality, fogDensityOverride: this.fogDensityOverride, fogBaseY: 6.0 });
     world.add(KargilGraphics.horizonPeaks(320, 155));
     world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 110 : 250, 165, (x, z) => Math.abs(x) < 12 && z > 14 && z < 46));
+    world.add(KargilGraphics.crags(H, { inner: BOUNDS, area: 240, n: quality === 'low' ? 14 : 44, mat: KargilGraphics.rockMaterial(18.0, quality !== 'low') }));
 
     const obstacles = [];
     // Fortified Saddle horseshoe sandbag walls
@@ -177,7 +181,7 @@ export default {
     for (const [rx, rz, rr] of ridgeRocks) {
       const rock = placeOnTerrain(KargilGraphics.boulder(rr * 0.9, ridgeRockMat), H, rx, rz, rx * 0.37, rr * 0.22);
       world.add(rock);
-      obstacles.push({ x: rx, z: rz, r: rr * 0.9, h: rr * 1.15, y: H(rx, rz), blocksLOS: true, material: 'rock' });
+      obstacles.push({ x: rx, z: rz, r: rr * 0.8, h: rr * 0.95, y: H(rx, rz), blocksLOS: true, material: 'rock', mesh: rock });
     }
 
     // 2 Final Crest Sealed Bunkers (Point 4875 Push)
@@ -194,10 +198,12 @@ export default {
     this._flag = flag;
 
     // Player — deliberately tight starting supplies!
+    if (quality !== 'low') world.add(KargilGraphics.snowDrifts(H, obstacles, { minY: 13.5, bounds: BOUNDS }));
+
     player.configureWorld({
       heightAt: H,
       obstacles,
-      bounds: { minX: -28, maxX: 28, minZ: -44, maxZ: 60 },
+      bounds: BOUNDS,
       maxHealth: 100,
       magSize: 20,
       reserve: 60,

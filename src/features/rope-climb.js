@@ -3,6 +3,7 @@
    - [E] latches on; hold [W] to climb up / [S] to rappel down with smooth climb bob.
    - Safely dismounts Arjun cleanly onto flat top/bottom rock ledge (zero fall-through!). */
 import { THREE } from '../core/three-global.js';
+import { KargilGraphics } from '../kargil-graphics.js';
 
 export class RopeClimbFeature {
   constructor(worldGroup, player, input, hud, audio) {
@@ -40,8 +41,8 @@ export class RopeClimbFeature {
 
     // Pulsing amber base marker ring
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.95, 1.32, 24).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0xffc668, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false })
+      KargilGraphics.markerGeometry(1.35).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(), color: 0xffc668, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false })
     );
     ring.position.set(bot.x, bot.y + 0.16, bot.z);
     this.worldGroup.add(ring);

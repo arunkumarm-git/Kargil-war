@@ -82,6 +82,12 @@ export class VoiceSystem {
     return this._ownCtx;
   }
 
+  /* Voice volume bus (falls back to the raw output if we had to open our own context). */
+  _out(ctx) {
+    const bus = this.audioSystem?.buses?.voice;
+    return bus && bus.context === ctx ? bus : ctx.destination;
+  }
+
   _loadManifest() {
     if (this._manifestLoading) return this._manifestLoading;
     this._manifestLoading = fetch('assets/voice/manifest.json')
@@ -184,7 +190,7 @@ export class VoiceSystem {
       const gain = ctx.createGain();
       gain.gain.value = 0.88;
 
-      src.connect(hp).connect(lp).connect(peak).connect(shaper).connect(gain).connect(ctx.destination);
+      src.connect(hp).connect(lp).connect(peak).connect(shaper).connect(gain).connect(this._out(ctx));
       nodes.push(hp, lp, peak, shaper, gain);
 
       // Subtle gated static hiss underneath the radio voice
@@ -197,7 +203,7 @@ export class VoiceSystem {
       sFilter.Q.value = 0.8;
       const sGain = ctx.createGain();
       sGain.gain.value = 0.018;
-      staticSrc.connect(sFilter).connect(sGain).connect(ctx.destination);
+      staticSrc.connect(sFilter).connect(sGain).connect(this._out(ctx));
       staticSrc.start();
       this._activeStatic = staticSrc;
       nodes.push(sFilter, sGain);
@@ -205,7 +211,7 @@ export class VoiceSystem {
       // Clean warm close-mic soldier voice
       const gain = ctx.createGain();
       gain.gain.value = 1.0;
-      src.connect(gain).connect(ctx.destination);
+      src.connect(gain).connect(this._out(ctx));
       nodes.push(gain);
     }
 
@@ -259,7 +265,8 @@ export class VoiceSystem {
       utter.lang = voice?.lang || profile.lang || 'en-US';
       utter.pitch = profile.pitch;
       utter.rate = profile.rate;
-      utter.volume = speakerKey.includes('radio') ? 0.85 : 0.95;
+      const vol = this.audioSystem?.volumes;
+      utter.volume = (speakerKey.includes('radio') ? 0.85 : 0.95) * (vol ? (vol.master * vol.voice) ** 2 : 1);
 
       utter.onend = finish;
       utter.onerror = finish;

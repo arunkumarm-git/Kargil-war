@@ -9,6 +9,12 @@
 import { THREE } from './three-global.js';
 import { createSoldier, disposeObject } from './model-loader.js';
 import { KargilGraphics } from '../kargil-graphics.js';
+import { turnTo } from './nav.js';
+import { hitCover } from './hitbox.js';
+
+const EYE_HEIGHT = 1.45;
+
+const ENEMY_SHOT = { gunner: 'shotSlr', flanker: 'shotSmg' };
 
 export class CombatSystem {
   constructor(worldGroup, audio, physics, ballistics) {
@@ -16,6 +22,8 @@ export class CombatSystem {
     this.audio = audio;
     this.physics = physics;
     this.ballistics = ballistics;
+    this.nav = null; // NavGrid, set by the chapter manager
+    this._threat = { x: 0, z: 0, dx: 0, dz: -1 }; // Where the player is and looks
 
     this.enemies = [];
     this.coverNodes = []; // { id, x, z, y, normalX, normalZ, type:'low'|'high', occupant }
@@ -48,15 +56,29 @@ export class CombatSystem {
     this.onCrater = null; // (x, z, scale) => void for persistent shell craters
     this.onTagData = null; // callback optional
 
+    this._unseen = 0; // Seconds since any enemy saw the player
     this._v = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
     this._proj = new THREE.Vector3();
     this.tagsContainer = null;
 
-    // One pooled dynamic muzzle light jumps to whichever enemy fired most recently (fast on laptops!)
+    // One light, always in the scene, serves enemy muzzle flashes and explosions.
+    // Adding lights during play would make every material recompile.
     this.enemyMuzzleLight = new THREE.PointLight(0xff9c48, 0, 12);
     this.worldGroup.add(this.enemyMuzzleLight);
-    this._enemyLightTimer = 0;
+    this._lightTime = 0;
+    this._lightLife = 1;
+    this._lightPower = 0;
+  }
+
+  /* A blast keeps the light until it fades; muzzle flashes don't take it over. */
+  _flashLight(x, y, z, power, range, life) {
+    if (this._lightTime > 0 && this._lightPower > power) return;
+    this.enemyMuzzleLight.position.set(x, y, z);
+    this.enemyMuzzleLight.distance = range;
+    this.enemyMuzzleLight.intensity = power;
+    this._lightPower = power;
+    this._lightTime = this._lightLife = life;
   }
 
   attachTagsContainer(el) {
@@ -85,6 +107,8 @@ export class CombatSystem {
       this.worldGroup.add(this.enemyMuzzleLight);
     }
     this.enemyMuzzleLight.intensity = 0;
+    this._lightTime = 0;
+    this._unseen = 0;
     this.heightAt = heightAt || (() => 0);
     this.obstacles = obstacles;
     this.reinforcementSpawns = reinforcementSpawns;
@@ -163,9 +187,15 @@ export class CombatSystem {
     mesh.rotation.y = ry;
     this.worldGroup.add(mesh);
 
-    const muzzle = new THREE.Mesh(
-      new THREE.SphereGeometry(0.13, 6, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffa838, transparent: true, opacity: 0 })
+    const muzzle = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: KargilGraphics.muzzleFlashTexture(),
+        color: 0xffc27a,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
     );
     mesh.userData.muzzlePoint.add(muzzle);
 
@@ -226,28 +256,42 @@ export class CombatSystem {
     enemy.coverNode = null;
   }
 
-  _pickBestCover(enemy, playerPos, preferFlank = false) {
+  _pickBestCover(enemy, playerPos, flank = false) {
+    const { x: ex, z: ez } = enemy.mesh.position;
+    const { x: px, z: pz } = playerPos;
+    const py = this.heightAt(px, pz);
+    const ideal = flank ? 17 : enemy.role === 'gunner' ? 32 : 24;
+
+    // Direction from the player to the rest of the squad; a flanker wants a different one
+    let sx = 0, sz = 0;
+    for (const o of this.enemies) {
+      if (o === enemy || !o.alive || !o.alerted) continue;
+      const d = Math.hypot(o.mesh.position.x - px, o.mesh.position.z - pz) || 1;
+      sx += (o.mesh.position.x - px) / d;
+      sz += (o.mesh.position.z - pz) / d;
+    }
+    const squad = Math.hypot(sx, sz);
+
     let best = null;
     let bestScore = -Infinity;
-    const ex = enemy.mesh.position.x;
-    const ez = enemy.mesh.position.z;
-
     for (const node of this.coverNodes) {
       if (node.occupant && node.occupant !== enemy.id) continue;
-      const distFromSelf = Math.hypot(node.x - ex, node.z - ez);
-      const distToPlayer = Math.hypot(node.x - playerPos.x, node.z - playerPos.z);
-      if (distToPlayer < 6 || distToPlayer > 52) continue;
+      const run = Math.hypot(node.x - ex, node.z - ez);
+      const range = Math.hypot(node.x - px, node.z - pz);
+      if (range < 6 || range > 52) continue;
 
-      let score = -distFromSelf * 0.45;
-      // Prefer elevated ground (high ridge advantage!)
-      score += (node.y - this.heightAt(playerPos.x, playerPos.z)) * 1.4;
-      // Ideal tactical engagement band
-      score -= Math.abs(distToPlayer - (preferFlank ? 16 : 24)) * 0.35;
-      // Flankers prefer lateral offset from center line
-      if (preferFlank) {
-        score += Math.abs(node.x - playerPos.x) * 0.65;
+      let score = -run * 0.35 - Math.abs(range - ideal) * 0.35;
+      score += THREE.MathUtils.clamp(node.y - py, -3, 6) * 0.9; // High ground, within reason
+      if (this._hidesFrom(node, playerPos)) score += 12;
+      if (this.coverNodes.some((o) => o !== node && o.occupant && o.occupant !== enemy.id && Math.hypot(o.x - node.x, o.z - node.z) < 3)) score -= 6;
+      // Don't run across in front of him to get there
+      const t = run > 0.1 ? THREE.MathUtils.clamp(((px - ex) * (node.x - ex) + (pz - ez) * (node.z - ez)) / (run * run), 0, 1) : 0;
+      const pass = Math.hypot(ex + (node.x - ex) * t - px, ez + (node.z - ez) * t - pz);
+      if (pass < 9) score -= (9 - pass) * 1.5;
+      if (flank && squad > 0.1) {
+        const same = ((node.x - px) * sx + (node.z - pz) * sz) / (range * squad); // 1 = beside the others
+        score += (1 - Math.max(same, -0.3)) * 9;
       }
-      // Slight bias against staying in exact same node if suppressed
       if (enemy.coverNode === node && enemy.suppression > 0.5) score -= 9;
 
       if (score > bestScore) {
@@ -265,30 +309,20 @@ export class CombatSystem {
     if (len < 0.5) return true;
     const nx = dx / len;
     const nz = dz / len;
-    const steps = Math.min(18, Math.max(4, Math.floor(len / 4)));
+    const steps = Math.min(48, Math.max(4, Math.floor(len / 1.5)));
     for (let s = 1; s < steps; s++) {
       const t = s / steps;
       const sx = a.x + dx * t;
       const sz = a.z + dz * t;
       const sy = a.y + (b.y - a.y) * t;
-      if (this.heightAt(sx, sz) > sy + 0.35) return false;
+      if (this.heightAt(sx, sz) > sy + 0.05) return false;
     }
-    // O(1) spatial hash obstacle lookup (reuses BallisticsSystem's ObstacleGrid when available!)
+    // The same test bullets use, so whoever is seen can be hit and the other way round
     const obsList = this.ballistics?.grid?.all?.length
       ? this.ballistics.grid.querySegment(a.x, a.z, b.x, b.z)
       : this.obstacles;
-    for (let i = 0; i < obsList.length; i++) {
-      const o = obsList[i];
-      if (!o.blocksLOS || o.isRoof) continue;
-      const ox = o.x - a.x;
-      const oz = o.z - a.z;
-      const proj = ox * nx + oz * nz;
-      if (proj <= 0.4 || proj >= len - 0.6) continue;
-      const perpSq = ox * ox + oz * oz - proj * proj;
-      if (perpSq < o.r * o.r) {
-        const rayY = a.y + (b.y - a.y) * (proj / len);
-        if (rayY < (o.y ?? this.heightAt(o.x, o.z)) + (o.h || 1.6)) return false;
-      }
+    for (const o of obsList) {
+      if (o.blocksLOS && hitCover(o, a, b) <= 1) return false;
     }
     // Active smoke grenade clouds genuinely break enemy line of sight!
     if (this.physics?.getActiveSmokeClouds) {
@@ -305,63 +339,31 @@ export class CombatSystem {
     return true;
   }
 
-  spawnExplosion(x, y, z) {
+  spawnExplosion(x, y, z, size = 1) {
+    this.ballistics.blast(x, y, z, size);
+    this._flashLight(x, y + 1.6, z, 60 * size, 30 * size, 0.35);
+
     const group = new THREE.Group();
     group.position.set(x, y + 0.5, z);
-    const smokeTex = KargilGraphics.softSmokeTexture();
-    const flareTex = KargilGraphics.starFlareTexture();
-    const items = [];
-
-    // Bright core blast flash
     const flash = new THREE.Sprite(
       new THREE.SpriteMaterial({
-        map: flareTex,
-        color: 0xffd27a,
+        map: KargilGraphics.muzzleFlashTexture(),
+        color: 0xffd9a0,
         transparent: true,
-        opacity: 1,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        rotation: Math.random() * Math.PI * 2,
       })
     );
-    flash.scale.setScalar(4.8);
     group.add(flash);
 
-    const light = new THREE.PointLight(0xff8c32, 16, 26);
-    group.add(light);
-
-    // Expanding billowing fire + dark smoke plumes
-    for (let i = 0; i < 14; i++) {
-      const isFire = i < 6;
-      const sp = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: smokeTex,
-          color: isFire ? (i % 2 ? 0xff7b28 : 0xffbe48) : 0x3f3c38,
-          transparent: true,
-          opacity: isFire ? 0.9 : 0.72,
-          blending: isFire ? THREE.AdditiveBlending : THREE.NormalBlending,
-          depthWrite: false,
-        })
-      );
-      const scale = isFire ? 2.2 : 2.6;
-      sp.scale.setScalar(scale);
-      group.add(sp);
-      items.push({
-        sp,
-        vx: (Math.random() - 0.5) * 6.5,
-        vy: 2.0 + Math.random() * 5.8,
-        vz: (Math.random() - 0.5) * 6.5,
-        base: scale,
-        isFire,
-      });
-    }
-
-    // Shockwave ring expanding on ground
+    // Shock wave racing over the ground
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.4, 1.0, 28),
       new THREE.MeshBasicMaterial({
         color: 0xd9cbb8,
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.4,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -371,27 +373,16 @@ export class CombatSystem {
     group.add(ring);
 
     let age = 0;
-    const maxAge = 2.0;
-    group.userData.update = (dt) => {
+    const update = (dt) => {
       age += dt;
-      const u = Math.min(1, age / maxAge);
-      flash.scale.setScalar(4.8 + u * 5.0);
-      flash.material.opacity = Math.max(0, 1 - age * 4.5);
-      light.intensity = Math.max(0, 16 * (1 - age * 3.2));
-      ring.scale.setScalar(1 + u * 9.5);
-      ring.material.opacity = Math.max(0, 0.65 * (1 - u * 1.6));
-      for (const it of items) {
-        it.vy -= (it.isFire ? 2.5 : 1.0) * dt;
-        it.sp.position.x += it.vx * dt;
-        it.sp.position.y += it.vy * dt;
-        it.sp.position.z += it.vz * dt;
-        it.vx *= Math.pow(0.25, dt);
-        it.vz *= Math.pow(0.25, dt);
-        it.sp.scale.setScalar(it.base * (1 + u * (it.isFire ? 1.8 : 3.2)));
-        it.sp.material.opacity = Math.max(0, (it.isFire ? 0.9 : 0.72) * (1 - Math.pow(u, it.isFire ? 0.7 : 1.2)));
-      }
-      group.userData.done = age >= maxAge;
+      flash.scale.setScalar((6 + age * 30) * size);
+      flash.material.opacity = Math.max(0, 1 - age * 9);
+      ring.scale.setScalar((1 + age * 26) * size);
+      ring.material.opacity = Math.max(0, 0.4 * (1 - age * 2.6));
+      group.userData.done = age >= 0.4;
     };
+    group.userData.update = update;
+    update(0);
 
     this.worldGroup.add(group);
     this.explosions.push(group);
@@ -407,7 +398,7 @@ export class CombatSystem {
     const light = new THREE.PointLight(0xff4422, 4, 24);
     mesh.add(light);
     this.flares.push({ mesh, age: 0, vy: 13.5, maxAge: 5.5 });
-    this.audio.play('flare');
+    this.audio.play('flare', { pos: mesh.position });
   }
 
   addSmokeWisp(pos) {
@@ -460,7 +451,7 @@ export class CombatSystem {
       color: 0xffe885,
       maxDist: 160,
     });
-    this.audio.play('enemyShot');
+    this.audio.play('shotInsas', { pos: from });
   }
 
   spawnIncomingMortar(targetPos, warningSec = 2.1, player = null) {
@@ -478,7 +469,7 @@ export class CombatSystem {
     ring.rotation.x = -Math.PI / 2;
     ring.position.set(targetPos.x, gy + 0.14, targetPos.z);
     this.worldGroup.add(ring);
-    this.audio.play('mortarWhistle');
+    this.audio.play('mortarWhistle', { pos: ring.position });
     this.mortars.push({
       pos: new THREE.Vector3(targetPos.x, gy + 0.2, targetPos.z),
       ring,
@@ -486,6 +477,29 @@ export class CombatSystem {
       warningSec,
       player,
     });
+  }
+
+  /* How many others are running between cover. */
+  _runners(enemy) {
+    return this.enemies.filter((o) => o !== enemy && o.alive && o.state === 'seekCover').length;
+  }
+
+  /* Leave this cover for a better one. One rifleman at a time may also try the flank. */
+  _relocate(e, flank = false) {
+    this._releaseCover(e);
+    e.state = 'seekCover';
+    e.seekTimer = 0;
+    e.route = null;
+    e.flanking = flank || e.role === 'flanker'
+      || (e.role === 'rifleman' && Math.random() < 0.5 && !this.enemies.some((o) => o !== e && o.alive && o.flanking));
+  }
+
+  /* Would a man crouching at this cover be out of sight from there? */
+  _hidesFrom(node, from) {
+    return !this.hasLineOfSight(
+      { x: from.x, y: this.heightAt(from.x, from.z) + 1.4, z: from.z },
+      { x: node.x, y: node.y + 0.75, z: node.z }
+    );
   }
 
   sendInterceptOrder(enemy, tx, tz) {
@@ -532,6 +546,7 @@ export class CombatSystem {
 
     // Damage & knock back player
     const pd = player.position.distanceTo(center);
+    if (!player.dead) this.audio.concuss(1 - pd / (radius * 1.5));
     if (pd <= radius && !player.dead) {
       const f = 1 - pd / radius;
       player.damage(Math.round(58 * f), 0.75 * f, center);
@@ -564,9 +579,8 @@ export class CombatSystem {
         if (this.onReinforcementEvent) this.onReinforcementEvent('cancelled', { enemy });
       }
 
-      // Trigger real Death01 clip on rigged GLB or ragdoll collapse!
-      enemy.mesh.visible = false;
-      if (this.physics) {
+      if (!this.physics) enemy.mesh.visible = false;
+      else {
         const power = isBlast ? 12.5 : zone === 'head' ? 7.5 : 5.2;
         const imp = shotDir.clone().multiplyScalar(power);
         this.physics.spawnRagdoll(
@@ -574,9 +588,10 @@ export class CombatSystem {
           enemy.mesh.rotation.y,
           imp,
           zone === 'head',
-          true
+          true,
+          enemy.mesh
         );
-        if (zone === 'head' || isBlast) {
+        if (!enemy.mesh.userData.rig && (zone === 'head' || isBlast)) {
           this.physics.spawnHelmetPop(
             new THREE.Vector3(enemy.mesh.position.x, enemy.mesh.position.y + 1.65, enemy.mesh.position.z),
             shotDir,
@@ -619,6 +634,7 @@ export class CombatSystem {
 
   alertInRadius(pos, radius = 36, playerPos = pos) {
     this.blackboard.lastKnownPlayerPos = playerPos.clone();
+    this._unseen = 0;
     let alertedAny = false;
     for (const e of this.enemies) {
       if (!e.alive || e.alerted || e.ignoreGlobalAlert) continue;
@@ -636,6 +652,7 @@ export class CombatSystem {
   alertAll(playerPos) {
     this.blackboard.squadAlerted = true;
     this.blackboard.lastKnownPlayerPos = playerPos.clone();
+    this._unseen = 0;
     for (const e of this.enemies) {
       if (!e.alive || e.ignoreGlobalAlert || e._waveApproach) continue;
       e.alerted = true;
@@ -678,20 +695,31 @@ export class CombatSystem {
     return this.enemies.length;
   }
 
-  _stepMoveToward(e, tx, tz, speed, dt) {
+  stepToward(e, tx, tz, speed, dt) {
     const prevX = e.mesh.position.x;
     const prevZ = e.mesh.position.z;
-    const dx = tx - prevX;
-    const dz = tz - prevZ;
+    const wp = this.nav.steer(e, prevX, prevZ, tx, tz, e.flanking && e.state === 'seekCover' ? this._threat : null);
+    const dx = wp.x - prevX;
+    const dz = wp.z - prevZ;
     const d = Math.hypot(dx, dz);
-    if (d < 0.35) {
+    if (d < 0.35 && wp.last) {
       e.stuckTimer = 0;
       return true;
     }
-    const nx = dx / d;
-    const nz = dz / d;
+    const nx = dx / Math.max(d, 0.001);
+    const nz = dz / Math.max(d, 0.001);
     e.mesh.position.x += nx * speed * dt;
     e.mesh.position.z += nz * speed * dt;
+    for (const other of this.enemies) { // Don't run through each other
+      if (other === e || !other.alive) continue;
+      const sx = e.mesh.position.x - other.mesh.position.x;
+      const sz = e.mesh.position.z - other.mesh.position.z;
+      const sd = Math.hypot(sx, sz);
+      if (sd < 0.8 && sd > 0.01) {
+        e.mesh.position.x += (sx / sd) * (0.8 - sd) * 0.5;
+        e.mesh.position.z += (sz / sd) * (0.8 - sd) * 0.5;
+      }
+    }
 
     // Physically push enemies OUT of solid barriers, trucks, sandbags & culvert walls!
     // Plus smooth tangent slide steering so enemies steer around cover instead of running forever!
@@ -743,7 +771,12 @@ export class CombatSystem {
     }
 
     e.mesh.position.y = this.heightAt(e.mesh.position.x, e.mesh.position.z);
-    e.mesh.rotation.y = Math.atan2(e.mesh.position.x - prevX || dx, e.mesh.position.z - prevZ || dz);
+    turnTo(e.mesh, Math.atan2(e.mesh.position.x - prevX || dx, e.mesh.position.z - prevZ || dz), dt);
+    e.stepDist = (e.stepDist || 0) + Math.hypot(e.mesh.position.x - prevX, e.mesh.position.z - prevZ);
+    if (e.stepDist > (speed > 4 ? 1.45 : 0.8)) {
+      e.stepDist = 0;
+      this.audio.step(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, { vol: speed > 4 ? 0.9 : 0.6 });
+    }
     return false;
   }
 
@@ -752,20 +785,22 @@ export class CombatSystem {
     const deadlyMult = this.blackboard.exposedDeadlyFire ? 1.85 : 1.0;
     const spreadMult = this.blackboard.exposedDeadlyFire ? 0.52 : 1.0;
     e.ammo -= 1;
-    e.muzzleTimer = 0.075;
+    e.muzzleTimer = 0.055;
+    e.muzzle.scale.setScalar((e.role === 'gunner' ? 0.95 : 0.7) * (0.8 + Math.random() * 0.45));
+    e.muzzle.material.rotation = Math.random() * Math.PI * 2;
     e.mesh.userData.muzzlePoint.getWorldPosition(this._v2);
     const spread = (e.role === 'gunner' ? 0.082 : 0.062) * diff.spread * spreadMult;
-    const dir = pPos
-      .clone()
-      .sub(this._v2)
-      .normalize();
+    // The round leaves from his eye, not the muzzle, which can poke through his own cover
+    const from = e.mesh.position.clone();
+    from.y += EYE_HEIGHT;
+    const dir = pPos.clone().sub(from).normalize();
     dir.x += (Math.random() - 0.5) * spread;
     dir.y += (Math.random() - 0.5) * spread * 0.7;
     dir.z += (Math.random() - 0.5) * spread;
     dir.normalize();
 
     this.ballistics.fire({
-      origin: this._v2.clone(),
+      origin: from,
       visualOrigin: this._v2.clone(),
       direction: dir,
       speed: 175,
@@ -775,19 +810,15 @@ export class CombatSystem {
       color: this.blackboard.exposedDeadlyFire ? 0xff4c38 : 0xff8552,
       maxDist: 165,
     });
-    this.enemyMuzzleLight.position.copy(this._v2);
-    this.enemyMuzzleLight.intensity = 6.0;
-    this._enemyLightTimer = 0.06;
+    this._flashLight(this._v2.x, this._v2.y, this._v2.z, 8, 12, 0.06);
     if (this.onEnemyShot) this.onEnemyShot(e.mesh.position);
-    this.audio.play('enemyShot');
+    this.audio.play(ENEMY_SHOT[e.role] || 'shotInsas', { pos: this._v2 });
   }
 
   update(dt, player, camera, { allowEnemyFire = true } = {}) {
-    if (this._enemyLightTimer > 0) {
-      this._enemyLightTimer -= dt;
-      if (this._enemyLightTimer <= 0) this.enemyMuzzleLight.intensity = 0;
-    }
     const pPos = player.getCenterWorldPos(this._v);
+    Object.assign(this._threat, { x: pPos.x, z: pPos.z, dx: -Math.sin(player.yaw), dz: -Math.cos(player.yaw) });
+    this._unseen += dt;
     const threats = this.physics ? this.physics.getActiveGrenadeThreats() : [];
 
     // Update ballistics projectiles + hit resolution
@@ -811,6 +842,7 @@ export class CombatSystem {
           enemy.alerted = true;
           this.blackboard.squadAlerted = true;
           this.blackboard.lastKnownPlayerPos = player.position.clone();
+          this._unseen = 0;
           if (enemy.state === 'peek') {
             enemy.state = 'inCover';
             enemy.stateTimer = 1.4;
@@ -837,12 +869,13 @@ export class CombatSystem {
 
       const ex = e.mesh.position.x;
       const ez = e.mesh.position.z;
-      const ey = e.mesh.position.y + 1.45;
+      const ey = e.mesh.position.y + EYE_HEIGHT;
       const distToPlayer = Math.hypot(pPos.x - ex, pPos.z - ez);
       const eEye = new THREE.Vector3(ex, ey, ez);
       const los = !player.dead && distToPlayer <= e.range && this.hasLineOfSight(eEye, pPos);
 
       if (los) {
+        this._unseen = 0;
         this.blackboard.lastKnownPlayerPos = pPos.clone();
         if (!e.alerted && !e.ignoreGlobalAlert && !e._waveApproach && distToPlayer < e.range * 0.78 && allowEnemyFire) {
           this.alertAll(pPos);
@@ -886,7 +919,7 @@ export class CombatSystem {
           pose = 'walk';
           if (e.patrolPoints && e.patrolPoints.length > 1) {
             const pt = e.patrolPoints[e.patrolIdx];
-            if (this._stepMoveToward(e, pt.x, pt.z, 1.9, dt)) {
+            if (this.stepToward(e, pt.x, pt.z, 1.9, dt)) {
               e.patrolIdx = (e.patrolIdx + 1) % e.patrolPoints.length;
             }
             e.walkCycle += dt;
@@ -898,7 +931,7 @@ export class CombatSystem {
           e.walkCycle += dt * 1.4;
           e.stateTimer -= dt;
           if (e.moveTarget) {
-            this._stepMoveToward(e, e.moveTarget.x, e.moveTarget.z, 6.2 * this.getDifficultyScale().speed, dt);
+            this.stepToward(e, e.moveTarget.x, e.moveTarget.z, 6.2 * this.getDifficultyScale().speed, dt);
           }
           if (e.stateTimer <= 0) e.state = 'seekCover';
           break;
@@ -907,7 +940,7 @@ export class CombatSystem {
           pose = 'sprint';
           e.walkCycle += dt * 1.5;
           if (e.moveTarget) {
-            const arrived = this._stepMoveToward(
+            const arrived = this.stepToward(
               e,
               e.moveTarget.x,
               e.moveTarget.z,
@@ -930,16 +963,17 @@ export class CombatSystem {
             const node = this._pickBestCover(
               e,
               this.blackboard.lastKnownPlayerPos || pPos,
-              e.role === 'flanker'
+              e.flanking || e.role === 'flanker'
             );
             if (node) {
               node.occupant = e.id;
               e.coverNode = node;
             }
           }
-          // Cap cover sprint time so NO enemy ever runs forever around barriers/rocks!
-          if (e.seekTimer > 2.2) {
+          // Give up on a run that takes too long and fight from here
+          if (e.seekTimer > (e.flanking ? 9 : 5.5)) {
             e.seekTimer = 0;
+            e.flanking = false;
             e.state = 'peek';
             e.stateTimer = 2.0;
             e.burstLeft = e.role === 'gunner' ? 5 : 3;
@@ -947,9 +981,10 @@ export class CombatSystem {
             break;
           }
           if (e.coverNode) {
-            const arrived = this._stepMoveToward(e, e.coverNode.x, e.coverNode.z, e.role === 'flanker' ? 5.6 : 4.8, dt);
+            const arrived = this.stepToward(e, e.coverNode.x, e.coverNode.z, e.role === 'flanker' ? 5.6 : 4.8, dt);
             if (arrived) {
               e.seekTimer = 0;
+              e.flanking = false;
               e.state = 'inCover';
               e.stateTimer = 0.6 + Math.random() * 0.8;
             }
@@ -967,10 +1002,14 @@ export class CombatSystem {
           targetCrouch = 1;
           e.stateTimer -= dt;
           e.repositionCd = Math.max(0, (e.repositionCd || 0) - dt);
-          e.mesh.rotation.y = Math.atan2(
+          turnTo(e.mesh, Math.atan2(
             (this.blackboard.lastKnownPlayerPos?.x ?? pPos.x) - ex,
             (this.blackboard.lastKnownPlayerPos?.z ?? pPos.z) - ez
-          );
+          ), dt);
+          if (e.ammo <= 0 && !e.reloadHeard) {
+            e.reloadHeard = true;
+            this.audio.play('reload', { pos: e.mesh.position });
+          }
 
           // Radio Caller initiates reinforcement call from cover!
           if (
@@ -986,7 +1025,7 @@ export class CombatSystem {
             e.radioTimer = e.radioDuration;
             this.blackboard.reinforcementActiveId = e.id;
             this._say(e, 'CALLING BACKUP!', 3.0);
-            this.audio.play('radioCall');
+            this.audio.play('radioCall', { pos: e.mesh.position });
             this.spawnFlare(e.mesh.position);
             if (this.onReinforcementEvent) this.onReinforcementEvent('calling', { enemy: e });
             break;
@@ -994,6 +1033,13 @@ export class CombatSystem {
 
           if ((e.stateTimer <= 0 && e.suppression < 0.72) || (distToPlayer < 9.5 && e.repositionCd <= 0)) {
             if (e.ammo <= 0) e.ammo = e.maxAmmo;
+            e.reloadHeard = false;
+            // Lost sight of the player: riflemen and flankers go looking, one at a time
+            if (this._unseen > 7 && allowEnemyFire && (e.role === 'rifleman' || e.role === 'flanker') && this._runners(e) === 0) {
+              this._unseen = 3;
+              this._relocate(e, true);
+              break;
+            }
             e.state = 'peek';
             e.repositionCd = 5.5; // Prevents infinite inCover <-> seekCover ping-pong!
             e.stateTimer = e.role === 'gunner' ? 2.6 : 1.7 + Math.random() * 0.8;
@@ -1008,7 +1054,7 @@ export class CombatSystem {
           targetCrouch = 1;
           e.radioTimer -= dt;
           e.walkCycle += dt;
-          e.mesh.rotation.y = Math.atan2(pPos.x - ex, pPos.z - ez);
+          turnTo(e.mesh, Math.atan2(pPos.x - ex, pPos.z - ez), dt);
           if (e.radioTimer <= 0) {
             this.blackboard.reinforcementActiveId = null;
             this.blackboard.reinforcementCooldown = 16;
@@ -1024,9 +1070,10 @@ export class CombatSystem {
           targetCrouch = isLow ? 0.55 : 0.1;
           e.stateTimer -= dt;
           const aimTarget = this.blackboard.lastKnownPlayerPos || pPos;
-          e.mesh.rotation.y = Math.atan2(aimTarget.x - ex, aimTarget.z - ez);
+          turnTo(e.mesh, Math.atan2(aimTarget.x - ex, aimTarget.z - ez), dt);
 
-          if (allowEnemyFire && !player.dead && (los || this.blackboard.lastKnownPlayerPos)) {
+          // Without sight of him they keep his last position under fire for a few seconds only
+          if (allowEnemyFire && !player.dead && (los || (this.blackboard.lastKnownPlayerPos && this._unseen < 5))) {
             e.burstCooldown -= dt;
             if (e.burstLeft > 0 && e.burstCooldown <= 0 && e.ammo > 0) {
               e.burstLeft -= 1;
@@ -1053,9 +1100,16 @@ export class CombatSystem {
 
           if (e.stateTimer <= 0 || e.ammo <= 0 || e.suppression > 0.78) {
             if (e.suppression > 0.78) this._say(e, 'PINNED!', 1.4);
-            e.state = Math.random() < 0.34 || e.role === 'flanker' ? 'seekCover' : 'inCover';
-            if (e.state === 'seekCover') this._releaseCover(e);
+            e.state = 'inCover';
             e.stateTimer = 1.1 + Math.random() * 1.1;
+            // Move only while others keep firing: when this cover no longer hides him, or now
+            // and then when the player is looking elsewhere
+            if (e.suppression <= 0.78 && this._runners(e) < 2) {
+              const exposed = !e.coverNode || !this._hidesFrom(e.coverNode, aimTarget);
+              const t = this._threat;
+              const watched = los && (ex - t.x) * t.dx + (ez - t.z) * t.dz > distToPlayer * 0.97;
+              if (exposed || (!watched && Math.random() < (e.role === 'flanker' ? 0.75 : 0.2))) this._relocate(e);
+            }
           }
           break;
         }
@@ -1068,36 +1122,14 @@ export class CombatSystem {
       e._poseAccum = (e._poseAccum || 0) + dt;
       const poseInterval = distToPlayer < 28 ? 0 : distToPlayer < 60 ? 0.05 : 0.1;
       if (e._poseAccum >= poseInterval || pose === 'dead') {
+        e.mesh.userData.kick = e.muzzleTimer > 0 ? 1 : 0;
+        e.mesh.userData.aimPitch = Math.atan2(pPos.y - e.mesh.position.y, Math.max(3, distToPlayer));
         e.mesh.userData.setPose(pose, e.walkCycle + performance.now() * 0.001, e._poseAccum);
         e._poseAccum = 0;
       }
     }
 
-    // Update explosions
-    for (let i = this.explosions.length - 1; i >= 0; i--) {
-      const exp = this.explosions[i];
-      exp.userData.update(dt);
-      if (exp.userData.done) {
-        this.worldGroup.remove(exp);
-        disposeObject(exp);
-        this.explosions.splice(i, 1);
-      }
-    }
-
-    // Update signal flares
-    for (let i = this.flares.length - 1; i >= 0; i--) {
-      const fl = this.flares[i];
-      fl.age += dt;
-      fl.vy -= 3.2 * dt;
-      fl.mesh.position.y += Math.max(-2.5, fl.vy) * dt;
-      fl.mesh.scale.setScalar(0.9 + Math.sin(fl.age * 22) * 0.25);
-      if (fl.age >= fl.maxAge) {
-        this.worldGroup.remove(fl.mesh);
-        disposeObject(fl.mesh);
-        this.flares.splice(i, 1);
-      }
-    }
-
+    this._updateEffects(dt);
     this._updateAmbientTells(dt, player);
     this._renderWorldTags(camera);
   }
@@ -1138,15 +1170,25 @@ export class CombatSystem {
         m.ring.geometry.dispose();
         m.ring.material.dispose();
         this.mortars.splice(i, 1);
-        this.audio.play('grenadeBoom');
+        this.audio.play('grenadeBoom', { pos: m.pos });
         if (this.physics) this.physics.applyRadialImpulse(m.pos, 10, 14);
         this.applyExplosionDamage(m.pos, 7.2, 85, m.player || player);
       }
     }
   }
 
+  /* During cutscenes nobody thinks or shoots, but smoke and fire carry on. */
   updateEffectsOnly(dt) {
     this._updateAmbientTells(dt, { position: new THREE.Vector3(0, -999, 0), dead: true, damage() {}, addShake() {}, applyKnockback() {} });
+    this._updateEffects(dt);
+    this.ballistics.updateParticles(dt);
+  }
+
+  _updateEffects(dt) {
+    if (this._lightTime > 0) {
+      this._lightTime = Math.max(0, this._lightTime - dt);
+      this.enemyMuzzleLight.intensity = this._lightPower * (this._lightTime / this._lightLife) ** 2;
+    }
     for (let i = this.explosions.length - 1; i >= 0; i--) {
       const exp = this.explosions[i];
       exp.userData.update(dt);
@@ -1255,6 +1297,10 @@ export class CombatSystem {
       e.alerted = s.alerted;
       e.state = s.alive ? (s.state === 'callingBackup' ? 'inCover' : s.state || 'guard') : 'dead';
       e.mesh.visible = e.alive;
+      if (e.alive && e.mesh.userData.rig) { // He may have fallen since the snapshot
+        e.mesh.userData.ragdolled = false;
+        e.mesh.userData.parts.rifle.visible = true;
+      }
       e.mesh.position.set(s.x, s.y, s.z);
       e.mesh.rotation.set(0, s.ry, 0);
       e.muzzle.material.opacity = 0;

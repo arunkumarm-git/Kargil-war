@@ -198,49 +198,6 @@ import { KargilGraphics } from './kargil-graphics.js';
     return g;
   };
 
-  // Upgraded Indian Army Shaktiman/Stallion-style convoy truck (beveled cab, headlights, treads, burlap canvas!)
-  A.truck = () => {
-    const g = grp();
-    const green = getMat(0x4b5434, { kind: 'steel', r: 0.68, m: 0.28 });
-    const chassis = getMat(0x24261f, { kind: 'steel', r: 0.55, m: 0.52 });
-    const canvas = getMat(0x766e49, { kind: 'burlap' });
-    const glass = getMat(0x698da0, { kind: 'glass' });
-    const tyre = getMat(0x18191a, { kind: 'rubber' });
-    const hub = getMat(0x4e5444, { kind: 'steel', r: 0.5, m: 0.45 });
-    const lamp = new T.MeshStandardMaterial({ color: 0xffeec2, emissive: 0xffc864, emissiveIntensity: 0.35, roughness: 0.2 });
-
-    // Frame rails + front bumper
-    box(g, 2.15, 0.32, 5.15, chassis, 0, 0.85, 0);
-    box(g, 2.42, 0.26, 0.22, chassis, 0, 0.78, 2.58);
-    // Beveled cab + sloping hood + recessed windshield
-    box(g, 2.28, 1.18, 1.38, green, 0, 1.62, 1.56);
-    box(g, 1.98, 0.78, 0.92, green, 0, 1.36, 2.32);
-    box(g, 2.02, 0.52, 0.06, glass, 0, 1.92, 2.27);
-    // Headlights
-    [-0.78, 0.78].forEach((hx) => (cyl(g, 0.11, 0.08, lamp, hx, 1.24, 2.79, 0.11, 12).rotation.x = Math.PI / 2));
-    // Side mirror struts
-    [-1.22, 1.22].forEach((mx) => box(g, 0.14, 0.26, 0.06, chassis, mx, 1.88, 2.05));
-    // Cargo bed + ribbed arched canvas tarp
-    box(g, 2.34, 0.54, 3.12, green, 0, 1.26, -0.92);
-    const tarp = cyl(g, 1.18, 3.06, canvas, 0, 1.72, -0.92, 1.18, 12);
-    tarp.rotation.x = Math.PI / 2;
-    tarp.scale.set(1.0, 1.0, 0.78);
-    // Front wheel arches + 6 heavy hub-detailed tyres
-    const wheels = [];
-    [-1.18, 1.18].forEach((x) => {
-      [1.72, -0.45, -1.85].forEach((z) => {
-        const w = grp(g, x, 0.56, z);
-        cyl(w, 0.56, 0.42, tyre, 0, 0, 0, 0.56, 20).rotation.z = Math.PI / 2;
-        cyl(w, 0.28, 0.45, hub, 0, 0, 0, 0.28, 12).rotation.z = Math.PI / 2;
-        box(w, 0.46, 0.44, 0.1, chassis);
-        wheels.push(w);
-      });
-    });
-    g.add(KargilGraphics.createContactShadow(2.85, 0.72));
-    g.userData.roll = (d) => wheels.forEach((w) => (w.rotation.x += d / 0.56));
-    return g;
-  };
-
   // Upgraded Bofors-style split-trail field howitzer
   A.artillery = () => {
     const g = grp();
@@ -269,70 +226,6 @@ import { KargilGraphics } from './kargil-graphics.js';
     const m = KargilGraphics.boulder(size, KargilGraphics.rockMaterial(16, true));
     m.position.y = size * 0.38;
     g.add(m);
-    return g;
-  };
-
-  // Smooth burlap-textured sandbag wall (1 InstancedMesh draw call instead of 18-35 meshes!)
-  A.sandbagWall = (bags = 6, rows = 3) => {
-    const g = grp();
-    const total = bags * rows;
-    const geo = new T.SphereGeometry(0.32, 12, 8);
-    const mat = getMat(0xffffff, { kind: 'burlap' });
-    const im = new T.InstancedMesh(geo, mat, total);
-    im.castShadow = true;
-    im.receiveShadow = true;
-    const d = new T.Object3D();
-    const cA = new T.Color(0x9a8962);
-    const cB = new T.Color(0x887954);
-    let idx = 0;
-    for (let r = 0; r < rows; r++) {
-      for (let i = 0; i < bags - (r % 2); i++) {
-        d.position.set(
-          (i - (bags - 1) / 2) * 0.56 + (r % 2) * 0.28,
-          0.14 + r * 0.24,
-          Math.sin(i * 3.1 + r * 2.2) * 0.03
-        );
-        d.rotation.set(0, Math.sin(i * 2.3 + r) * 0.08, 0);
-        d.scale.set(1.06, 0.44, 0.66);
-        d.updateMatrix();
-        im.setMatrixAt(idx, d.matrix);
-        im.setColorAt(idx, (i + r) % 2 ? cA : cB);
-        idx++;
-      }
-    }
-    im.count = idx;
-    if (im.instanceColor) im.instanceColor.needsUpdate = true;
-    im.computeBoundingSphere();
-    g.add(im);
-    return g;
-  };
-
-  A.bunker = () => {
-    const g = grp();
-    const f = A.sandbagWall(7, 4);
-    f.position.z = 1.2;
-    g.add(f);
-    [-1.9, 1.9].forEach((x) => {
-      const s = A.sandbagWall(5, 5);
-      s.rotation.y = Math.PI / 2;
-      s.position.x = x;
-      g.add(s);
-    });
-    const slabMat = getMat(0x5a564f, { kind: 'burlap', r: 0.96 });
-    box(g, 4.45, 0.26, 3.05, slabMat, 0, 1.4, 0);
-    // Timber roof beam braces
-    const beamMat = getMat(0x4f3b26, { kind: 'wood' });
-    [-1.4, 0, 1.4].forEach((x) => box(g, 0.16, 1.32, 0.16, beamMat, x, 0.66, -1.15));
-    // Overhead sandbag/rock ballast
-    const topBags = A.sandbagWall(5, 1);
-    topBags.position.set(0, 1.52, 0.25);
-    g.add(topBags);
-    [-1.4, 1.3].forEach((x) => {
-      const r = KargilGraphics.boulder(0.45, KargilGraphics.rockMaterial(16, true));
-      r.position.set(x, 1.68, -0.35);
-      g.add(r);
-    });
-    g.add(KargilGraphics.createContactShadow(2.85, 0.72));
     return g;
   };
 

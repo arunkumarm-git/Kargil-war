@@ -66,6 +66,10 @@ export class InputSystem {
       if (this.onAnyGesture) this.onAnyGesture();
       if (!this.enabled) return;
       this.mouseDown.add(e.button);
+      if (e.button === 1) {
+        e.preventDefault(); // No browser auto-scroll
+        this.justPressed.add('MouseMiddle');
+      }
       if (e.button === 0) {
         if (!this.pointerLocked && !this.lockDenied) {
           this.requestPointerLock();
@@ -213,7 +217,7 @@ export class InputSystem {
   }
 
   isAiming() {
-    return this.enabled && (this.mouseDown.has(2) || this.keys.has('KeyV'));
+    return this.enabled && (this.mouseDown.has(2) || this.keys.has('Tab'));
   }
 
   isFiringHeld() {

@@ -9,8 +9,10 @@ import { VoiceSystem } from './voice.js';
 import { PhysicsSystem } from './physics.js';
 import { BallisticsSystem } from './ballistics.js';
 import { PlayerController } from './player.js';
+import { setSoldierGround } from './soldier-rig.js';
 import { CombatSystem } from './combat.js';
 import { SquadAISystem } from './squad-ai.js';
+import { NavGrid } from './nav.js';
 import { CompassBar } from './compass.js';
 import { DecalSystem } from './decals.js';
 import { OcclusionCuller } from './culling.js';
@@ -19,6 +21,7 @@ import { CutscenePlayer } from './cutscene.js';
 import { RollOfHonourOverlay } from '../features/roll-of-honour.js';
 import { CheckpointSystem, loadProgress, saveProgress } from './checkpoints.js';
 import { HudSystem } from './hud.js';
+import { SettingsPanel } from './settings.js';
 import { createAsset, createSoldier, preloadRuntimeModels, placeOnTerrain } from './model-loader.js';
 import { CHAPTER_REGISTRY } from '../chapters/registry.js';
 
@@ -53,6 +56,8 @@ export class ChapterManager {
     this.combat = new CombatSystem(this.engine.worldGroup, this.audio, this.physics, this.ballistics);
     this.combat.setDifficulty(this.progress.difficulty);
     this.squad = new SquadAISystem(this.engine.worldGroup, this.audio, this.ballistics);
+    this.nav = new NavGrid();
+    this.combat.nav = this.squad.nav = this.nav;
     this.decals = new DecalSystem(this.engine.worldGroup);
     this.decals.setQuality(this.engine.quality);
     this.occluder = new OcclusionCuller();
@@ -66,6 +71,7 @@ export class ChapterManager {
       onToggleMute: () => this.toggleMute(),
       onToggleFullscreen: () => this.toggleFullscreen(),
       onToggleDifficulty: () => this.toggleDifficulty(),
+      onOpenSettings: () => this.settingsPanel.open(),
       onOpenCredits: () => {
         this.audio.unlock();
         this.honourOverlay.open();
@@ -85,6 +91,12 @@ export class ChapterManager {
     this.compass = new CompassBar(hudRoot);
     this.compass.setVisible(false);
     this.honourOverlay = new RollOfHonourOverlay(hudRoot, this.audio);
+    this.player.lookSettings = this.progress.settings;
+    this.audio.setVolumes(this.progress.settings);
+    this.settingsPanel = new SettingsPanel(hudRoot, this.progress.settings, (s) => {
+      this.audio.setVolumes(s);
+      saveProgress(this.progress);
+    });
     this.cutscene = new CutscenePlayer(this.engine.camera, this.hud, this.player, this.input);
     const origPlay = this.cutscene.play.bind(this.cutscene);
     this.cutscene.play = (shots, opts = {}) =>
@@ -99,11 +111,17 @@ export class ChapterManager {
       this.stats.shotsFired += 1;
       return this.combat.handlePlayerShot(origin, dir, muzzlePos, weapon);
     };
-    this.player.onFootstep = (x, z, yaw, isLeft) => {
-      this.decals.stampFootprint(x, z, yaw, isLeft);
+    // Boots leave prints in snow and loose ground, not on rock, tarmac or planks
+    this.player.onFootstep = this.squad.onFootstep = (x, z, yaw, isLeft) => {
+      if (['snow', 'gravel'].includes(this.audio.surfaceAt?.(x, z))) this.decals.stampFootprint(x, z, yaw, isLeft);
     };
-    this.squad.onFootstep = (x, z, yaw, isLeft) => {
-      this.decals.stampFootprint(x, z, yaw, isLeft);
+    this.audio.isBlocked = (pos) => {
+      const cam = this.engine.camera.position;
+      for (let t = 0.2; t < 0.95; t += 0.15) {
+        const ground = this.player.heightAt(cam.x + (pos.x - cam.x) * t, cam.z + (pos.z - cam.z) * t);
+        if (ground > cam.y + (pos.y - cam.y) * t + 0.6) return true;
+      }
+      return false;
     };
     this.squad.onAutoSmoke = ({ origin, velocity, fuse, kind }) => {
       this.physics.spawnGrenade({ origin, velocity, fuse, owner: 'friendly', kind });
@@ -230,6 +248,8 @@ export class ChapterManager {
     this.activeChapter = null;
     this.menuBackdrop = null;
     this.squad.clear();
+    this.nav.clear();
+    this.audio.surfaceAt = this.ballistics.surfaceAt = null;
     this.decals.clear();
     this.occluder.clear();
     this.compass.clear();
@@ -245,6 +265,7 @@ export class ChapterManager {
     this.hud.setPeacefulMode(false);
     this.player.overrideHideMesh = false;
     this.player.canShoot = true;
+    setSoldierGround(null);
   }
 
   _createContext() {
@@ -327,6 +348,10 @@ export class ChapterManager {
 
       chapter.init(this._createContext());
       this.decals.configure({ heightAt: this.player.heightAt });
+      this.nav.build(this.player);
+      const land = this.engine.worldGroup.children.find((c) => c.userData.surfaceAt);
+      this.audio.surfaceAt = this.ballistics.surfaceAt = (x, z) =>
+        chapter.surfaceAt?.(x, z) || land?.userData.surfaceAt(x, z) || 'gravel';
       // Pull camera.far tightly to fog extinction ceiling (zero quality loss, saves vertex/depth work!)
       const fogDensity = this.engine.scene.fog?.density ?? 0.0052;
       this.engine.syncFarPlaneToFog(fogDensity);
@@ -499,14 +524,16 @@ export class ChapterManager {
     const dt = Math.min((now - this.lastTime) / 1000, 0.05);
     this.lastTime = now;
 
-    if (this.input.consumeGlobalJustPressed('KeyQ')) this.cycleQuality();
+    // While aiming, Q leans left instead
+    if (!(this.mode === 'playing' && this.input.isAiming()) && this.input.consumeGlobalJustPressed('KeyQ')) this.cycleQuality();
     if (this.input.consumeGlobalJustPressed('KeyM')) this.toggleMute();
     if (this.input.consumeGlobalJustPressed('KeyF')) this.toggleFullscreen();
     if (
       this.input.consumeGlobalJustPressed('Escape') ||
       this.input.consumeGlobalJustPressed('KeyP')
     ) {
-      if (this.honourOverlay?.isOpen) this.honourOverlay.close();
+      if (this.settingsPanel.isOpen) this.settingsPanel.close();
+      else if (this.honourOverlay?.isOpen) this.honourOverlay.close();
       else if (this.activeChapter?.notebook?.honour?.isOpen) this.activeChapter.notebook.honour.close();
       else if (this.mode === 'playing' && !this.activeChapter?.memorialDone) this.pause();
       else if (this.mode === 'pause') this.resume();
@@ -537,6 +564,7 @@ export class ChapterManager {
       document.body.classList.toggle('aim-active', !this.cutscene.active && !peaceful);
       this.ballistics.windX = this.engine.atmosphere.currentWindX * 0.14;
       if (!peaceful) this.physics.step(dt);
+      this.nav.update(dt);
 
       if (this.cutscene.active) {
         this.compass.setVisible(false);
@@ -598,6 +626,7 @@ export class ChapterManager {
     if (this.mode === 'playing' && !this.activeChapter?.isPeaceful) {
       this.occluder.update(this.engine.camera);
     }
+    this.audio.setListener(this.engine.camera);
     this.audio.updateGust(this.engine.atmosphere.currentGust);
     this.engine.render(dt, this.occluder.occludedCount);
     this.input.endFrame();

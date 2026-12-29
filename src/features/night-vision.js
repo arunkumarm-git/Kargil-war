@@ -101,7 +101,7 @@ export class NightVisionFeature {
         gain.gain.setValueAtTime(0.03, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
       }
-      osc.connect(gain).connect(ac.destination);
+      osc.connect(gain).connect(this.audio.buses.sfx);
       osc.start(now);
       osc.stop(now + (on ? 0.36 : 0.18));
     } catch {}
@@ -165,10 +165,10 @@ export class NightVisionFeature {
     const glareBoost = flareActive ? 0.28 : 0.0;
     this.engine.renderer.toneMappingExposure = b.exposure + s * (0.58 + glareBoost);
     if (this.atmosphere.hemiLight) {
-      this.atmosphere.hemiLight.intensity = b.hemiIntensity + s * 1.15;
+      this.atmosphere.hemiLight.intensity = b.hemiIntensity + s * 0.4;
     }
     if (this.atmosphere.sunLight) {
-      this.atmosphere.sunLight.intensity = b.sunIntensity + s * 0.95;
+      this.atmosphere.sunLight.intensity = b.sunIntensity + s * 0.6;
     }
     if (this.atmosphere.rimLight) {
       this.atmosphere.rimLight.intensity = b.rimIntensity + s * 0.55;

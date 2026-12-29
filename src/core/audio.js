@@ -1,4 +1,34 @@
-/* Gesture-safe Web Audio synthesizer for COD-style gunfeel, impacts, grenades, radio, and wind. */
+/* Gesture-safe Web Audio: gunfire, impacts, footsteps, radio, wind and music.
+   Sounds given a position are placed in 3D: they pan, fade and dull with distance, arrive
+   late when far away, and are muffled behind a ridge. Loud ones echo off the mountains. */
+import { buildMountainEcho, buildSounds } from './sound-bank.js';
+
+/* ref: metres at which a sound has full volume. max: metres beyond which it is not played.
+   echo: how much is sent to the mountain echo. */
+const RANGES = {
+  gun: { ref: 14, max: 260, echo: 0.55 },
+  smg: { ref: 9, max: 180, echo: 0.35 },
+  blast: { ref: 22, max: 500, echo: 0.8 },
+  impact: { ref: 3.5, max: 60, echo: 0.05 },
+  step: { ref: 2, max: 24, echo: 0 },
+  far: { ref: 25, max: 350, echo: 0.15 },
+  voice: { ref: 6, max: 80, echo: 0.05 },
+};
+const SOUND_RANGE = {
+  shotInsas: 'gun', shotSlr: 'gun', shotSmg: 'smg', rocketFire: 'gun',
+  explosion: 'blast', grenadeBoom: 'blast', heliCrash: 'blast', flare: 'far',
+  mortarWhistle: 'far', heliChop: 'far', waveHorn: 'far', illuminationFlare: 'far',
+  impactRock: 'impact', impactWood: 'impact', impactMetal: 'impact', impactDirt: 'impact', impactSnow: 'impact',
+  bulletWhiz: 'impact', crateBreak: 'voice', grenadeBounce: 'impact', shell: 'step', smokeHiss: 'voice',
+  stepSnow: 'step', stepGravel: 'step', stepRock: 'step', stepWood: 'step',
+  radioCall: 'voice', hurt: 'voice', reload: 'step',
+};
+const ALIAS = { shot: 'shotInsas', enemyShot: 'shotInsas', step: 'stepGravel' };
+const STEP_SOUND = { snow: 'stepSnow', gravel: 'stepGravel', rock: 'stepRock', road: 'stepRock', wood: 'stepWood' };
+const SPEED_OF_SOUND = 343;
+const MAX_VOICES = 36;
+const ECHO_LEVEL = 2.4;
+
 export class AudioSystem {
   constructor() {
     this.ctx = null;
@@ -19,9 +49,18 @@ export class AudioSystem {
     this._endingTimer = null;
     this._endingStep = 0;
     this.unlocked = false;
+    this.buses = null; // { master, sfx, music, voice } GainNodes, created with the context
+    this.volumes = { master: 1, sfx: 1, music: 1, voice: 1 };
     this.onChange = null;
-    this.samples = new Map(); // name -> AudioBuffer (optional CC0 files in assets/audio/)
+    this.samples = new Map(); // name -> interchangeable AudioBuffers (sound-bank.js and assets/audio/)
     this._samplesProbed = false;
+    this.isBlocked = null; // (pos) => true when a ridge is between the listener and pos
+    this.surfaceAt = null; // (x, z) => 'snow' | 'gravel' | 'rock' | 'road' | 'wood'
+    this._listener = { x: 0, y: 0, z: 0 };
+    this._voices = []; // End times of positioned sounds
+    this._out = null; // Set by play(): where the sound being started connects, and its delay
+    this._when = 0;
+    this._rate = 1;
   }
 
   unlock() {
@@ -33,6 +72,8 @@ export class AudioSystem {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       this.ctx = new AC();
+      this._createBuses();
+      this.samples = buildSounds(this.ctx);
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       this._startWindLoop();
       this._startMenuMusic();
@@ -43,18 +84,55 @@ export class AudioSystem {
     }
   }
 
+  _createBuses() {
+    const mk = (dest) => {
+      const g = this.ctx.createGain();
+      g.connect(dest);
+      return g;
+    };
+    const master = mk(this.ctx.destination);
+    // Effects run through a low-pass (closed briefly by nearby blasts) and a limiter
+    const trim = mk(master);
+    trim.gain.value = 0.5; // Undoes the compressor's built-in make-up gain
+    const limiter = this.ctx.createDynamicsCompressor();
+    limiter.threshold.value = -14;
+    limiter.knee.value = 12;
+    limiter.ratio.value = 4;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.18;
+    limiter.connect(trim);
+    this._muffle = this.ctx.createBiquadFilter();
+    this._muffle.type = 'lowpass';
+    this._muffle.frequency.value = 20000;
+    this._muffle.connect(limiter);
+    this.buses = { master, sfx: mk(this._muffle), music: mk(master), voice: mk(master) };
+
+    this._echo = this.ctx.createConvolver();
+    this._echo.buffer = buildMountainEcho(this.ctx);
+    const echoOut = mk(this.buses.sfx);
+    echoOut.gain.value = ECHO_LEVEL;
+    this._echo.connect(echoOut);
+    for (const [name, bus] of Object.entries(this.buses)) bus.gain.value = this.volumes[name] ** 2;
+  }
+
+  /* Slider positions 0..1; squared so loudness feels even across the slider. */
+  setVolumes({ master = 1, sfx = 1, music = 1, voice = 1 } = {}) {
+    this.volumes = { master, sfx, music, voice };
+    if (!this.buses) return;
+    for (const [name, bus] of Object.entries(this.buses)) {
+      bus.gain.setTargetAtTime(this.volumes[name] ** 2, this.ctx.currentTime, 0.03);
+    }
+  }
+
   async _probeSamples() {
     if (this._samplesProbed || !this.ctx) return;
     this._samplesProbed = true;
     // Load shipped layered .wav clips first (zero 404 console spam!); swap .wav files in assets/audio/ anytime.
     const manifest = {
-      shot: ['assets/audio/shot_insas.wav'],
-      enemyShot: ['assets/audio/shot_enemy.wav'],
       impactRock: ['assets/audio/impact_rock.wav'],
       impactWood: ['assets/audio/impact_wood.wav'],
       impactMetal: ['assets/audio/impact_metal.wav'],
       impactDirt: ['assets/audio/impact_dirt.wav'],
-      step: ['assets/audio/step_snow.wav'],
       explosion: ['assets/audio/explosion.wav'],
       grenadeBoom: ['assets/audio/explosion.wav'],
       reload: ['assets/audio/reload.wav'],
@@ -67,7 +145,7 @@ export class AudioSystem {
           const res = await fetch(url);
           const buf = await res.arrayBuffer();
           const decoded = await this.ctx.decodeAudioData(buf);
-          this.samples.set(key, decoded);
+          this.samples.set(key, [decoded]);
           break;
         } catch {
           /* Silently stay on procedural synth fallback */
@@ -80,12 +158,13 @@ export class AudioSystem {
     if (!this.ctx || !this.samples.has(name) || this.muted) return false;
     try {
       const src = this.ctx.createBufferSource();
-      src.buffer = this.samples.get(name);
-      src.playbackRate.value = 0.94 + Math.random() * 0.12;
+      const takes = this.samples.get(name);
+      src.buffer = takes[Math.floor(Math.random() * takes.length)];
+      src.playbackRate.value = (0.95 + Math.random() * 0.1) * this._rate;
       const g = this.ctx.createGain();
       g.gain.value = vol;
-      src.connect(g).connect(this.ctx.destination);
-      src.start();
+      src.connect(g).connect(this._out || this.buses.sfx);
+      src.start(this.ctx.currentTime + this._when);
       return true;
     } catch {
       return false;
@@ -115,7 +194,7 @@ export class AudioSystem {
     const gain = this.ctx.createGain();
     gain.gain.value = this.muted ? 0 : this.windTarget;
 
-    src.connect(filter).connect(gain).connect(this.ctx.destination);
+    src.connect(filter).connect(gain).connect(this.buses.sfx);
     src.start();
     this.windFilter = filter;
     this.windGain = gain;
@@ -130,7 +209,7 @@ export class AudioSystem {
     hFilter.Q.value = 7.5;
     const hGain = this.ctx.createGain();
     hGain.gain.value = 0;
-    hSrc.connect(hFilter).connect(hGain).connect(this.ctx.destination);
+    hSrc.connect(hFilter).connect(hGain).connect(this.buses.sfx);
     hSrc.start();
     this.howlFilter = hFilter;
     this.howlGain = hGain;
@@ -141,7 +220,7 @@ export class AudioSystem {
     const now = this.ctx.currentTime;
     const master = this.ctx.createGain();
     master.gain.value = 0;
-    master.connect(this.ctx.destination);
+    master.connect(this.buses.music);
     this.menuMusicGain = master;
 
     // Breathing lowpass filter for a warm, distant ridge drone
@@ -272,7 +351,7 @@ export class AudioSystem {
     const now = this.ctx.currentTime;
     const master = this.ctx.createGain();
     master.gain.value = 0;
-    master.connect(this.ctx.destination);
+    master.connect(this.buses.music);
     this.endingMusicGain = master;
 
     const droneFilter = this.ctx.createBiquadFilter();
@@ -512,13 +591,13 @@ export class AudioSystem {
     flt.frequency.value = freq;
     const g = this.ctx.createGain();
     g.gain.value = vol;
-    src.connect(flt).connect(g).connect(this.ctx.destination);
-    src.start();
+    src.connect(flt).connect(g).connect(this._out || this.buses.sfx);
+    src.start(this.ctx.currentTime + this._when);
   }
 
   _tone(f1, f2, dur, vol, type = 'sine', delay = 0) {
     if (this.muted || !this.ctx) return;
-    const t = this.ctx.currentTime + delay;
+    const t = this.ctx.currentTime + this._when + delay;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = type;
@@ -526,26 +605,117 @@ export class AudioSystem {
     osc.frequency.exponentialRampToValueAtTime(Math.max(20, f2), t + dur);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    osc.connect(g).connect(this.ctx.destination);
+    osc.connect(g).connect(this._out || this.buses.sfx);
     osc.start(t);
     osc.stop(t + dur);
   }
 
-  play(name) {
+  /* Call every frame; sounds are placed relative to the camera. */
+  setListener(camera) {
+    const m = camera.matrixWorld.elements;
+    this._listener.x = m[12];
+    this._listener.y = m[13];
+    this._listener.z = m[14];
+    if (!this.ctx) return;
+    const l = this.ctx.listener;
+    if (l.positionX) {
+      const set = (param, v) => { if (param.value !== v) param.value = v; };
+      set(l.positionX, m[12]); set(l.positionY, m[13]); set(l.positionZ, m[14]);
+      set(l.forwardX, -m[8]); set(l.forwardY, -m[9]); set(l.forwardZ, -m[10]);
+      set(l.upX, m[4]); set(l.upY, m[5]); set(l.upZ, m[6]);
+    } else { // Firefox
+      l.setPosition(m[12], m[13], m[14]);
+      l.setOrientation(-m[8], -m[9], -m[10], m[4], m[5], m[6]);
+    }
+  }
+
+  /* Builds the chain a sound plays through. Returns false if it would not be heard. */
+  _route(name, pos, vol) {
+    const range = RANGES[SOUND_RANGE[name]];
+    this._out = null;
+    this._when = 0;
+    if (!pos && vol === 1 && !range?.echo) return true;
+    const ac = this.ctx;
+    const now = ac.currentTime;
+    const { ref = 5, max = 80, echo = 0 } = range || {};
+    const input = ac.createGain();
+    let level = vol;
+    let distance = 0;
+    if (pos) {
+      const l = this._listener;
+      distance = Math.hypot(pos.x - l.x, pos.y - l.y, pos.z - l.z);
+      if (!(distance < max)) return false;
+      this._voices = this._voices.filter((end) => end > now);
+      if (this._voices.length >= MAX_VOICES && distance > ref) return false;
+      this._when = Math.min(0.5, distance / SPEED_OF_SOUND);
+      this._voices.push(now + this._when + 0.5);
+      level *= Math.min(1, (max - distance) / (max * 0.3)); // Fade out before the cut-off
+      const air = ac.createBiquadFilter();
+      air.type = 'lowpass';
+      air.frequency.value = Math.max(900, 20000 * Math.exp(-distance / 70));
+      if (distance > 6 && this.isBlocked?.(pos)) {
+        air.frequency.value = Math.max(450, air.frequency.value * 0.3);
+        level *= 0.65;
+      }
+      const panner = ac.createPanner();
+      panner.panningModel = 'equalpower';
+      panner.distanceModel = 'inverse';
+      panner.refDistance = ref;
+      panner.positionX.value = pos.x;
+      panner.positionY.value = pos.y;
+      panner.positionZ.value = pos.z;
+      input.connect(air).connect(panner).connect(this.buses.sfx);
+    } else {
+      input.connect(this.buses.sfx);
+    }
+    if (echo > 0) {
+      const send = ac.createGain();
+      send.gain.value = echo / (1 + distance / 120); // Echoes fade less with distance than the shot does
+      input.connect(send).connect(this._echo);
+    }
+    input.gain.value = level;
+    this._out = input;
+    return true;
+  }
+
+  /* A boot landing at (x, y, z). own: the player's, heard without direction. */
+  step(x, y, z, { vol = 1, own = false } = {}) {
+    const sound = STEP_SOUND[this.surfaceAt?.(x, z)] || 'stepGravel';
+    this.play(sound, own ? { vol } : { pos: { x, y, z }, vol });
+  }
+
+  /* A close blast (amount 0..1) dulls hearing for a moment and leaves a ring. */
+  concuss(amount) {
+    if (!this.ctx || this.muted || !(amount > 0)) return;
+    const a = Math.min(1, amount);
+    const now = this.ctx.currentTime;
+    const f = this._muffle.frequency;
+    f.cancelScheduledValues(now);
+    f.setValueAtTime(3200 - a * 2700, now);
+    f.exponentialRampToValueAtTime(20000, now + 0.9 + a * 2.4);
+    this._out = this.buses.master; // The ring is in his ears, so it is not muffled
+    this._tone(3900, 3700, 0.8 + a * 2, (0.008 + a * 0.025) * this.volumes.sfx ** 2);
+    this._out = null;
+  }
+
+  /* pos: { x, y, z } in the world; leave it out for the player's own and interface sounds. */
+  play(name, { pos = null, vol = 1, rate = 1 } = {}) {
     if (this.muted) return;
     this.unlock();
-    if (this._playSample(name)) return;
+    if (!this.ctx) return;
+    if (name === 'enemyShot' && !pos) vol *= 0.5; // Cutscenes
+    name = ALIAS[name] || name;
+    if (this._route(name, pos, vol)) {
+      this._rate = rate;
+      if (!this._playSample(name)) this._synth(name);
+    }
+    this._out = null;
+    this._when = 0;
+    this._rate = 1;
+  }
+
+  _synth(name) {
     switch (name) {
-      case 'shot':
-        // Crisp 5.56 rifle crack + punch + faint mountain tail
-        this._noise(0.16, 4200, 0.34, 3.2);
-        this._noise(0.32, 1200, 0.14, 2.0, 'bandpass');
-        this._tone(185, 44, 0.09, 0.22, 'triangle');
-        break;
-      case 'enemyShot':
-        this._noise(0.15, 2200, 0.16, 3.0);
-        this._tone(135, 50, 0.08, 0.09, 'triangle');
-        break;
       case 'bulletWhiz':
         // Supersonic snap past Arjun's head
         this._noise(0.075, 5200, 0.18, 2.8, 'highpass');
@@ -572,6 +742,14 @@ export class AudioSystem {
         break;
       case 'impactDirt':
         this._noise(0.11, 650, 0.12, 2.2);
+        break;
+      case 'impactSnow':
+        this._noise(0.12, 1500, 0.13, 2.4);
+        break;
+      case 'weaponSwap':
+        // Sling and stock, then a hand closing on the grip
+        this._noise(0.09, 1300, 0.09, 2.2, 'bandpass');
+        this._tone(420, 260, 0.04, 0.05, 'triangle', 0.09);
         break;
       case 'crateBreak':
         this._noise(0.26, 1600, 0.24, 1.8);
@@ -622,9 +800,6 @@ export class AudioSystem {
       case 'hurt':
         this._noise(0.22, 650, 0.24, 2.2);
         this._tone(120, 52, 0.18, 0.16, 'sine');
-        break;
-      case 'step':
-        this._noise(0.065, 780, 0.07, 2.5);
         break;
       case 'checkpoint':
         this._tone(523, 523, 0.14, 0.09, 'sine');

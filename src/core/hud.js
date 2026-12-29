@@ -1,5 +1,13 @@
 /* Shared HUD, Chapter Select, Pause, Subtitles, Suppression, AI World Tags,
    Cutscene Letterbox Bars, Death & Complete overlays. */
+/* Feature panels stacked away from each screen corner, in order. Only visible ones take up space. */
+const PANEL_STACKS = [
+  { anchor: 'hud-top-left', edge: 'top', panels: ['artillery-hud', 'stealth-hud', 'cold-hud', 'wave-hud'] },
+  { anchor: 'hud-bottom-left', edge: 'bottom', panels: ['altitude-hud', 'medic-hud', 'squad-orders-hud'] },
+  { anchor: 'hud-bottom-right', edge: 'bottom', panels: ['nvg-hud', 'arty-call-hud'] },
+];
+const PANEL_GAP = 6;
+
 export class HudSystem {
   constructor(root, callbacks = {}) {
     this.root = root;
@@ -9,6 +17,7 @@ export class HudSystem {
     this.subtitleTimer = 0;
     this.toastTimer = 0;
     this.introTimer = 0;
+    this._layoutTimer = 0;
     this.hitArcList = []; // { angleDeg, age, life }
 
     this._buildDom();
@@ -119,6 +128,7 @@ export class HudSystem {
               <button id="menu-diff-btn" class="pill-btn">Difficulty: Kargil Hard</button>
               <button id="menu-gfx-btn" class="pill-btn">Graphics: High</button>
               <button id="menu-mute-btn" class="pill-btn">Audio: On</button>
+              <button id="menu-settings-btn" class="pill-btn">Settings</button>
               <button id="menu-honour-btn" class="pill-btn">Roll of Honour (674)</button>
               <a class="pill-btn link-btn" href="scene.html">Visual Scene</a>
             </div>
@@ -132,6 +142,8 @@ export class HudSystem {
             <span><kbd>C</kbd> Crouch</span>
             <span><kbd>Z</kbd> Prone</span>
             <span><kbd>Space</kbd> Jump/Vault</span>
+            <span><kbd>RMB</kbd>+<kbd>Q</kbd>/<kbd>E</kbd> Lean</span>
+            <span><kbd>J</kbd> Swap Shoulder</span>
             <span><kbd>1-3</kbd> Guns</span>
             <span><kbd>G</kbd> Frag</span>
             <span><kbd>T</kbd> Smoke</span>
@@ -149,11 +161,12 @@ export class HudSystem {
             <button id="btn-resume" class="primary-btn">Resume</button>
             <button id="btn-restart-cp" class="ghost-btn">Restart Checkpoint</button>
             <button id="btn-restart-ch" class="ghost-btn">Restart Chapter</button>
+            <button id="btn-pause-settings" class="ghost-btn">Settings</button>
             <button id="btn-pause-menu" class="ghost-btn">Chapter Select</button>
           </div>
           <div class="pause-controls">
             <kbd>WASD</kbd> Move · <kbd>Shift</kbd> Sprint · <kbd>C</kbd> Crouch · <kbd>Space</kbd> Jump/Vault ·
-            <kbd>LMB</kbd> Fire · <kbd>RMB/V</kbd> Aim · <kbd>G</kbd> Grenade · <kbd>B</kbd> Binoculars · <kbd>R</kbd> Reload · <kbd>Q</kbd> Graphics
+            <kbd>LMB</kbd> Fire · <kbd>RMB/Tab</kbd> Aim · Aim + <kbd>Q</kbd>/<kbd>E</kbd> Lean · <kbd>J</kbd> Swap Shoulder · <kbd>G</kbd> Grenade · <kbd>B</kbd> Binoculars · <kbd>R</kbd> Reload · <kbd>Q</kbd> Graphics
           </div>
         </div>
       </div>
@@ -195,6 +208,7 @@ export class HudSystem {
       aiTagsLayer: q('ai-tags-layer'),
       featureHud: q('feature-hud'),
       cutsceneBars: q('cutscene-bars'),
+      skipHint: q('cs-skip-hint'),
       gameplayHud: q('gameplay-hud'),
       chapterTag: q('hud-chapter-tag'),
       objective: q('hud-objective'),
@@ -250,6 +264,8 @@ export class HudSystem {
     };
 
     q('menu-diff-btn').onclick = () => this.cb.onToggleDifficulty && this.cb.onToggleDifficulty();
+    q('menu-settings-btn').onclick = () => this.cb.onOpenSettings && this.cb.onOpenSettings();
+    q('btn-pause-settings').onclick = () => this.cb.onOpenSettings && this.cb.onOpenSettings();
     q('menu-honour-btn').onclick = () => this.cb.onOpenCredits && this.cb.onOpenCredits();
 
     q('btn-quality').onclick = () => this.cb.onCycleQuality && this.cb.onCycleQuality();
@@ -283,7 +299,8 @@ export class HudSystem {
     this.setSmokeConcealed(false);
   }
 
-  setCutsceneMode(active) {
+  setCutsceneMode(active, skipHint = null) {
+    if (skipHint) this.els.skipHint.innerHTML = skipHint;
     this.els.cutsceneBars.classList.toggle('hidden', !active);
     this.els.gameplayHud.classList.toggle('hidden', active);
     if (active) this.els.aiTagsLayer.innerHTML = '';
@@ -463,7 +480,27 @@ export class HudSystem {
     if (this.hitArcList.length > 4) this.hitArcList.shift();
   }
 
+  _layoutPanels() {
+    if (this.els.gameplayHud.classList.contains('hidden')) return;
+    for (const { anchor, edge, panels } of PANEL_STACKS) {
+      const box = this.root.querySelector(`#${anchor}`).getBoundingClientRect();
+      if (!box.height) continue;
+      let offset = (edge === 'top' ? box.bottom : window.innerHeight - box.top) + PANEL_GAP;
+      for (const id of panels) {
+        const el = this.els.featureHud.querySelector(`#${id}`);
+        if (!el || !el.offsetHeight) continue;
+        el.style[edge] = `${Math.round(offset)}px`;
+        offset += el.offsetHeight + PANEL_GAP;
+      }
+    }
+  }
+
   update(dt, player, fps, pointerLocked) {
+    this._layoutTimer -= dt;
+    if (this._layoutTimer <= 0) {
+      this._layoutTimer = 0.2;
+      this._layoutPanels();
+    }
     const pct = Math.max(0, Math.min(100, (player.health / player.maxHealth) * 100));
     this.els.hpFill.style.width = `${pct}%`;
     this.els.hpFill.style.background = pct > 50 ? '#7fc97f' : pct > 25 ? '#e6a84c' : '#e2563a';
@@ -518,6 +555,7 @@ export class HudSystem {
     this.els.badgeSupp.classList.toggle('hidden', player.suppression < 0.35);
     this.els.fps.textContent = `${fps} FPS`;
 
+    this.els.crosshair.style.scale = String(1 + player.bloom * 0.7); // Opens up in long bursts
     this.els.crosshair.classList.toggle('aiming', player.aiming);
     this.els.crosshair.classList.toggle('moving', player.sprinting);
     this.els.hitMarker.style.opacity = String(player.hitMarker);

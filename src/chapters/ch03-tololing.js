@@ -106,7 +106,7 @@ function addBrazier(world, x, y, z) {
       map: KargilGraphics.starFlareTexture(),
       color: 0xff9a38,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.35,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
@@ -167,6 +167,8 @@ const CH3_MAP_SVG = `
   <text x="25" y="368" font-family="monospace" font-size="9.5" fill="#88a2c2">NH-1D DRAS HIGHWAY (BELOW)</text>
 `;
 
+const BOUNDS = { minX: -36, maxX: 36, minZ: -74, maxZ: 120 }; // Where the player can go
+
 export default {
   id: 'ch03-tololing',
   label: 'CH 3',
@@ -181,6 +183,10 @@ export default {
   historicalNote:
     'Historical Context: After costly daylight failures, Indian infantry assaulted the towering Tololing ridge overlooking NH-1D under cover of darkness in mid-June 1999, clearing fortified bunkers rock by rock. Its recapture reopened the Dras highway and marked the turning point of Operation Vijay. The squad shown here is fictional.',
 
+  surfaceAt(x, z) {
+    return this._screeZones.some((s) => Math.hypot(x - s.x, z - s.z) < s.r) ? 'gravel' : null;
+  },
+
   init(ctx) {
     const { world, player, combat, squad, compass, physics, checkpoints, hud, atmosphere, quality, cutscene, featureHud, input, audio } = ctx;
 
@@ -190,6 +196,7 @@ export default {
       erosionSteps: quality === 'low' ? 6 : 12,
       heightFn: createTololingHeightFn(),
       usePbr: quality !== 'low',
+      crags: { ...BOUNDS },
     });
     world.add(land);
     const H = land.userData.heightAt;
@@ -205,6 +212,7 @@ export default {
     // Moonlit silhouettes, scree rocks & distant twinkling NH-1D lights far down the south cliff!
     world.add(KargilGraphics.horizonPeaks(340, 165));
     world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 120 : 320, 180, (x, z) => Math.abs(x - trailX(z)) < 5.5));
+    world.add(KargilGraphics.crags(H, { inner: BOUNDS, area: 280, n: quality === 'low' ? 14 : 44, mat: KargilGraphics.rockMaterial(19.0, quality !== 'low') }));
     const drasLights = new THREE.Group();
     for (let i = -8; i <= 8; i++) {
       const sp = new THREE.Sprite(
@@ -237,21 +245,20 @@ export default {
     ].forEach((b) => {
       const bm = placeOnTerrain(KargilGraphics.boulder(b.r, KargilGraphics.rockMaterial(19.0, quality !== 'low')), H, b.x, b.z, b.z * 0.2, b.r * 0.25);
       world.add(bm);
-      obstacles.push({ x: b.x, z: b.z, r: b.r * 0.85, h: b.r * 1.15, y: H(b.x, b.z), blocksLOS: true, material: 'rock' });
+      obstacles.push({ x: b.x, z: b.z, r: b.r * 0.85, h: b.r * 1.15, y: H(b.x, b.z), blocksLOS: true, material: 'rock', mesh: bm });
     });
 
-    // Crunchy loose gravel noise zones along switchbacks (marked visually with flat scree rings)
+    // Crunchy loose gravel noise zones along switchbacks (shown as dense rubble)
     const screeZones = [
       { x: trailX(74), z: 74, r: 6.5 },
       { x: trailX(42), z: 42, r: 6.2 },
     ];
+    this._screeZones = screeZones;
     screeZones.forEach((sc) => {
-      const pad = new THREE.Mesh(
-        new THREE.CircleGeometry(sc.r, 18).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({ color: 0x5c626b, transparent: true, opacity: 0.22, depthWrite: false })
-      );
-      pad.position.set(sc.x, H(sc.x, sc.z) + 0.08, sc.z);
-      world.add(pad);
+      const local = (x, z) => H(x + sc.x, z + sc.z);
+      const rubble = KargilGraphics.screeRocks(local, quality === 'low' ? 60 : 150, sc.r * 2, (x, z) => Math.hypot(x, z) > sc.r);
+      rubble.position.set(sc.x, 0, sc.z);
+      world.add(rubble);
     });
 
     // 3 Sealed Fortified Bunkers (West Searchlight, East Gunner, Summit Command)
@@ -282,8 +289,8 @@ export default {
     ].map((c) => {
       const mesh = placeOnTerrain(createAsset('crate'), H, c.pos.x, c.pos.z, 0.2);
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.8, 1.08, 22).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({ color: 0x7fd89f, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false })
+        KargilGraphics.markerGeometry(1.1).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(), color: 0x7fd89f, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })
       );
       ring.position.set(c.pos.x, c.pos.y + 0.14, c.pos.z);
       world.add(mesh, ring);
@@ -310,10 +317,12 @@ export default {
     this._imran = imran;
 
     // Limited Night-Raid Loadout (rewards silent takedowns & scavenging!)
+    if (quality !== 'low') world.add(KargilGraphics.snowDrifts(H, obstacles, { minY: 14, bounds: BOUNDS }));
+
     player.configureWorld({
       heightAt: H,
       obstacles,
-      bounds: { minX: -36, maxX: 36, minZ: -74, maxZ: 120 },
+      bounds: BOUNDS,
       maxHealth: 100,
       magSize: 20,
       reserve: 20, // Tight ammo!
@@ -601,7 +610,7 @@ export default {
           onUpdate: (_t, lt) => {
             if (atmosphere.sunLight) {
               atmosphere.sunLight.color.copy(startSun).lerp(dawnCol, Math.min(1, lt / 3.8));
-              atmosphere.sunLight.intensity = 1.2 + Math.min(1, lt / 3.8) * 1.4;
+              atmosphere.sunLight.intensity = 1.7 + Math.min(1, lt / 3.8) * 0.9;
             }
           },
         },

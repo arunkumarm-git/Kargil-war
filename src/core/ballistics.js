@@ -5,15 +5,37 @@
 import { THREE } from './three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { ObstacleGrid } from './culling.js';
+import { hitCover, hitSoldier } from './hitbox.js';
 
 const MAX_TRACERS = 64;
-const MAX_SMOKE = 96;
-const MAX_SPARK = 48;
+const MAX_SMOKE = 320;
+const MAX_SPARK = 160;
+
+/* How a particle moves: growth over its life, gravity (negative rises), and air drag. */
+const STYLE = {
+  dust: { grow: 2.4, gravity: 2.5, drag: 1.5 },
+  spark: { grow: -0.5, gravity: 14, drag: 0 },
+  chip: { grow: 0, gravity: 16, drag: 0 },
+  fire: { grow: 1.5, gravity: -3, drag: 4 },
+  smoke: { grow: 2.4, gravity: -1.4, drag: 2.2 },
+};
+const toLinear = (v) => Math.pow(v / 255, 2.2);
 
 const SHARED_TRACER_GEO = new THREE.CylinderGeometry(0.022, 0.008, 1.0, 5);
 SHARED_TRACER_GEO.rotateX(Math.PI / 2);
 
 const QUAD_GEO = new THREE.PlaneGeometry(1, 1);
+
+const UP = new THREE.Vector3(0, 1, 0);
+const ZONE_DAMAGE = { head: 2.5, torso: 1, limb: 0.65 };
+const IMPACTS = {
+  rock: { color: 0xa69d92, chip: 0x5d574f, dust: 4, chips: 4, sparks: 2, sfx: 'impactRock' },
+  dirt: { color: 0x998060, chip: 0x4d3f2f, dust: 5, chips: 5, sparks: 0, sfx: 'impactDirt' },
+  snow: { color: 0xe3eaf2, chip: 0xd5dde8, dust: 6, chips: 5, sparks: 0, sfx: 'impactSnow' },
+  wood: { color: 0x8a673c, chip: 0x7a5a34, dust: 3, chips: 6, sparks: 0, sfx: 'impactWood' },
+  metal: { color: 0x8d8d8a, chip: 0x3b3d3f, dust: 1, chips: 1, sparks: 8, sfx: 'impactMetal' },
+  flesh: { color: 0x7a2018, chip: 0x5a120d, dust: 3, chips: 3, sparks: 0, sfx: null },
+};
 
 function makeParticlePoolMaterial(tex, additive = false) {
   const mat = new THREE.ShaderMaterial({
@@ -47,6 +69,8 @@ function makeParticlePoolMaterial(tex, additive = false) {
       void main() {
         vec4 t = texture2D(uMap, vUv);
         gl_FragColor = vec4(t.rgb * vCol.rgb, t.a * vCol.a);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -58,6 +82,7 @@ class BillboardPool {
   constructor(worldGroup, maxCount, tex, additive = false) {
     this.worldGroup = worldGroup;
     this.maxCount = maxCount;
+    this.glow = additive ? 2.2 : 1;
     this.geo = QUAD_GEO.clone();
     this.data = new Float32Array(maxCount * 4);
     this.col = new Float32Array(maxCount * 4);
@@ -78,7 +103,7 @@ class BillboardPool {
       baseScale: 0.5,
       age: 0,
       life: 0.5,
-      isSpark: additive,
+      style: STYLE.dust,
     }));
     this.cursor = 0;
     this.activeCount = 0;
@@ -89,7 +114,7 @@ class BillboardPool {
     if (!this.mesh.parent) this.worldGroup.add(this.mesh);
   }
 
-  spawn(x, y, z, vx, vy, vz, colorHex, baseAlpha, baseScale, life, isSpark) {
+  spawn(x, y, z, vx, vy, vz, colorHex, baseAlpha, baseScale, life, style) {
     this._ensureAttached();
     const idx = this.cursor;
     this.cursor = (this.cursor + 1) % this.maxCount;
@@ -98,14 +123,14 @@ class BillboardPool {
     it.active = true;
     it.x = x; it.y = y; it.z = z;
     it.vx = vx; it.vy = vy; it.vz = vz;
-    it.r = ((colorHex >> 16) & 255) / 255;
-    it.g = ((colorHex >> 8) & 255) / 255;
-    it.b = (colorHex & 255) / 255;
+    it.r = toLinear((colorHex >> 16) & 255) * this.glow;
+    it.g = toLinear((colorHex >> 8) & 255) * this.glow;
+    it.b = toLinear(colorHex & 255) * this.glow;
     it.baseAlpha = baseAlpha;
     it.baseScale = baseScale;
     it.age = 0;
     it.life = life;
-    it.isSpark = isSpark;
+    it.style = style;
   }
 
   update(dt) {
@@ -123,7 +148,12 @@ class BillboardPool {
         this.col[i * 4 + 3] = 0;
         continue;
       }
-      it.vy -= (it.isSpark ? 14 : 2.5) * dt;
+      const { grow, gravity, drag } = it.style;
+      if (drag > 0) {
+        const k = Math.exp(-drag * dt);
+        it.vx *= k; it.vy *= k; it.vz *= k;
+      }
+      it.vy -= gravity * dt;
       it.x += it.vx * dt;
       it.y += it.vy * dt;
       it.z += it.vz * dt;
@@ -132,7 +162,7 @@ class BillboardPool {
       this.data[d4] = it.x;
       this.data[d4 + 1] = it.y;
       this.data[d4 + 2] = it.z;
-      this.data[d4 + 3] = it.baseScale * (it.isSpark ? 1 - u * 0.5 : 1 + u * 2.4);
+      this.data[d4 + 3] = it.baseScale * (1 + u * grow);
       this.col[d4] = it.r;
       this.col[d4 + 1] = it.g;
       this.col[d4 + 2] = it.b;
@@ -165,6 +195,7 @@ export class BallisticsSystem {
     this.obstacles = [];
     this.grid = new ObstacleGrid(16);
     this.windX = 0;
+    this.surfaceAt = null; // (x, z) => ground material, set per chapter
 
     // 1-draw-call InstancedMesh pool for ALL active tracers!
     this._tracerMat = new THREE.MeshBasicMaterial({
@@ -184,7 +215,7 @@ export class BallisticsSystem {
 
     // 2-draw-call pooled billboard impact particles (smoke + sparks)
     this._smokePool = new BillboardPool(worldGroup, MAX_SMOKE, KargilGraphics.softSmokeTexture(), false);
-    this._sparkPool = new BillboardPool(worldGroup, MAX_SPARK, KargilGraphics.starFlareTexture(), true);
+    this._sparkPool = new BillboardPool(worldGroup, MAX_SPARK, KargilGraphics.softSmokeTexture(), true);
 
     // Zero-GC scratch vectors
     this._prev = new THREE.Vector3();
@@ -192,11 +223,10 @@ export class BallisticsSystem {
     this._mid = new THREE.Vector3();
     this._pCenter = new THREE.Vector3();
     this._cCenter = new THREE.Vector3();
-    this._headPos = new THREE.Vector3();
-    this._torsoPos = new THREE.Vector3();
-    this._legPos = new THREE.Vector3();
-    this._shotDir = new THREE.Vector3();
     this._velDir = new THREE.Vector3();
+    this._hit = new THREE.Vector3();
+    this._normal = new THREE.Vector3();
+    this._faceNormal = new THREE.Vector3();
     this._projPool = [];
   }
 
@@ -258,33 +288,72 @@ export class BallisticsSystem {
     pr.suppressedPlayer = false;
     pr.suppressedEnemies.clear();
     this.projectiles.push(pr);
+
+    // Powder smoke drifting off the muzzle
+    const v = visualOrigin;
+    this._smokePool.spawn(v.x, v.y, v.z, direction.x * 1.6, 0.25, direction.z * 1.6, 0xb9b6ae, 0.2, 0.16, 0.5 + Math.random() * 0.3, STYLE.smoke);
   }
 
-  spawnImpact(pos, surface = 'rock') {
-    const conf = {
-      rock: { col: 0xa69d92, spark: 0xffd27a, n: 4, sfx: 'impactRock' },
-      dirt: { col: 0x998060, spark: null, n: 5, sfx: 'impactDirt' },
-      wood: { col: 0x8a673c, spark: null, n: 4, sfx: 'impactWood' },
-      metal: { col: 0xffcc66, spark: 0xfff3ba, n: 5, sfx: 'impactMetal' },
-      flesh: { col: 0xba4530, spark: null, n: 3, sfx: null },
-    }[surface] || { col: 0x999084, spark: null, n: 3, sfx: null };
-
-    if (conf.sfx) this.audio.play(conf.sfx);
-    for (let i = 0; i < conf.n; i++) {
-      const isSpark = !!conf.spark && i < 2;
-      const pool = isSpark ? this._sparkPool : this._smokePool;
-      pool.spawn(
-        pos.x, pos.y, pos.z,
-        (Math.random() - 0.5) * (isSpark ? 7.5 : 3.2),
-        (isSpark ? 2.5 : 1.4) + Math.random() * 2.8,
-        (Math.random() - 0.5) * (isSpark ? 7.5 : 3.2),
-        isSpark ? conf.spark : conf.col,
-        isSpark ? 0.95 : 0.72,
-        isSpark ? 0.45 : 0.65,
-        isSpark ? 0.16 : 0.42 + Math.random() * 0.28,
-        isSpark
-      );
+  /* normal: the way the surface faces; dust and chips fly off along it. */
+  spawnImpact(pos, surface = 'rock', normal = UP) {
+    const conf = IMPACTS[surface] || IMPACTS.dirt;
+    if (conf.sfx) this.audio.play(conf.sfx, { pos });
+    const kick = (speed, spread, axis) => normal[axis] * speed * (0.5 + Math.random()) + (Math.random() - 0.5) * spread;
+    const { x, y, z } = pos;
+    for (let i = 0; i < conf.dust; i++) {
+      this._smokePool.spawn(x, y, z, kick(3.2, 1.8, 'x'), kick(3.2, 1.8, 'y') + 0.4, kick(3.2, 1.8, 'z'),
+        conf.color, 0.6, 0.22 + Math.random() * 0.2, 0.45 + Math.random() * 0.45, STYLE.dust);
     }
+    for (let i = 0; i < conf.chips; i++) {
+      this._smokePool.spawn(x, y, z, kick(4.5, 4, 'x'), kick(4.5, 4, 'y') + 1.5, kick(4.5, 4, 'z'),
+        conf.chip, 1, 0.05 + Math.random() * 0.06, 0.5 + Math.random() * 0.3, STYLE.chip);
+    }
+    for (let i = 0; i < conf.sparks; i++) {
+      this._sparkPool.spawn(x, y, z, kick(6, 6, 'x'), kick(6, 6, 'y') + 1, kick(6, 6, 'z'),
+        0xffc46a, 0.95, 0.1 + Math.random() * 0.12, 0.12 + Math.random() * 0.2, STYLE.spark);
+    }
+  }
+
+  /* Explosion: fireball, rolling smoke, a skirt of dust, thrown earth and embers. */
+  blast(x, y, z, size = 1) {
+    const dust = IMPACTS[this._groundSurface(x, z)];
+    const spray = (pool, n, out, up, color, alpha, scale, life, style) => {
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const speed = out * (0.4 + Math.random() * 0.6) * size;
+        pool.spawn(x, y + 0.3, z, Math.cos(a) * speed, up[0] + Math.random() * (up[1] - up[0]), Math.sin(a) * speed,
+          Array.isArray(color) ? color[i % color.length] : color, alpha, scale * (0.7 + Math.random() * 0.6) * size, life * (0.7 + Math.random() * 0.6), style);
+      }
+    };
+    spray(this._sparkPool, 9, 6, [2, 9], [0xff7a26, 0xffb347, 0xff5a18], 0.85, 1.5, 0.45, STYLE.fire);
+    spray(this._sparkPool, 14, 11, [5, 15], 0xffb45a, 1, 0.16, 0.7, STYLE.spark);
+    spray(this._smokePool, 9, 4, [3, 9], [0x34312e, 0x4a4641], 0.75, 1.5, 2.6, STYLE.smoke);
+    spray(this._smokePool, 8, 13, [0.6, 2], dust.color, 0.5, 1.2, 1.4, STYLE.dust);
+    spray(this._smokePool, 16, 6, [6, 14], dust.chip, 1, 0.17, 1.4, STYLE.chip);
+  }
+
+  _groundSurface(x, z) {
+    const s = this.surfaceAt?.(x, z) || 'dirt';
+    return s === 'gravel' ? 'dirt' : s === 'road' ? 'rock' : s;
+  }
+
+  _groundNormal(x, z) {
+    const e = 0.4;
+    return this._normal.set(this.heightAt(x - e, z) - this.heightAt(x + e, z), 2 * e, this.heightAt(x, z - e) - this.heightAt(x, z + e)).normalize();
+  }
+
+  /* How far along a-b (0..1) it goes into the ground, or Infinity. Looks every 0.8 m, so a
+     fast round cannot skip through a crest. */
+  _hitGround(a, b) {
+    const n = Math.max(1, Math.ceil(a.distanceTo(b) / 0.8));
+    let last = Math.max(0, a.y - this.heightAt(a.x, a.z));
+    for (let k = 1; k <= n; k++) {
+      this._seg.lerpVectors(a, b, k / n);
+      const gap = this._seg.y - this.heightAt(this._seg.x, this._seg.z);
+      if (gap <= 0) return (k - 1 + last / Math.max(0.001, last - gap)) / n;
+      last = gap;
+    }
+    return Infinity;
   }
 
   _distToSegmentSq(p, a, b) {
@@ -316,171 +385,100 @@ export class BallisticsSystem {
 
       let dead = pr.dist >= pr.maxDist;
 
-      const gy = this.heightAt(pr.pos.x, pr.pos.z);
-      if (!dead && pr.pos.y <= gy) {
-        pr.pos.y = gy + 0.04;
-        this.spawnImpact(pr.pos, gy > 10 ? 'rock' : 'dirt');
-        dead = true;
-      }
+      // Shorten this frame's path to the first solid thing on it; only soldiers in front of
+      // that can be hit
+      let stop = null; // 'ground', 'cover' or 'crate'
+      let cover = null;
+      let crate = null;
+      if (!dead) {
+        const ground = this._hitGround(this._prev, pr.pos);
+        if (ground <= 1) {
+          stop = 'ground';
+          pr.pos.lerpVectors(this._prev, pr.pos, ground);
+          pr.pos.y = this.heightAt(pr.pos.x, pr.pos.z) + 0.04;
+          this._groundNormal(pr.pos.x, pr.pos.z);
+        }
 
-      if (!dead && this.physics?.crates?.length) {
-        const crates = this.physics.crates;
-        for (let k = 0; k < crates.length; k++) {
-          const cr = crates[k];
+        let first = Infinity;
+        for (const o of this.grid.querySegment(this._prev.x, this._prev.z, pr.pos.x, pr.pos.z)) {
+          if (!o.blocksLOS) continue;
+          const t = hitCover(o, this._prev, pr.pos, this._faceNormal);
+          if (t >= first) continue;
+          first = t;
+          cover = o;
+          this._normal.copy(this._faceNormal);
+        }
+        if (cover) {
+          stop = 'cover';
+          pr.pos.lerpVectors(this._prev, pr.pos, first);
+        }
+
+        for (const cr of this.physics?.crates || []) {
           if (!cr.alive) continue;
           this._cCenter.set(cr.x, cr.y + 0.34, cr.z);
-          if (this._distToSegmentSq(this._cCenter, this._prev, pr.pos) < 0.3136) {
-            this._velDir.copy(pr.vel).normalize();
-            this.physics.damageCrate(cr, pr.damage, pr.pos, this._velDir);
-            this.spawnImpact(pr.pos, 'wood');
-            dead = true;
-            break;
-          }
+          if (this._distToSegmentSq(this._cCenter, this._prev, pr.pos) >= 0.3136) continue;
+          stop = 'crate';
+          crate = cr;
+          break;
         }
       }
 
-      // O(1) spatial-hash obstacle query along segment!
-      let bestObs = null;
-      let bestObsDist = Infinity;
-      if (!dead) {
-        const segX = pr.pos.x - this._prev.x;
-        const segY = pr.pos.y - this._prev.y;
-        const segZ = pr.pos.z - this._prev.z;
-        const segLenSq = segX * segX + segY * segY + segZ * segZ;
-        const nearObs = this.grid.querySegment(this._prev.x, this._prev.z, pr.pos.x, pr.pos.z);
-        for (let j = 0; j < nearObs.length; j++) {
-          const o = nearObs[j];
-          if (!o.blocksLOS) continue;
-
-          if (o.isRoof) {
-            const minX = o.x - o.halfW, maxX = o.x + o.halfW;
-            const minZ = o.z - o.halfD, maxZ = o.z + o.halfD;
-            const minY = o.yMin, maxY = o.yMax;
-            let t0 = 0, t1 = 1;
-            let miss = false;
-            const checkAxis = (p0, dp, lo, hi) => {
-              if (Math.abs(dp) < 1e-6) return p0 >= lo && p0 <= hi;
-              let ta = (lo - p0) / dp;
-              let tb = (hi - p0) / dp;
-              if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
-              t0 = Math.max(t0, ta);
-              t1 = Math.min(t1, tb);
-              return t0 <= t1;
-            };
-            if (!checkAxis(this._prev.x, segX, minX, maxX) || !checkAxis(this._prev.y, segY, minY, maxY) || !checkAxis(this._prev.z, segZ, minZ, maxZ)) {
-              miss = true;
-            }
-            if (!miss && t0 <= 1) {
-              const hitDist = Math.sqrt(segLenSq) * t0;
-              if (hitDist < bestObsDist) {
-                bestObs = o;
-                bestObsDist = hitDist;
-              }
-            }
-            continue;
-          }
-
-          const base = o.y ?? this.heightAt(o.x, o.z);
-          const h = o.h || 1.6;
-          if (pr.pos.y > base + h + 0.15 && this._prev.y > base + h + 0.15) continue;
-          if (pr.pos.y < base - 0.1 && this._prev.y < base - 0.1) continue;
-
-          const xzLenSq = segX * segX + segZ * segZ;
-          const tXZ = xzLenSq > 1e-6
-            ? Math.max(0, Math.min(1, ((o.x - this._prev.x) * segX + (o.z - this._prev.z) * segZ) / xzLenSq))
-            : 0;
-          const cx = this._prev.x + segX * tXZ;
-          const cy = this._prev.y + segY * tXZ;
-          const cz = this._prev.z + segZ * tXZ;
-          if (cy >= base - 0.1 && cy <= base + h + 0.15) {
-            const dx = cx - o.x;
-            const dz = cz - o.z;
-            if (dx * dx + dz * dz <= o.r * o.r) {
-              const hitDist = Math.max(0, Math.hypot(cx - this._prev.x, cz - this._prev.z) - o.r * 0.5);
-              if (hitDist < bestObsDist) {
-                bestObs = o;
-                bestObsDist = hitDist;
-              }
-            }
-          }
-        }
-      }
-
+      this._velDir.copy(pr.vel).normalize();
       if (!dead && pr.owner === 'player') {
-        this._shotDir.copy(pr.vel).normalize();
-        let bestEnemyHit = null;
-        let bestEnemyDist = Infinity;
-        for (let ei = 0; ei < enemies.length; ei++) {
-          const e = enemies[ei];
+        let struck = null;
+        let first = Infinity;
+        let zone = null;
+        for (const e of enemies) {
           if (!e.alive) continue;
-          const ex = e.mesh.position.x;
-          const ey = e.mesh.position.y;
-          const ez = e.mesh.position.z;
-          const crouchOffset = e.crouchFactor ? e.crouchFactor * 0.35 : 0;
-
-          this._headPos.set(ex, ey + 1.66 - crouchOffset, ez);
-          this._torsoPos.set(ex, ey + 1.12 - crouchOffset * 0.6, ez);
-          this._legPos.set(ex, ey + 0.45, ez);
-
-          let zone = null;
-          let mult = 1;
-          if (this._distToSegmentSq(this._headPos, this._prev, pr.pos) < 0.1024) {
-            zone = 'head'; mult = 2.5;
-          } else if (this._distToSegmentSq(this._torsoPos, this._prev, pr.pos) < 0.2704) {
-            zone = 'torso'; mult = 1.0;
-          } else if (this._distToSegmentSq(this._legPos, this._prev, pr.pos) < 0.1764) {
-            zone = 'limb'; mult = 0.65;
-          }
-
-          if (zone) {
-            const dEnemy = Math.hypot(ex - this._prev.x, ez - this._prev.z);
-            if (dEnemy < bestEnemyDist) {
-              bestEnemyHit = { e, zone, mult };
-              bestEnemyDist = dEnemy;
+          const hit = hitSoldier(e.mesh, this._prev, pr.pos, e.crouchFactor || 0);
+          if (hit) {
+            if (hit.t < first) {
+              struck = e;
+              first = hit.t;
+              zone = hit.zone;
             }
-          } else if (
-            !pr.suppressedEnemies.has(e.id) &&
-            this._distToSegmentSq(this._torsoPos, this._prev, pr.pos) < 6.76
-          ) {
-            pr.suppressedEnemies.add(e.id);
-            if (onNearEnemyMiss) onNearEnemyMiss(e);
+          } else if (!pr.suppressedEnemies.has(e.id)) {
+            this._cCenter.copy(e.mesh.position).y += 1;
+            if (this._distToSegmentSq(this._cCenter, this._prev, pr.pos) < 6.76) {
+              pr.suppressedEnemies.add(e.id);
+              if (onNearEnemyMiss) onNearEnemyMiss(e);
+            }
           }
         }
-
-        if (bestEnemyHit && bestEnemyDist <= bestObsDist + 0.15) {
+        if (struck) {
           let rangeMult = 1.0;
           if (pr.dist > pr.effectiveRange) {
             const over = (pr.dist - pr.effectiveRange) / Math.max(1, pr.maxDist - pr.effectiveRange);
             rangeMult = Math.max(0.32, 1.0 - over * 0.68);
           }
-          this.spawnImpact(pr.pos, 'flesh');
-          if (onEnemyHit) onEnemyHit(bestEnemyHit.e, pr.damage * bestEnemyHit.mult * rangeMult, bestEnemyHit.zone, pr.pos, this._shotDir);
-          dead = true;
-        } else if (bestObs) {
-          this.spawnImpact(pr.pos, bestObs.material || (bestObs.r > 1.4 ? 'rock' : 'dirt'));
+          const point = new THREE.Vector3().lerpVectors(this._prev, pr.pos, first).addScaledVector(this._velDir, -0.12);
+          this._normal.copy(this._velDir).negate();
+          this.spawnImpact(point, 'flesh', this._normal);
+          if (onEnemyHit) onEnemyHit(struck, pr.damage * ZONE_DAMAGE[zone] * rangeMult, zone, point, this._velDir);
           dead = true;
         }
       } else if (!dead && pr.owner === 'enemy' && !player.dead) {
-        const hitRadius = player.prone ? 0.28 : player.crouching ? 0.42 : 0.54;
-        const dPlayer = Math.hypot(pCenter.x - this._prev.x, pCenter.z - this._prev.z);
-        if (bestObs && bestObsDist < dPlayer - 0.15) {
-          this.spawnImpact(pr.pos, bestObs.material || (bestObs.r > 1.4 ? 'rock' : 'dirt'));
+        const hit = hitSoldier(player.mesh, this._prev, pr.pos, player.crouching ? 1 : 0);
+        if (hit) {
+          this._hit.lerpVectors(this._prev, pr.pos, hit.t);
+          this._normal.copy(this._velDir).negate();
+          this.spawnImpact(this._hit, 'flesh', this._normal);
+          if (onPlayerHit) onPlayerHit(pr.damage, this._velDir, pr.originPos);
           dead = true;
-        } else {
-          const dSq = this._distToSegmentSq(pCenter, this._prev, pr.pos);
-          if (dSq < hitRadius * hitRadius) {
-            this.spawnImpact(pr.pos, 'flesh');
-            this._velDir.copy(pr.vel).normalize();
-            if (onPlayerHit) onPlayerHit(pr.damage, this._velDir, pr.originPos);
-            dead = true;
-          } else if (!pr.suppressedPlayer && dSq < 5.29) {
-            pr.suppressedPlayer = true;
-            this.audio.play('bulletWhiz');
-            if (onNearPlayerMiss) onNearPlayerMiss();
-          }
+        } else if (!pr.suppressedPlayer && this._distToSegmentSq(pCenter, this._prev, pr.pos) < 5.29) {
+          pr.suppressedPlayer = true;
+          this.audio.play('bulletWhiz', { pos: pr.pos });
+          if (onNearPlayerMiss) onNearPlayerMiss();
         }
-      } else if (!dead && bestObs) {
-        this.spawnImpact(pr.pos, bestObs.material || (bestObs.r > 1.4 ? 'rock' : 'dirt'));
+      }
+
+      if (!dead && stop) {
+        if (stop === 'crate') {
+          this.physics.damageCrate(crate, pr.damage, pr.pos, this._velDir);
+          this.spawnImpact(pr.pos, 'wood');
+        } else {
+          this.spawnImpact(pr.pos, stop === 'cover' ? cover.material || 'rock' : this._groundSurface(pr.pos.x, pr.pos.z), this._normal);
+        }
         dead = true;
       }
 
@@ -513,6 +511,10 @@ export class BallisticsSystem {
       if (this._tracerMesh.instanceColor) this._tracerMesh.instanceColor.needsUpdate = true;
     }
 
+    this.updateParticles(dt);
+  }
+
+  updateParticles(dt) {
     this._smokePool.update(dt);
     this._sparkPool.update(dt);
   }

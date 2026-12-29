@@ -1,5 +1,5 @@
 /* Core Three.js engine tuned for crisp quality on laptop integrated GPUs.
-   - HalfFloat HDR EffectComposer + half-res UnrealBloomPass + IGN-dithered god rays + FXAA
+   - HalfFloat HDR EffectComposer + half-res UnrealBloomPass + quarter-res sun rays + FXAA
    - Preset-driven color grading & anti-banding dither
    - Initializes max anisotropy and KTX2 GPU-compressed texture support */
 import { THREE } from './three-global.js';
@@ -10,6 +10,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { KargilGraphics } from '../kargil-graphics.js';
+import { SunRaysPass } from './sun-rays-pass.js';
 import { AtmosphereSystem } from './atmosphere.js';
 import { disposeObject } from './model-loader.js';
 
@@ -50,7 +51,7 @@ export class GameEngine {
     this.atmosphere = new AtmosphereSystem(this.renderer, this.scene);
 
     // Laptop-iGPU-optimized HDR post-processing pipeline:
-    // HalfFloat RT (preserves HDR > 1.0 for bloom/rays) + half-res Bloom + dithered 16-tap rays + FXAA
+    // HalfFloat RT (preserves HDR > 1.0 for bloom/rays) + half-res Bloom + quarter-res rays + FXAA
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
     this._composerRT = new THREE.WebGLRenderTarget(w, h, {
@@ -72,10 +73,13 @@ export class GameEngine {
     );
     this.composer.addPass(this.bloomPass);
 
+    this.raysPass = new SunRaysPass();
+    this.composer.addPass(this.raysPass);
+
     this.gradePass = new ShaderPass({
       uniforms: {
         tDiffuse: { value: null },
-        sunUv: { value: new THREE.Vector2(0.5, 0.5) },
+        tRays: { value: null },
         rays: { value: 0 },
         uSunRayColor: { value: new THREE.Color(1.0, 0.85, 0.65) },
         uShadowTint: { value: new THREE.Color(0.92, 0.96, 1.05) },
@@ -89,38 +93,20 @@ export class GameEngine {
       },
       vertexShader:
         'varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: `uniform sampler2D tDiffuse;
-        uniform vec2 sunUv;
+      fragmentShader: `uniform sampler2D tDiffuse, tRays;
         uniform float rays, uContrast, uSaturation, uVignette, uTime, uNvgStrength, uNvgGlare;
         uniform vec3 uSunRayColor, uShadowTint, uHighlightTint;
         varying vec2 v;
         float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(0.06711056,0.00583715))));}
-        vec3 hi(vec2 p){
-          vec2 cp = clamp(p, 0.001, 0.999);
-          return min(max(texture2D(tDiffuse, cp).rgb - 1.1, 0.0), vec3(3.5));
-        }
         void main(){
           vec3 c = texture2D(tDiffuse, v).rgb;
-          // 16 IGN-dithered radial god-ray taps (smoother & 43% cheaper than 28 un-dithered taps)
-          if(rays > 0.005){
-            vec2 dir = (sunUv - v) / 16.0;
-            float j = ign(gl_FragCoord.xy + fract(uTime) * 13.7);
-            vec2 p = v + dir * j;
-            vec3 r = vec3(0.0);
-            float w = 1.0;
-            for(int i = 0; i < 16; i++){
-              p += dir;
-              r += hi(p) * w;
-              w *= 0.91;
-            }
-            float falloff = 1.0 - smoothstep(0.0, 1.15, length(sunUv - v));
-            c += r * uSunRayColor * rays * (0.022 + 0.018 * falloff);
-          }
+          if(rays > 0.005) c += texture2D(tRays, v).rgb * uSunRayColor * rays; // See sun-rays-pass.js
           // Soft preset-driven split tone + contrast + saturation
           float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
           c *= mix(uShadowTint, uHighlightTint, smoothstep(0.0, 0.95, l));
           c = max(vec3(0.0), mix(vec3(l), c, uSaturation));
-          c = max(vec3(0.0), (c - 0.18) * uContrast + 0.18);
+          // Power curve around mid-grey: a linear one clips dark channels to zero, turning shade black
+          c = 0.18 * pow(max(c, vec3(1e-5)) / 0.18, vec3(uContrast));
           // Tactical P22/P43 phosphor Night Vision Goggle mode (zero cost when uNvgStrength == 0!)
           if(uNvgStrength > 0.005){
             float nvL = dot(c, vec3(0.24, 0.66, 0.10));
@@ -141,6 +127,7 @@ export class GameEngine {
           gl_FragColor = vec4(max(vec3(0.0), c), 1.0);
         }`,
     });
+    this.gradePass.uniforms.tRays.value = this.raysPass.target.texture;
     this.composer.addPass(this.gradePass);
     this.composer.addPass(new OutputPass());
 
@@ -303,10 +290,11 @@ export class GameEngine {
         .addScaledVector(this.atmosphere.sunDir, 500)
         .project(this.camera);
       const gu = this.gradePass.uniforms;
-      gu.sunUv.value.set(this._sunProj.x * 0.5 + 0.5, this._sunProj.y * 0.5 + 0.5);
+      this.raysPass.material.uniforms.sunUv.value.set(this._sunProj.x * 0.5 + 0.5, this._sunProj.y * 0.5 + 0.5);
       const forwardDot = this.camera.getWorldDirection(this._camFwd).dot(this.atmosphere.sunDir);
       const rayGate = this.atmosphere.sunRaysStrength ?? 1.0;
       gu.rays.value = Math.max(0, forwardDot) * rayGate;
+      this.raysPass.enabled = gu.rays.value > 0.005;
       gu.uTime.value = KargilGraphics.time.value;
       gu.uNvgStrength.value = this.nvgStrength || 0;
       gu.uNvgGlare.value = this.nvgGlare || 0;
@@ -345,6 +333,7 @@ export class GameEngine {
     if (this._perfEl?.parentNode) this._perfEl.parentNode.removeChild(this._perfEl);
     this.clearWorld();
     this.atmosphere.dispose();
+    this.raysPass.dispose();
     this.composer.dispose();
     this._composerRT.dispose();
     this.renderer.dispose();

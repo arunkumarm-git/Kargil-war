@@ -57,29 +57,6 @@ function addSealedBunker(world, obstacles, H, x, z, ry = 0, name = 'bunker') {
   return { name, x, y, z };
 }
 
-function createTigerHillBackdrop(world, usePbr = true) {
-  // Sculpted high-segment ridged massif instead of 6-sided cones!
-  const segs = 40;
-  const geo = new THREE.ConeGeometry(88, 134, segs, 12, false);
-  const p = geo.attributes.position;
-  const ao = new Float32Array(p.count);
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i);
-    const y = p.getY(i);
-    const z = p.getZ(i);
-    const ny = (y + 67) / 134;
-    const ridge = KargilGraphics.ridged(x * 0.032 + 2.4, z * 0.032 + 6.1);
-    const scaleR = 1.0 + (ridge - 0.35) * 0.52 * (1.0 - ny * 0.45);
-    p.setXYZ(i, x * scaleR * 1.28, y + (ridge - 0.3) * 14 * (1.0 - ny * 0.3), z * scaleR * 0.72);
-    ao[i] = Math.max(0.55, Math.min(1.0, 0.72 + ny * 0.28));
-  }
-  geo.setAttribute('aAO', new THREE.BufferAttribute(ao, 1));
-  geo.computeVertexNormals();
-  const spire = new THREE.Mesh(geo, KargilGraphics.rockMaterial(96, usePbr));
-  spire.position.set(8, 66, -185);
-  world.add(spire);
-}
-
 const CH4_MAP_SVG = `
   <defs>
     <pattern id="bmap-grid4" width="34" height="34" patternUnits="userSpaceOnUse">
@@ -111,6 +88,8 @@ const CH4_MAP_SVG = `
   <text x="380" y="351" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#eaf2ff" font-weight="bold">EAST BASE</text>
 `;
 
+const BOUNDS = { minX: -28, maxX: 28, minZ: -68, maxZ: 120 }; // Where the player can go
+
 export default {
   id: 'ch04-point-5140',
   label: 'CH 4',
@@ -134,6 +113,7 @@ export default {
       erosionSteps: quality === 'low' ? 6 : 12,
       heightFn: create5140HeightFn(),
       usePbr: quality !== 'low',
+      crags: { ...BOUNDS },
     });
     world.add(land);
     const H = land.userData.heightAt;
@@ -142,7 +122,13 @@ export default {
     atmosphere.apply('dusk', { heightAt: H, quality, fogDensityOverride: this.fogDensityOverride, fogBaseY: 2.4 });
     world.add(KargilGraphics.horizonPeaks(360, 175));
     world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 120 : 320, 190, (x, z) => Math.abs(x - 12) < 6));
-    createTigerHillBackdrop(world, quality !== 'low');
+    world.add(KargilGraphics.crags(H, { inner: BOUNDS, area: 290, n: quality === 'low' ? 14 : 44, mat: KargilGraphics.rockMaterial(20.5, quality !== 'low') }));
+    // Tiger Hill behind the summit
+    world.add(KargilGraphics.massif([
+      { x: 8, z: -190, r: 112, h: 140 },
+      { x: -56, z: -186, r: 74, h: 84 },
+      { x: 74, z: -188, r: 80, h: 92 },
+    ], { snowY: 62, seed: 2.4 }));
 
     const obstacles = [];
     // Ridge boulder cover on mid ledge & summit flank
@@ -154,8 +140,9 @@ export default {
       { x: 10, z: -42, r: 1.9 },
       { x: -10, z: -48, r: 1.7 },
     ].forEach((b) => {
-      world.add(placeOnTerrain(KargilGraphics.boulder(b.r, KargilGraphics.rockMaterial(20.5, quality !== 'low')), H, b.x, b.z, b.z * 0.15, b.r * 0.25));
-      obstacles.push({ x: b.x, z: b.z, r: b.r * 0.85, h: b.r * 1.15, y: H(b.x, b.z), blocksLOS: true, material: 'rock' });
+      const rock = placeOnTerrain(KargilGraphics.boulder(b.r, KargilGraphics.rockMaterial(20.5, quality !== 'low')), H, b.x, b.z, b.z * 0.15, b.r * 0.25);
+      world.add(rock);
+      obstacles.push({ x: b.x, z: b.z, r: b.r * 0.85, h: b.r * 1.15, y: H(b.x, b.z), blocksLOS: true, material: 'rock', mesh: rock });
     });
 
     // 2 Sealed Summit Bunkers (caught from the unexpected East flank!)
@@ -176,10 +163,12 @@ export default {
     this._imran = imran;
 
     // Player setup (carrying Joseph's Medic Kit!)
+    if (quality !== 'low') world.add(KargilGraphics.snowDrifts(H, obstacles, { minY: 16.5, bounds: BOUNDS }));
+
     player.configureWorld({
       heightAt: H,
       obstacles,
-      bounds: { minX: -28, maxX: 28, minZ: -68, maxZ: 120 },
+      bounds: BOUNDS,
       maxHealth: 100,
       magSize: 20,
       reserve: 80,
@@ -348,7 +337,7 @@ export default {
       const u = Math.min(1, t / 5.5);
       if (atmosphere.sunLight) {
         atmosphere.sunLight.color.copy(startSun).lerp(dawnGold, u);
-        atmosphere.sunLight.intensity = 2.2 + u * 1.1;
+        atmosphere.sunLight.intensity = 3.3 + u * 0.3;
       }
       if (atmosphere.scene.background && atmosphere.scene.background.isColor) {
         atmosphere.scene.background.copy(startBg).lerp(dawnSky, u);

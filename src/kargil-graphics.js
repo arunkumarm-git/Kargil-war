@@ -8,7 +8,8 @@
      curved gradient grass, alpha-cutout juniper cards, soft mist & contact AO blobs
    - Cached procedural seamless PBR normal/albedo generators (fabric, burlap, wood, sandstone, plaster) */
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 
 const T = THREE;
@@ -37,8 +38,8 @@ const matSetListeners = new Set(); // Track uniforms so KTX2 swaps cleanly once 
 
 G.initRenderer = (renderer) => {
   if (!renderer) return;
-  // Cap at 8x — crisp on grazing Himalayan slopes while staying friendly to laptop iGPUs
-  G.maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 4);
+  // 4x: the ground covers most of the screen, and 8x costs far more there than it shows
+  G.maxAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy() || 4);
   for (const tex of sharedTexCache.values()) {
     if (tex && tex.isTexture && tex.wrapS === T.RepeatWrapping) {
       tex.anisotropy = G.maxAnisotropy;
@@ -449,6 +450,68 @@ G.plasterTextures = () => {
   return set;
 };
 
+/* Value noise that repeats every `p` cells, for textures that tile without a seam. */
+const tileNoise = (x, y, p) => {
+  const i = Math.floor(x), j = Math.floor(y);
+  const f = x - i, g = y - j;
+  const u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g);
+  const at = (a, b) => hash(((a % p) + p) % p, ((b % p) + p) % p);
+  return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v;
+};
+
+/* Weathered cast concrete: board marks, tie holes, pitting and rain streaks. */
+G.concreteTextures = () => {
+  const key = '__proc_concrete_set__';
+  if (sharedTexCache.has(key)) return sharedTexCache.get(key);
+  const sz = 512;
+  const height = (u, v) => {
+    const board = (v * 4) % 1;
+    const joint = board < 0.025 ? -0.35 : 0;
+    const hole = Math.hypot(((u * 2) % 1) - 0.5, (((v * 2) % 1) - 0.5)) < 0.022 ? -0.6 : 0;
+    const pits = tileNoise(u * 64, v * 64, 64) > 0.86 ? -0.25 : 0;
+    return joint + hole + pits + tileNoise(u * 12, v * 12, 12) * 0.3 + tileNoise(u * 48, v * 48, 48) * 0.16;
+  };
+  const c = document.createElement('canvas');
+  c.width = c.height = sz;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(sz, sz);
+  for (let y = 0; y < sz; y++) {
+    for (let x = 0; x < sz; x++) {
+      const u = x / sz, v = y / sz;
+      const streak = Math.max(0, tileNoise(u * 26, v * 2, 26) - 0.52) * 0.5;
+      const board = (hash(Math.floor(v * 4), 3) - 0.5) * 0.06;
+      const k = 0.55 + board + (tileNoise(u * 6, v * 6, 6) - 0.5) * 0.2 + height(u, v) * 0.16 - streak + (hash(x, y) - 0.5) * 0.05;
+      const i = (y * sz + x) * 4;
+      img.data[i] = Math.max(0, Math.min(255, k * 255));
+      img.data[i + 1] = Math.max(0, Math.min(255, k * 250));
+      img.data[i + 2] = Math.max(0, Math.min(255, k * 238));
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const set = { map: configureRepeatTex(new T.CanvasTexture(c), true), normalMap: makeTileableHeightNormal(sz, height, 2.4) };
+  sharedTexCache.set(key, set);
+  return set;
+};
+
+/* Ground marker for things to use or reach: a thin soft ring with a faint fill. */
+G.markerTexture = () => {
+  const key = '__marker_ring__';
+  if (sharedTexCache.has(key)) return sharedTexCache.get(key);
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 127);
+  for (const [at, a] of [[0, 0], [0.55, 0.03], [0.82, 0.16], [0.9, 0.85], [0.93, 0.85], [1, 0]]) g.addColorStop(at, `rgba(255,255,255,${a})`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new T.CanvasTexture(c);
+  tex.userData.shared = true;
+  sharedTexCache.set(key, tex);
+  return tex;
+};
+G.markerGeometry = (radius) => new T.PlaneGeometry(radius * 2, radius * 2, 10, 10);
+
 G.paintedSteelTextures = (hexBase = 0x4b5336) => {
   const key = `__proc_steel_${hexBase}`;
   if (sharedTexCache.has(key)) return sharedTexCache.get(key);
@@ -699,8 +762,8 @@ G.windStreaks = (n = 32, area = 72) => {
       varying vec2 vUv;
       varying float vPhase;
       void main() {
-        float fade = smoothstep(0.0, 0.25, vUv.x) * smoothstep(1.0, 0.75, vUv.x);
-        float a = min(0.26, (0.055 + 0.13 * uGust) * (0.65 + 0.35 * sin(uTime * 3.0 + vPhase))) * fade;
+        float fade = smoothstep(0.0, 0.45, vUv.x) * (1.0 - smoothstep(0.55, 1.0, vUv.x)) * sin(vUv.y * 3.14159);
+        float a = min(0.14, (0.03 + 0.07 * uGust) * (0.65 + 0.35 * sin(uTime * 3.0 + vPhase))) * fade;
         gl_FragColor = vec4(0.91, 0.95, 0.98, a);
       }
     `,
@@ -714,6 +777,43 @@ G.windStreaks = (n = 32, area = 72) => {
     uGust.value = gust;
   };
   return mesh;
+};
+
+/* Muzzle flash: a hot core with uneven tongues of flame. */
+G.muzzleFlashTexture = () => {
+  const key = '__muzzle_flash__';
+  if (sharedTexCache.has(key)) return sharedTexCache.get(key);
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.translate(64, 64);
+  ctx.globalCompositeOperation = 'lighter';
+  for (const [turn, len, width] of [[0.1, 60, 9], [1.15, 42, 8], [2.3, 56, 10], [3.3, 36, 7], [4.25, 58, 9], [5.4, 45, 8]]) {
+    const g = ctx.createLinearGradient(0, 0, len, 0);
+    g.addColorStop(0, 'rgba(255,236,190,0.95)');
+    g.addColorStop(0.45, 'rgba(255,176,84,0.55)');
+    g.addColorStop(1, 'rgba(255,110,30,0)');
+    ctx.save();
+    ctx.rotate(turn);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, -width);
+    ctx.quadraticCurveTo(len * 0.5, -width * 0.7, len, 0);
+    ctx.quadraticCurveTo(len * 0.5, width * 0.7, 0, width);
+    ctx.fill();
+    ctx.restore();
+  }
+  const core = ctx.createRadialGradient(0, 0, 1, 0, 0, 30);
+  core.addColorStop(0, 'rgba(255,255,240,1)');
+  core.addColorStop(0.4, 'rgba(255,220,150,0.7)');
+  core.addColorStop(1, 'rgba(255,150,60,0)');
+  ctx.fillStyle = core;
+  ctx.fillRect(-64, -64, 128, 128);
+  const tex = new T.CanvasTexture(c);
+  tex.colorSpace = T.SRGBColorSpace;
+  tex.userData.shared = true;
+  sharedTexCache.set(key, tex);
+  return tex;
 };
 
 /* Shared glowing 4-point star flare texture. */
@@ -759,11 +859,18 @@ function makeFallbackRockTexture() {
   return configureRepeatTex(map, true);
 }
 
+const WORLD_MATRIX_GLSL = `
+#ifdef USE_INSTANCING
+  mat4 kWorld = modelMatrix * instanceMatrix;
+#else
+  mat4 kWorld = modelMatrix;
+#endif`;
+
 /* ---------- 5-Layer Height-Blended World-Space Triplanar PBR Terrain Shader (2K KTX2 + JPG Fallback) ---------- */
 G.rockMaterial = (snowLine = 12, usePbr = true) => {
   const m = new T.MeshStandardMaterial({ roughness: 0.9, metalness: 0.02, envMapIntensity: 0.72 });
   m.userData.isSharedTex = true;
-  m.customProgramCacheKey = () => (usePbr ? 'kargil-triplanar-pbr-v2' : 'kargil-fallback-v2');
+  m.customProgramCacheKey = () => (usePbr ? 'kargil-triplanar-pbr-v4' : 'kargil-fallback-v3');
 
   if (!usePbr) {
     const map = makeFallbackRockTexture();
@@ -775,7 +882,9 @@ G.rockMaterial = (snowLine = 12, usePbr = true) => {
         'attribute float aAO;\nvarying vec3 vW,vN;\nvarying float vAO;\n' +
         s.vertexShader.replace(
           '#include <project_vertex>',
-          '#include <project_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz;vN=normalize(mat3(modelMatrix)*objectNormal);vAO=aAO;'
+          `#include <project_vertex>
+${WORLD_MATRIX_GLSL}
+vW=(kWorld*vec4(transformed,1.)).xyz;vN=normalize(mat3(kWorld)*objectNormal);vAO=aAO;`
         );
       s.fragmentShader =
         'uniform sampler2D rockMap;uniform float snowLine;varying vec3 vW,vN;varying float vAO;\n' +
@@ -841,7 +950,11 @@ G.rockMaterial = (snowLine = 12, usePbr = true) => {
       'attribute float aAO;\nvarying vec3 vW, vNW;\nvarying float vAO;\n' +
       s.vertexShader.replace(
         '#include <project_vertex>',
-        '#include <project_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvNW = normalize(mat3(modelMatrix) * objectNormal);\nvAO = aAO;'
+        `#include <project_vertex>
+${WORLD_MATRIX_GLSL}
+vW = (kWorld * vec4(transformed, 1.0)).xyz;
+vNW = normalize(mat3(kWorld) * objectNormal);
+vAO = aAO;`
       );
 
     s.fragmentShader =
@@ -857,42 +970,69 @@ G.rockMaterial = (snowLine = 12, usePbr = true) => {
           '#include <map_fragment>',
           `vec3 nw = normalize(vNW);
            vec3 bw = pow(abs(nw), vec3(4.0));
-           bw /= max(bw.x + bw.y + bw.z, 0.0001);
+           bw = max(bw / max(bw.x + bw.y + bw.z, 0.0001) - 0.06, 0.0); // Drop projections too faint to see
+           bw /= bw.x + bw.y + bw.z;
 
            vec2 uvX = vW.zy * 0.13;
            vec2 uvY = vW.xz * 0.13;
            vec2 uvZ = vW.xy * 0.13;
            vec2 gUv = vW.xz * 0.22;
            vec2 sUv = vW.xz * 0.15;
+           // Layers are read only where they show. Reads inside branches need explicit gradients.
+           vec3 gx = dFdx(vW), gy = dFdy(vW);
 
            // Macro break-up noise kills repeating tiling across 340m ridges!
            float macroN = kNoise2(vW.xz * 0.026) * 0.65 + kNoise2(vW.xz * 0.071 + 4.3) * 0.35;
            float macroTint = 0.80 + 0.38 * macroN;
 
+           float flatMask = smoothstep(0.60, 0.90, nw.y);
+           float sunLit = max(dot(nw, uSunDirMat), 0.0);
+           float northBias = clamp(-nw.z * 0.28 + (1.0 - sunLit) * 0.14, -0.15, 0.35);
+           float snowBase = smoothstep(-2.6, 3.0, vW.y - snowLine + macroN * 4.2 + northBias * 6.0) * smoothstep(0.46, 0.78, nw.y);
+           // Wind-blown patches of snow on flat ground below the snow line
+           float belowLine = vW.y - snowLine;
+           if (belowLine > -13.0 && nw.y > 0.72) {
+             float patchN = kNoise2(vW.xz * 0.11 + 17.0) * 0.65 + kNoise2(vW.xz * 0.31) * 0.35;
+             snowBase = max(snowBase, smoothstep(0.54, 0.72, patchN) * smoothstep(-13.0, -3.0, belowLine) * smoothstep(0.72, 0.92, nw.y) * 0.8);
+           }
+           bool hasRock = snowBase < 0.99; // At 0.99 the snow blend below has reached full cover
+           bool hasSnow = snowBase > 0.01;
+
            // Layer 1: True triplanar rock albedo + sedimentary Himalayan strata banding
-           vec3 rc = texture2D(rockMap, uvX).rgb * bw.x
-                   + texture2D(rockMap, uvY).rgb * bw.y
-                   + texture2D(rockMap, uvZ).rgb * bw.z;
+           // ARMH packs R=AO, G=Rough, B=Height
+           vec3 rc = vec3(0.35), rArm = vec3(1.0, 0.9, 0.5);
+           if (hasRock) {
+             rc = vec3(0.0);
+             rArm = vec3(0.0);
+             if (bw.x > 0.0) {
+               rc += textureGrad(rockMap, uvX, gx.zy * 0.13, gy.zy * 0.13).rgb * bw.x;
+               rArm += textureGrad(rockArmh, uvX, gx.zy * 0.13, gy.zy * 0.13).rgb * bw.x;
+             }
+             if (bw.y > 0.0) {
+               rc += textureGrad(rockMap, uvY, gx.xz * 0.13, gy.xz * 0.13).rgb * bw.y;
+               rArm += textureGrad(rockArmh, uvY, gx.xz * 0.13, gy.xz * 0.13).rgb * bw.y;
+             }
+             if (bw.z > 0.0) {
+               rc += textureGrad(rockMap, uvZ, gx.xy * 0.13, gy.xy * 0.13).rgb * bw.z;
+               rArm += textureGrad(rockArmh, uvZ, gx.xy * 0.13, gy.xy * 0.13).rgb * bw.z;
+             }
+           }
            float strata = 0.84 + 0.18 * sin(vW.y * 0.92 + macroN * 6.5) + 0.06 * sin(vW.y * 2.4 + macroN * 11.0);
            vec3 rockCol = rc * macroTint * strata;
-
-           // Triplanar ARMH (R=AO, G=Rough, B=Height) for stretch-free cliffs!
-           vec3 rArm = texture2D(rockArmh, uvX).rgb * bw.x
-                     + texture2D(rockArmh, uvY).rgb * bw.y
-                     + texture2D(rockArmh, uvZ).rgb * bw.z;
            float rAO = uRockHasArmh > 0.5 ? mix(0.45, 1.0, rArm.r) : 1.0;
            float rRough = uRockHasArmh > 0.5 ? rArm.g : rArm.r;
            float rHeight = uRockHasArmh > 0.5 ? rArm.b : rc.r;
 
            // Layer 2: Scree/gravel + sparse dry alpine dirt on flatter lower terrain
-           vec3 gc = texture2D(gravelMap, gUv).rgb;
-           vec3 gArm = texture2D(gravelArmh, gUv).rgb;
+           float gravBias = flatMask * (1.0 - smoothstep(2.5, max(snowLine - 2.0, 2.6), vW.y + macroN * 3.0));
+           vec3 gc = vec3(0.35), gArm = vec3(1.0, 0.9, 0.5);
+           if (hasRock && gravBias > 0.004) {
+             gc = textureGrad(gravelMap, gUv, gx.xz * 0.22, gy.xz * 0.22).rgb;
+             gArm = textureGrad(gravelArmh, gUv, gx.xz * 0.22, gy.xz * 0.22).rgb;
+           }
            float gRough = uGravelHasArmh > 0.5 ? gArm.g : gArm.r;
            float gHeight = uGravelHasArmh > 0.5 ? gArm.b : gc.r;
            float gAO = uGravelHasArmh > 0.5 ? mix(0.55, 1.0, gArm.r) : 1.0;
-
-           float flatMask = smoothstep(0.60, 0.90, nw.y);
-           float gravBias = flatMask * smoothstep(snowLine - 2.0, 2.5, vW.y + macroN * 3.0);
            float gravH = smoothstep(0.05, 0.95, gravBias + (gHeight - rHeight) * 0.42);
            float gravelMix = clamp(gravBias * gravH * 0.88, 0.0, 1.0);
 
@@ -906,18 +1046,19 @@ G.rockMaterial = (snowLine = 12, usePbr = true) => {
            groundCol *= mix(1.0, 0.76, dampMask * 0.55);
 
            // Layer 5: Height-blended wind/north-aspect snowpack (settles into crevices first!)
-           vec3 sc = texture2D(snowMap, sUv).rgb;
-           vec3 sArm = texture2D(snowArmh, sUv).rgb;
+           vec3 sc = vec3(0.85), sArm = vec3(1.0, 0.6, 0.5);
+           if (hasSnow) {
+             sc = textureGrad(snowMap, sUv, gx.xz * 0.15, gy.xz * 0.15).rgb;
+             sArm = textureGrad(snowArmh, sUv, gx.xz * 0.15, gy.xz * 0.15).rgb;
+           }
            float sRough = uSnowHasArmh > 0.5 ? sArm.g : sArm.r;
            float sHeight = uSnowHasArmh > 0.5 ? sArm.b : sc.r;
            float sAO = uSnowHasArmh > 0.5 ? mix(0.75, 1.0, sArm.r) : 1.0;
 
-           float northBias = clamp(-nw.z * 0.28 + (1.0 - max(dot(nw, uSunDirMat), 0.0)) * 0.14, -0.15, 0.35);
-           float snowBase = smoothstep(-2.6, 3.0, vW.y - snowLine + macroN * 4.2 + northBias * 6.0) * smoothstep(0.46, 0.78, nw.y);
-           float snowBlend = clamp(smoothstep(0.08, 0.92, snowBase * 1.15 + (sHeight - rHeight) * 0.35 - 0.12) * step(0.01, snowBase), 0.0, 1.0);
+           float snowBlend = hasSnow ? smoothstep(0.08, 0.92, snowBase * 1.42 + (sHeight - rHeight) * 0.35 - 0.12) : 0.0;
+           if (!hasRock) snowBlend = 1.0;
 
            // Cool blue ice-bounce shadow lift inside snowpack (fake SSS!)
-           float sunLit = max(dot(nw, uSunDirMat), 0.0);
            vec3 snowCol = sc * mix(vec3(0.76, 0.84, 0.98), vec3(1.02, 1.0, 0.96), smoothstep(0.05, 0.75, sunLit));
 
            float microAO = mix(mix(rAO, gAO, gravelMix), sAO, snowBlend);
@@ -939,27 +1080,45 @@ G.rockMaterial = (snowLine = 12, usePbr = true) => {
         .replace(
           '#include <normal_fragment_maps>',
           `// GPU-Gems Whiteout world-space triplanar normal blend (ZERO cliff stretching or dFdx singularities!)
-           vec3 tnx = texture2D(rockNor, uvX).xyz * 2.0 - 1.0;
-           vec3 tny = texture2D(rockNor, uvY).xyz * 2.0 - 1.0;
-           vec3 tnz = texture2D(rockNor, uvZ).xyz * 2.0 - 1.0;
-           tnx.y *= uRockNorFlip; tny.y *= uRockNorFlip; tnz.y *= uRockNorFlip;
-           tnx.xy *= 0.85; tny.xy *= 0.85; tnz.xy *= 0.85;
-           tnx = vec3(tnx.xy + nw.zy, abs(tnx.z) * nw.x);
-           tny = vec3(tny.xy + nw.xz, abs(tny.z) * nw.y);
-           tnz = vec3(tnz.xy + nw.xy, abs(tnz.z) * nw.z);
-           vec3 worldN = normalize(tnx.zyx * bw.x + tny.xzy * bw.y + tnz.xyz * bw.z);
-
-           if (gravelMix > 0.02) {
-             vec3 gn = texture2D(gravelNor, gUv).xyz * 2.0 - 1.0;
-             gn.y *= uGravelNorFlip;
-             vec3 gWorld = normalize(vec3(gn.x * 0.72 + nw.x, abs(gn.z) * max(nw.y, 0.25), gn.y * 0.72 + nw.z));
-             worldN = normalize(mix(worldN, gWorld, gravelMix * 0.75));
-           }
-           if (snowBlend > 0.02) {
-             vec3 sn = texture2D(snowNor, sUv).xyz * 2.0 - 1.0;
-             sn.y *= uSnowNorFlip;
-             vec3 sWorld = normalize(vec3(sn.x * 0.52 + nw.x, abs(sn.z) * max(nw.y, 0.3), sn.y * 0.52 + nw.z));
-             worldN = normalize(mix(worldN, sWorld, snowBlend * 0.78));
+           // Bumps are smaller than a pixel far away, so distant slopes use the mesh normal
+           float bump = 1.0 - smoothstep(55.0, 105.0, distance(cameraPosition, vW));
+           vec3 worldN = nw;
+           if (bump > 0.0) {
+             if (hasRock) {
+               vec3 rn = vec3(0.0);
+               if (bw.x > 0.0) {
+                 vec3 t = textureGrad(rockNor, uvX, gx.zy * 0.13, gy.zy * 0.13).xyz * 2.0 - 1.0;
+                 t.y *= uRockNorFlip;
+                 t = vec3(t.xy * 0.85 + nw.zy, abs(t.z) * nw.x);
+                 rn += t.zyx * bw.x;
+               }
+               if (bw.y > 0.0) {
+                 vec3 t = textureGrad(rockNor, uvY, gx.xz * 0.13, gy.xz * 0.13).xyz * 2.0 - 1.0;
+                 t.y *= uRockNorFlip;
+                 t = vec3(t.xy * 0.85 + nw.xz, abs(t.z) * nw.y);
+                 rn += t.xzy * bw.y;
+               }
+               if (bw.z > 0.0) {
+                 vec3 t = textureGrad(rockNor, uvZ, gx.xy * 0.13, gy.xy * 0.13).xyz * 2.0 - 1.0;
+                 t.y *= uRockNorFlip;
+                 t = vec3(t.xy * 0.85 + nw.xy, abs(t.z) * nw.z);
+                 rn += t * bw.z;
+               }
+               worldN = normalize(rn);
+               if (gravelMix > 0.02) {
+                 vec3 gn = textureGrad(gravelNor, gUv, gx.xz * 0.22, gy.xz * 0.22).xyz * 2.0 - 1.0;
+                 gn.y *= uGravelNorFlip;
+                 vec3 gWorld = normalize(vec3(gn.x * 0.72 + nw.x, abs(gn.z) * max(nw.y, 0.25), gn.y * 0.72 + nw.z));
+                 worldN = normalize(mix(worldN, gWorld, gravelMix * 0.75));
+               }
+             }
+             if (snowBlend > 0.02) {
+               vec3 sn = textureGrad(snowNor, sUv, gx.xz * 0.15, gy.xz * 0.15).xyz * 2.0 - 1.0;
+               sn.y *= uSnowNorFlip;
+               vec3 sWorld = normalize(vec3(sn.x * 0.52 + nw.x, abs(sn.z) * max(nw.y, 0.3), sn.y * 0.52 + nw.z));
+               worldN = normalize(mix(worldN, sWorld, snowBlend * 0.78));
+             }
+             worldN = normalize(mix(nw, worldN, bump));
            }
            normal = normalize(mat3(viewMatrix) * worldN);`
         );
@@ -1053,13 +1212,17 @@ G.terrain = (size = 160, height = 30, rawN = 144, options = {}) => {
     heightFn = null,
     usePbr = true,
     chunksPerSide = 4,
+    extraRowsZ = 0, // Rows of chunks added on the +Z side; the origin stays where it was
+    crags = null, // { minX, maxX, minZ, maxZ, height?, quiet?(x, z) }: rough rock outside this rectangle
   } = options;
 
   const N = Math.ceil(rawN / chunksPerSide) * chunksPerSide;
   const W = N + 1;
+  const NZ = N + (N / chunksPerSide) * extraRowsZ;
+  const WZ = NZ + 1;
   const cell = size / N;
-  const h = new Float32Array(W * W);
-  for (let j = 0; j < W; j++) {
+  const h = new Float32Array(W * WZ);
+  for (let j = 0; j < WZ; j++) {
     for (let i = 0; i < W; i++) {
       const xNorm = i / N;
       const zNorm = j / N;
@@ -1076,7 +1239,7 @@ G.terrain = (size = 160, height = 30, rawN = 144, options = {}) => {
   }
   const talus = cell * 0.9;
   for (let k = 0; k < erosionSteps; k++) {
-    for (let j = 1; j < N; j++) {
+    for (let j = 1; j < NZ; j++) {
       for (let i = 1; i < N; i++) {
         const a = j * W + i;
         for (const b of [a - 1, a + 1, a - W, a + W]) {
@@ -1091,10 +1254,24 @@ G.terrain = (size = 160, height = 30, rawN = 144, options = {}) => {
     }
   }
 
+  if (crags) {
+    const { minX, maxX, minZ, maxZ, height: rise = 9, quiet = null } = crags;
+    for (let j = 0; j < WZ; j++) {
+      for (let i = 0; i < W; i++) {
+        const x = (i / N - 0.5) * size;
+        const z = (j / N - 0.5) * size;
+        const outside = Math.hypot(Math.max(0, minX - x, x - maxX), Math.max(0, minZ - z, z - maxZ));
+        if (outside < 3 || (quiet && quiet(x, z))) continue;
+        const fade = T.MathUtils.smoothstep(outside, 3, 20);
+        h[j * W + i] += (ridged(x * 0.034 + 7.3, z * 0.034 + 2.9) - 0.32) * rise * fade;
+      }
+    }
+  }
+
   // Multi-scale baked valley/crevice AO quantized to Uint8Array (4x smaller VRAM!)
-  const aoQ = new Uint8Array(W * W);
-  const sampleH = (i, j) => h[Math.max(0, Math.min(N, j)) * W + Math.max(0, Math.min(N, i))];
-  for (let j = 0; j < W; j++) {
+  const aoQ = new Uint8Array(W * WZ);
+  const sampleH = (i, j) => h[Math.max(0, Math.min(NZ, j)) * W + Math.max(0, Math.min(N, i))];
+  for (let j = 0; j < WZ; j++) {
     for (let i = 0; i < W; i++) {
       const center = h[j * W + i];
       let occ = 0;
@@ -1108,8 +1285,8 @@ G.terrain = (size = 160, height = 30, rawN = 144, options = {}) => {
   }
 
   // Compute exact seamless world normals across FULL heightmap & quantize to Int8Array (4x smaller!)
-  const norQ = new Int8Array(W * W * 3);
-  for (let j = 0; j < W; j++) {
+  const norQ = new Int8Array(W * WZ * 3);
+  for (let j = 0; j < WZ; j++) {
     for (let i = 0; i < W; i++) {
       const nx = sampleH(i - 1, j) - sampleH(i + 1, j);
       const ny = 2.0 * cell;
@@ -1129,7 +1306,7 @@ G.terrain = (size = 160, height = 30, rawN = 144, options = {}) => {
   const cw = segsPerChunk + 1;
   const chunks = [];
 
-  for (let cj = 0; cj < chunksPerSide; cj++) {
+  for (let cj = 0; cj < chunksPerSide + extraRowsZ; cj++) {
     for (let ci = 0; ci < chunksPerSide; ci++) {
       const startI = ci * segsPerChunk;
       const startJ = cj * segsPerChunk;
@@ -1189,10 +1366,18 @@ G.terrain = (size = 160, height = 30, rawN = 144, options = {}) => {
   }
 
   group.userData.chunks = chunks;
+  /* What a boot or bullet meets here; follows the layers in rockMaterial. */
+  group.userData.surfaceAt = (x, z) => {
+    const at = group.userData.heightAt;
+    const y = at(x, z);
+    const flat = 1 / Math.hypot(1, at(x + 0.5, z) - at(x - 0.5, z), at(x, z + 0.5) - at(x, z - 0.5));
+    if (y > snowLine - 1 && flat > 0.62) return 'snow';
+    return flat > 0.75 && y < snowLine * 0.6 ? 'gravel' : 'rock';
+  };
   group.userData.heightAt = (x, z) => {
-    const clamp = (v) => Math.max(0, Math.min(N - 0.001, (v / size + 0.5) * N));
-    const u = clamp(x);
-    const v = clamp(z);
+    const clamp = (v, n) => Math.max(0, Math.min(n - 0.001, (v / size + 0.5) * N));
+    const u = clamp(x, N);
+    const v = clamp(z, NZ);
     const i = u | 0;
     const j = v | 0;
     const f = u - i;
@@ -1203,98 +1388,264 @@ G.terrain = (size = 160, height = 30, rawN = 144, options = {}) => {
   return group;
 };
 
-/* ---------- Segmented & Quantized Two-Ring Himalayan Horizon Massifs (Frustum-Culled Wedges!) ---------- */
-function buildRidgeRing(radius, peakHeight, segs, rows, seedOffset, rockRgb, snowRgb, snowStart, yDrop, wedges = 6) {
-  const mat = new T.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.96,
-    metalness: 0.0,
-    side: T.BackSide,
-    fog: true,
-    envMapIntensity: 0.45,
-  });
-  const group = new T.Group();
-  const segsPerWedge = Math.max(12, Math.floor(segs / wedges));
-  const arcLen = (Math.PI * 2) / wedges;
-  const col = new T.Color();
-
-  for (let w = 0; w < wedges; w++) {
-    const geo = new T.CylinderGeometry(radius, radius + 42, peakHeight, segsPerWedge, rows, true, w * arcLen, arcLen);
-    const p = geo.attributes.position;
-    const colorsQ = new Uint8Array(p.count * 3);
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i);
-      const y = p.getY(i);
-      const z = p.getZ(i);
-      const ang = Math.atan2(z, x);
-      const ny = (y + peakHeight * 0.5) / peakHeight;
-      const rMain = ridged(Math.cos(ang) * 3.1 + seedOffset, Math.sin(ang) * 3.1 + seedOffset * 0.6);
-      const rDetail = ridged(Math.cos(ang) * 7.5 + seedOffset * 1.9, Math.sin(ang) * 7.5 - seedOffset * 0.8);
-      const profile = 0.36 + rMain * 0.82 + rDetail * 0.28;
-      const radialPush = 1 + (1 - ny) * 0.22 + (rDetail - 0.5) * 0.06;
-      const finalY = ny * peakHeight * profile - yDrop;
-      p.setXYZ(i, x * radialPush, finalY, z * radialPush);
-
-      const snowMix = Math.max(0, Math.min(1, (ny - snowStart + rMain * 0.28 + (rDetail - 0.5) * 0.14) * 3.0));
-      const strataShade = 0.88 + 0.14 * Math.sin(finalY * 0.18 + rMain * 4.0);
-      col.setRGB(
-        (rockRgb[0] * (1 - snowMix) + snowRgb[0] * snowMix) * strataShade,
-        (rockRgb[1] * (1 - snowMix) + snowRgb[1] * snowMix) * strataShade,
-        (rockRgb[2] * (1 - snowMix) + snowRgb[2] * snowMix) * strataShade
-      );
-      colorsQ[i * 3] = Math.min(255, Math.round(col.r * 255));
-      colorsQ[i * 3 + 1] = Math.min(255, Math.round(col.g * 255));
-      colorsQ[i * 3 + 2] = Math.min(255, Math.round(col.b * 255));
-    }
-    geo.setAttribute('color', new T.BufferAttribute(colorsQ, 3, true));
-    geo.computeVertexNormals();
-    // Quantize normals to Int8Array (4x smaller!)
-    const nArr = geo.attributes.normal.array;
-    const nQ = new Int8Array(nArr.length);
-    for (let i = 0; i < nArr.length; i++) nQ[i] = Math.max(-127, Math.min(127, Math.round(nArr[i] * 127)));
-    geo.setAttribute('normal', new T.BufferAttribute(nQ, 3, true));
-    geo.computeBoundingSphere();
-
-    const mesh = new T.Mesh(geo, mat);
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    group.add(mesh);
-  }
-  return group;
+/* ---------- Distant mountains: real ridged slopes, with snow placed per pixel by height and steepness ---------- */
+function mountainMaterial(snowY) {
+  const m = new T.MeshStandardMaterial({ roughness: 0.95, metalness: 0, envMapIntensity: 0.5 });
+  m.customProgramCacheKey = () => 'kargil-mountain-v1';
+  m.onBeforeCompile = (s) => {
+    G.bindLiveFog(s);
+    s.uniforms.uSnowY = { value: snowY };
+    s.vertexShader = 'varying vec3 vPW, vPN;\n' + s.vertexShader.replace(
+      '#include <project_vertex>',
+      '#include <project_vertex>\nvPW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvPN = mat3(modelMatrix) * objectNormal;'
+    );
+    s.fragmentShader = `uniform float uSnowY;
+      varying vec3 vPW, vPN;
+      float pHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+      float pNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(pHash(i),pHash(i+vec2(1,0)),f.x),mix(pHash(i+vec2(0,1)),pHash(i+vec2(1,1)),f.x),f.y);}
+      ` + s.fragmentShader.replace(
+      '#include <map_fragment>',
+      `vec2 pq = vPW.xz + vPW.y * vec2(0.6, 0.35);
+       float pn = pNoise(pq * 0.05) * 0.5 + pNoise(pq * 0.13) * 0.3 + pNoise(pq * 0.37) * 0.2;
+       float steep = normalize(vPN).y + (pn - 0.5) * 0.5;
+       float snow = smoothstep(uSnowY - 16.0, uSnowY + 16.0, vPW.y + (pn - 0.5) * 60.0) * smoothstep(0.42, 0.66, steep);
+       float bands = 0.88 + 0.12 * sin(vPW.y * 0.34 + pn * 7.0);
+       vec3 stone = mix(vec3(0.17, 0.17, 0.19), vec3(0.34, 0.31, 0.29), pn) * bands;
+       diffuseColor.rgb = mix(stone, vec3(0.82, 0.86, 0.93), snow);`
+    );
+  };
+  return m;
 }
 
+const packNormal = (out, k, hL, hR, hD, hU, step) => {
+  const nx = hL - hR, ny = 2 * step, nz = hD - hU;
+  const inv = 127 / Math.hypot(nx, ny, nz);
+  out[k] = Math.round(nx * inv);
+  out[k + 1] = Math.round(ny * inv);
+  out[k + 2] = Math.round(nz * inv);
+};
+
+/* (cols+1) x (rows+1) patch; place(u, v) returns [x, z] and must turn anticlockwise seen from above. */
+function mountainPatch(cols, rows, place, heightAt, material) {
+  const count = (cols + 1) * (rows + 1);
+  const pos = new Float32Array(count * 3);
+  const nor = new Int8Array(count * 3);
+  const idx = [];
+  for (let j = 0, k = 0; j <= rows; j++) {
+    for (let i = 0; i <= cols; i++, k += 3) {
+      const [x, z] = place(i / cols, j / rows);
+      pos[k] = x;
+      pos[k + 1] = heightAt(x, z);
+      pos[k + 2] = z;
+      packNormal(nor, k, heightAt(x - 2.5, z), heightAt(x + 2.5, z), heightAt(x, z - 2.5), heightAt(x, z + 2.5), 2.5);
+      if (i < cols && j < rows) {
+        const a = j * (cols + 1) + i;
+        const c = a + cols + 1;
+        idx.push(a, c, a + 1, a + 1, c, c + 1);
+      }
+    }
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new T.BufferAttribute(nor, 3, true));
+  geo.setIndex(idx);
+  geo.computeBoundingSphere();
+  return new T.Mesh(geo, material);
+}
+
+/* Two rings of peaks around the map, cut into wedges so those behind the camera are skipped. */
 G.horizonPeaks = (radius = 330, peakHeight = 140) => {
   const group = new T.Group();
-  group.add(buildRidgeRing(radius * 0.84, peakHeight * 0.78, 192, 10, 4.7, [0.28, 0.30, 0.36], [0.80, 0.84, 0.92], 0.62, 22, 6));
-  group.add(buildRidgeRing(radius * 1.18, peakHeight * 1.18, 224, 12, 11.3, [0.36, 0.40, 0.50], [0.90, 0.92, 0.98], 0.46, 26, 6));
+  const WEDGES = 6;
+  for (const [inner, outer, peak, seed, base] of [
+    [radius * 0.74, radius * 1.06, peakHeight * 0.74, 4.7, -24],
+    [radius * 1.02, radius * 1.5, peakHeight * 1.28, 11.3, -30],
+  ]) {
+    const material = mountainMaterial(base + peak * 0.42);
+    const heightAt = (x, z) => {
+      const t = (Math.hypot(x, z) - inner) / (outer - inner);
+      const envelope = T.MathUtils.smoothstep(t, 0, 0.6) * (1 - 0.3 * T.MathUtils.smoothstep(t, 0.75, 1));
+      const massif = noise(x * 0.008 + seed, z * 0.008 - seed);
+      return base + peak * envelope * (0.18 + massif * 0.42 + ridged(x * 0.011 + seed, z * 0.011 + seed * 0.6) * 0.8);
+    };
+    for (let w = 0; w < WEDGES; w++) {
+      const place = (u, v) => {
+        const a = (-(w + u) / WEDGES) * Math.PI * 2;
+        const r = inner + (outer - inner) * v;
+        return [Math.cos(a) * r, Math.sin(a) * r];
+      };
+      group.add(mountainPatch(44, 20, place, heightAt, material));
+    }
+  }
   return group;
 };
 
-/* Displaced hero boulder with quantized Int8 normals & Uint8 AO. */
-G.boulder = (r = 1, mat = null) => {
-  const geo = new T.IcosahedronGeometry(r, 3);
+/* A named mountain in the middle distance. peaks: [{ x, z, r, h }] */
+G.massif = (peaks, { snowY = 45, seed = 0, cell = 3.2 } = {}) => {
+  const DEPTH = 0.75; // Narrower along Z, as a ridge seen from the front
+  const minX = Math.min(...peaks.map((p) => p.x - p.r)), maxX = Math.max(...peaks.map((p) => p.x + p.r));
+  const minZ = Math.min(...peaks.map((p) => p.z - p.r * DEPTH)), maxZ = Math.max(...peaks.map((p) => p.z + p.r * DEPTH));
+  const heightAt = (x, z) => {
+    let top = 0;
+    for (const p of peaks) {
+      const d = Math.hypot(x - p.x, (z - p.z) / DEPTH) / p.r;
+      if (d < 1) top = Math.max(top, p.h * Math.pow(1 - d, 1.12));
+    }
+    const rough = ridged(x * 0.021 + seed, z * 0.021 + seed * 1.7);
+    return top * (0.72 + rough * 0.6) + rough * 6 - 14;
+  };
+  const cols = Math.ceil((maxX - minX) / cell), rows = Math.ceil((maxZ - minZ) / cell);
+  return mountainPatch(cols, rows, (u, v) => [minX + (maxX - minX) * u, minZ + (maxZ - minZ) * v], heightAt, mountainMaterial(snowY));
+};
+
+const seededRandom = (seed) => {
+  let v = (Math.floor(seed) * 7919 + 17) % 2147483647;
+  return () => (v = (v * 16807) % 2147483647) / 2147483647;
+};
+
+/* A rock split along flat faces, like frost-shattered granite. */
+G.rockGeometry = (r = 1, detail = 8, seed = 1, flatten = 0.74) => {
+  let geo = new T.IcosahedronGeometry(1, detail);
+  geo.deleteAttribute('normal');
+  geo.deleteAttribute('uv');
+  geo = mergeVertices(geo);
+  const rnd = seededRandom(seed);
+  for (let i = 0; i < 6; i++) rnd();
+  const cuts = Array.from({ length: 13 }, () => {
+    const y = rnd() * 2 - 1;
+    const a = rnd() * Math.PI * 2;
+    const k = Math.sqrt(1 - y * y);
+    return { n: new T.Vector3(Math.cos(a) * k, y, Math.sin(a) * k), d: 0.68 + rnd() * 0.26 };
+  });
   const p = geo.attributes.position;
-  const aoQ = new Uint8Array(p.count);
+  const uv = new Float32Array(p.count * 2);
+  const ao = new Uint8Array(p.count);
   const v = new T.Vector3();
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
-    const k = 0.68 + 0.62 * ridged((v.x / r) * 1.8 + v.z / r + 5.2, (v.y / r) * 1.8 - v.z / r + 1.4);
-    v.multiplyScalar(k);
-    p.setXYZ(i, v.x, v.y * 0.74, v.z);
-    aoQ[i] = Math.round(Math.max(0.54, Math.min(1.0, 0.74 + (v.y / r) * 0.28)) * 255);
+    for (let pass = 0; pass < 2; pass++) {
+      for (const c of cuts) {
+        const over = v.dot(c.n) - c.d;
+        if (over > 0) v.addScaledVector(c.n, -over);
+      }
+    }
+    v.multiplyScalar(1.06 + (ridged(v.x * 1.7 + seed, v.y * 1.7 + v.z * 1.3 + 4.1) - 0.35) * 0.17);
+    ao[i] = Math.round(T.MathUtils.clamp(0.76 + v.y * 0.3, 0.52, 1) * 255);
+    v.set(v.x * r, v.y * r * flatten, v.z * r);
+    p.setXYZ(i, v.x, v.y, v.z);
+    uv[i * 2] = (v.x + v.z * 0.6) * 0.8;
+    uv[i * 2 + 1] = (v.y + v.z * 0.6) * 0.8;
   }
-  geo.setAttribute('aAO', new T.BufferAttribute(aoQ, 1, true));
+  geo.setAttribute('uv', new T.BufferAttribute(uv, 2));
+  geo.setAttribute('aAO', new T.BufferAttribute(ao, 1, true));
   geo.computeVertexNormals();
-  const nArr = geo.attributes.normal.array;
-  const nQ = new Int8Array(nArr.length);
-  for (let i = 0; i < nArr.length; i++) nQ[i] = Math.max(-127, Math.min(127, Math.round(nArr[i] * 127)));
-  geo.setAttribute('normal', new T.BufferAttribute(nQ, 3, true));
-  const m = new T.Mesh(geo, mat || G.rockMaterial(14, true));
+  return geo;
+};
+
+let boulderSeed = 0;
+G.boulder = (r = 1, mat = null) => {
+  const m = new T.Mesh(G.rockGeometry(r, 8, ++boulderSeed % 40), mat || G.rockMaterial(14, true));
   m.castShadow = m.receiveShadow = true;
   return m;
 };
 
-/* ---------- Quadrant-Chunked 3-Variant Quantized PBR Scree Rocks (Frustum-Culled!) ---------- */
+/* Large outcrops on the slopes around the map. They have no collision, so `inner` must be
+   the playable rectangle. */
+G.crags = (heightAt, { inner, area, n = 44, mat, exclude = null }) => {
+  const group = new T.Group();
+  const lists = [[], []];
+  const half = area / 2 - 6;
+  const o = new T.Object3D();
+  let placed = 0;
+  for (let t = 0; placed < n && t < n * 14; t++) {
+    const x = (Math.random() * 2 - 1) * half;
+    const z = (Math.random() * 2 - 1) * half;
+    const s = 1.8 + Math.random() * Math.random() * 4.4;
+    const gap = s * 1.6 + 2; // Clear of anyone standing at the edge
+    if (x > inner.minX - gap && x < inner.maxX + gap && z > inner.minZ - gap && z < inner.maxZ + gap) continue;
+    if (exclude && exclude(x, z)) continue;
+    const y = heightAt(x, z);
+    const slope = Math.hypot(heightAt(x + 1.5, z) - y, heightAt(x, z + 1.5) - y) / 1.5;
+    if (slope < 0.3 && Math.random() < 0.7) continue;
+    o.position.set(x, y - s * 0.12, z);
+    o.rotation.set((Math.random() - 0.5) * 0.5, Math.random() * 6.28, (Math.random() - 0.5) * 0.5);
+    o.scale.set(s * (0.9 + Math.random() * 0.5), s * (0.8 + Math.random() * 0.9), s);
+    o.updateMatrix();
+    lists[placed % 2].push(o.matrix.clone());
+    placed++;
+  }
+  lists.forEach((list, k) => {
+    if (!list.length) return;
+    const im = new T.InstancedMesh(G.rockGeometry(1, 6, 51 + k, 0.9), mat, list.length);
+    list.forEach((m, i) => im.setMatrixAt(i, m));
+    im.receiveShadow = true;
+    im.computeBoundingSphere();
+    group.add(im);
+  });
+  return group;
+};
+
+/* Low snow banks on the sheltered side of cover, plus `n` loose ones. Ground below minY stays bare. */
+G.snowDrifts = (heightAt, obstacles, { minY = 0, n = 24, bounds }) => {
+  const spots = obstacles
+    .filter((o) => !o.isRoof && heightAt(o.x, o.z) > minY)
+    .map((o) => ({ x: o.x + o.r * 0.75, z: o.z + o.r * 0.3, r: o.r * (1.1 + Math.random() * 0.4) }));
+  for (let i = 0; i < n; i++) {
+    const x = T.MathUtils.lerp(bounds.minX, bounds.maxX, Math.random());
+    const z = T.MathUtils.lerp(bounds.minZ, bounds.maxZ, Math.random());
+    if (heightAt(x, z) > minY) spots.push({ x, z, r: 1.2 + Math.random() * 2.2 });
+  }
+
+  const RINGS = 6, SEGS = 18;
+  const pos = [], col = [], idx = [];
+  for (let j = 0; j <= RINGS; j++) {
+    const d = j / RINGS;
+    for (let i = 0; i <= SEGS; i++) {
+      const a = (-i / SEGS) * Math.PI * 2;
+      pos.push(Math.cos(a) * d, Math.pow(1 - d * d, 2) * 0.24, Math.sin(a) * d);
+      col.push(1, 1, 1, 1 - Math.pow(d, 2.2));
+      if (j < RINGS && i < SEGS) {
+        const p = j * (SEGS + 1) + i;
+        const q = p + SEGS + 1;
+        idx.push(p, q, p + 1, p + 1, q, q + 1);
+      }
+    }
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new T.Float32BufferAttribute(col, 4));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mat = new T.MeshStandardMaterial({
+    color: 0xdde4ee,
+    roughness: 0.7,
+    envMapIntensity: 0.6,
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const im = new T.InstancedMesh(geo, mat, Math.max(1, spots.length));
+  const o = new T.Object3D();
+  const up = new T.Vector3(0, 1, 0);
+  const normal = new T.Vector3();
+  const tilt = new T.Quaternion();
+  spots.forEach((s, i) => {
+    normal.set(heightAt(s.x - 0.8, s.z) - heightAt(s.x + 0.8, s.z), 1.6, heightAt(s.x, s.z - 0.8) - heightAt(s.x, s.z + 0.8)).normalize();
+    o.position.set(s.x, heightAt(s.x, s.z) + 0.02, s.z);
+    o.quaternion.setFromAxisAngle(up, Math.random() * 0.6 - 0.3).premultiply(tilt.setFromUnitVectors(up, normal));
+    o.scale.set(s.r * 1.5, s.r * 0.8, s.r);
+    o.updateMatrix();
+    im.setMatrixAt(i, o.matrix);
+  });
+  im.count = spots.length;
+  im.receiveShadow = true;
+  im.computeBoundingSphere();
+  return im;
+};
+
+/* ---------- Quadrant-Chunked 3-Variant PBR Scree Rocks (Frustum-Culled!) ---------- */
 G.screeRocks = (heightAt, n = 420, area = 170, excludeFn = null) => {
   const group = new T.Group();
   const rDiff = loadTerrainMapPair('rock', 'Diffuse', true);
@@ -1312,22 +1663,7 @@ G.screeRocks = (heightAt, n = 420, area = 170, excludeFn = null) => {
   subscribeMap(rDiff, (tex) => { mat.map = tex; mat.needsUpdate = true; });
   subscribeMap(rNor, (tex) => { mat.normalMap = tex; mat.needsUpdate = true; });
 
-  const variants = [0, 1, 2].map((seed) => {
-    const geo = new T.IcosahedronGeometry(0.32, 1);
-    const p = geo.attributes.position;
-    const v = new T.Vector3();
-    for (let i = 0; i < p.count; i++) {
-      v.fromBufferAttribute(p, i);
-      const disp = 0.72 + 0.55 * noise(v.x * 5 + seed * 3.7, v.z * 5 - v.y * 3 + seed * 2.1);
-      p.setXYZ(i, v.x * disp * (1.1 + seed * 0.14), v.y * disp * (0.48 + (seed % 2) * 0.16), v.z * disp * 0.94);
-    }
-    geo.computeVertexNormals();
-    const nArr = geo.attributes.normal.array;
-    const nQ = new Int8Array(nArr.length);
-    for (let i = 0; i < nArr.length; i++) nQ[i] = Math.max(-127, Math.min(127, Math.round(nArr[i] * 127)));
-    geo.setAttribute('normal', new T.BufferAttribute(nQ, 3, true));
-    return geo;
-  });
+  const variants = [0, 1, 2].map((seed) => G.rockGeometry(0.34, 2, 60 + seed, 0.5 + seed * 0.12));
 
   // 4 spatial quadrants -> frustum culls ~65% of scree rocks automatically!
   const qBuckets = Array.from({ length: 4 }, () => [[], [], []]);
@@ -1345,7 +1681,7 @@ G.screeRocks = (heightAt, n = 420, area = 170, excludeFn = null) => {
       rx: (Math.random() - 0.5) * 0.8,
       ry: Math.random() * Math.PI * 2,
       rz: (Math.random() - 0.5) * 0.8,
-      s: 0.55 + Math.random() * 1.85,
+      s: 0.4 + Math.pow(Math.random(), 3) * 2.6, // Mostly rubble, a few big stones
       tint: 0.78 + Math.random() * 0.34,
     });
     placed++;
@@ -1550,38 +1886,69 @@ function scatter(geo, mat, n, area, heightAt, maxY, s0, s1, excludeFn = null, ca
   return mesh;
 }
 
+/* Dry alpine tussocks: leaning blades of mixed height, growing in clumps, in culled tiles. */
 G.grass = (heightAt, n = 3000, area = 90, maxY = 8, excludeFn = null) => {
-  // Curved tapered grass blades with root-to-tip AO & warm dry-gold tip gradient!
-  const blades = [0, 1, 2, 3, 4].map((i) => {
-    const g = new T.PlaneGeometry(0.065, 0.44, 1, 3);
+  const rnd = seededRandom(5);
+  const blades = Array.from({ length: 8 }, (_, i) => {
+    const tall = 0.24 + rnd() * 0.3;
+    const lean = 0.08 + rnd() * 0.2;
+    const g = new T.PlaneGeometry(0.05, tall, 1, 3);
     const pos = g.attributes.position;
     const cols = new Float32Array(pos.count * 3);
     for (let k = 0; k < pos.count; k++) {
-      const y = pos.getY(k) + 0.22; // 0 -> 0.44
-      const t = y / 0.44;
-      const taper = 1.0 - t * 0.88;
-      const bend = t * t * 0.14;
-      pos.setXYZ(k, pos.getX(k) * taper, y, bend);
-      // Dark olive root -> sunlit warm dry Himalayan grass tip
-      cols[k * 3] = 0.24 + t * 0.56;
-      cols[k * 3 + 1] = 0.26 + t * 0.48;
-      cols[k * 3 + 2] = 0.14 + t * 0.18;
+      const y = pos.getY(k) + tall / 2;
+      const t = y / tall;
+      pos.setXYZ(k, pos.getX(k) * (1 - t * 0.9), y, t * t * lean);
+      // Dark root to straw tip
+      cols[k * 3] = 0.16 + t * 0.6;
+      cols[k * 3 + 1] = 0.16 + t * 0.48;
+      cols[k * 3 + 2] = 0.09 + t * 0.2;
     }
     g.setAttribute('color', new T.BufferAttribute(cols, 3));
-    g.rotateY((i / 5) * Math.PI * 2 + i * 0.35);
-    g.translate(Math.cos(i * 1.3) * 0.07, 0, Math.sin(i * 1.3) * 0.07);
+    const a = (i / 8) * Math.PI * 2 + rnd() * 0.6;
+    g.rotateY(a);
+    g.translate(Math.sin(a) * 0.05, 0, Math.cos(a) * 0.05);
     g.computeVertexNormals();
     return g;
   });
-  const mat = windy(
-    new T.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.92,
-      side: T.DoubleSide,
-      envMapIntensity: 0.5,
-    })
-  );
-  return scatter(mergeGeometries(blades), mat, n, area, heightAt, maxY, 0.55, 1.35, excludeFn, false);
+  const geo = mergeGeometries(blades);
+  const mat = windy(new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: T.DoubleSide, envMapIntensity: 0.5 }));
+
+  const TILES = 4;
+  const tiles = Array.from({ length: TILES * TILES }, () => []);
+  for (let t = 0, count = 0; count < n && t < n * 10; t++) {
+    const x = (Math.random() - 0.5) * area;
+    const z = (Math.random() - 0.5) * area;
+    if (noise(x * 0.16 + 40, z * 0.16 + 40) < 0.45 + Math.random() * 0.15) continue;
+    const y = heightAt(x, z);
+    if (y > maxY || (excludeFn && excludeFn(x, z, y))) continue;
+    const i = Math.min(TILES - 1, Math.floor((x / area + 0.5) * TILES));
+    const j = Math.min(TILES - 1, Math.floor((z / area + 0.5) * TILES));
+    tiles[j * TILES + i].push([x, y, z]);
+    count++;
+  }
+  const group = new T.Group();
+  const o = new T.Object3D();
+  const c = new T.Color();
+  for (const tile of tiles) {
+    if (!tile.length) continue;
+    const im = new T.InstancedMesh(geo, mat, tile.length);
+    tile.forEach(([x, y, z], i) => {
+      o.position.set(x, y - 0.03, z);
+      o.rotation.y = Math.random() * Math.PI * 2;
+      const s = 0.7 + Math.random() * 0.9;
+      o.scale.set(s, s * (0.75 + Math.random() * 0.5), s);
+      o.updateMatrix();
+      im.setMatrixAt(i, o.matrix);
+      const green = noise(x * 0.05 + 9, z * 0.05 + 3); // Greener hollows, straw elsewhere
+      const v = 0.8 + Math.random() * 0.35;
+      im.setColorAt(i, c.setRGB(v * (1.05 - green * 0.3), v, v * (0.95 - green * 0.15)));
+    });
+    im.receiveShadow = true;
+    im.computeBoundingSphere();
+    group.add(im);
+  }
+  return group;
 };
 
 G.junipers = (heightAt, n = 60, area = 110, maxY = 7, excludeFn = null) => {
@@ -1651,73 +2018,175 @@ G.junipers = (heightAt, n = 60, area = 110, maxY = 7, excludeFn = null) => {
   return g;
 };
 
-/* ---------- iGPU-Fast Volumetric + Cirrus Cloud Dome (10 IGN-dithered steps + Henyey-Greenstein glow!) ---------- */
-G.clouds = (sunDir) => {
-  const m = new T.ShaderMaterial({
-    side: T.BackSide,
-    transparent: true,
-    depthWrite: false,
-    uniforms: {
-      uTime: G.time,
-      sun: { value: sunDir.clone() },
-      uSunCol: G.fogUniforms.uSunScatterColor,
-      uSkyCol: G.fogUniforms.uFogHorizonColor,
-    },
-    vertexShader:
-      'varying vec3 w;void main(){w=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(w,1.);}',
-    fragmentShader: `uniform float uTime;uniform vec3 sun, uSunCol, uSkyCol;varying vec3 w;
-      float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(0.06711056,0.00583715))));}
-      float h3(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
-      float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-        return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
-                   mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1)),f.x),f.y),f.z);}
-      float dens(vec3 p){
-        vec3 q = p * 0.045 + vec3(uTime * 0.025, 0.0, uTime * 0.008);
-        float v = n3(q) * 0.62 + n3(q * 2.4) * 0.38;
-        return smoothstep(0.50, 0.78, v) * smoothstep(38., 46., p.y) * smoothstep(66., 52., p.y);
-      }
-      void main(){
-        vec3 d = normalize(w - cameraPosition);
-        if(d.y < 0.025) discard;
-        // Henyey-Greenstein forward scattering gives warm golden-hour silver lining around sun!
-        float cosT = dot(d, sun);
-        float g = 0.62;
-        float hg = (1.0 - g*g) / pow(max(1.0 + g*g - 2.0*g*cosT, 0.05), 1.5);
-        float phase = 0.35 + min(hg * 0.32, 1.45);
+/* Places a dome at the far plane, centred on the camera. */
+const SKY_VERTEX = `varying vec3 vDir;
+  void main(){
+    vDir = position;
+    gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
+    gl_Position.z = gl_Position.w * 0.99999;
+  }`;
 
-        float a = (38.0 - cameraPosition.y) / d.y;
-        float b = min((66.0 - cameraPosition.y) / d.y, a + 115.0);
-        float st = (b - a) / 10.0;
-        float t = a + st * ign(gl_FragCoord.xy);
-        float al = 0.0;
-        vec3 c = vec3(0.0);
-        vec3 shadowCol = mix(vec3(0.28, 0.32, 0.44), uSkyCol * 0.75, 0.45);
-        vec3 litCol = mix(vec3(1.05, 0.94, 0.80), uSunCol * 1.28, 0.65);
+/* ---------- Cloud Dome: ray-marched once into a sky map, then a single texture read per pixel ---------- */
+G.clouds = (sunDir, { cover = 0.48, light = 1, shade = 1 } = {}) => {
+  const SIZE = 1024;
+  const target = new T.WebGLRenderTarget(SIZE, SIZE, { type: T.HalfFloatType, depthBuffer: false });
+  let baked = false;
 
-        for(int i = 0; i < 10; i++){
-          vec3 p = cameraPosition + d * t;
-          float q = dens(p);
-          if(q > 0.01){
-            float lightTrans = clamp((q - dens(p + sun * 5.5)) * 1.7 + 0.52, 0.0, 1.0);
-            float s = 1.0 - exp(-q * st * 0.16);
-            c += (1.0 - al) * s * mix(shadowCol, litCol * phase, lightTrans);
-            al += (1.0 - al) * s;
-          }
-          t += st;
-          if(al > 0.94) break;
+  const bake = (renderer) => {
+    const material = new T.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        sun: { value: sunDir.clone() },
+        uSunCol: G.fogUniforms.uSunScatterColor,
+        uSkyCol: G.fogUniforms.uFogHorizonColor,
+        uCover: { value: cover },
+        uLight: { value: light },
+        uShade: { value: shade },
+      },
+      vertexShader: 'varying vec2 v;void main(){v=uv*2.-1.;gl_Position=vec4(position.xy,0.,1.);}',
+      fragmentShader: `uniform vec3 sun, uSunCol, uSkyCol;
+        uniform float uCover, uLight, uShade;
+        varying vec2 v;
+        float h3(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+        float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+          return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
+                     mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1)),f.x),f.y),f.z);}
+        float layer(float y){
+          float h = (y - 38.0) / 28.0;
+          return smoothstep(0.0, 0.22, h) * (1.0 - smoothstep(0.45, 1.0, h));
         }
-        // Subtle high-altitude wispy Himalayan cirrus streak
-        vec2 cuv = d.xz / max(d.y, 0.12) * 0.42 + vec2(uTime * 0.008, 0.0);
-        float cirrus = smoothstep(0.58, 0.86, n3(vec3(cuv, 1.7)) * 0.7 + n3(vec3(cuv * 2.6, 3.1)) * 0.3) * 0.24 * smoothstep(0.05, 0.35, d.y);
-        c += (1.0 - al) * cirrus * mix(uSkyCol, uSunCol, clamp(cosT * 0.5 + 0.5, 0.0, 1.0));
-        al = clamp(al + cirrus * (1.0 - al), 0.0, 1.0);
-        float horizonFade = smoothstep(0.025, 0.20, d.y);
-        gl_FragColor = vec4(c / max(al, 0.001), al * horizonFade);
-      }`,
-  });
-  const mesh = new T.Mesh(new T.BoxGeometry(650, 220, 650), m);
-  // Render after opaque terrain (Early-Z skips hidden cloud pixels!) and before water/particles
-  mesh.renderOrder = -1;
+        float dens(vec3 p){
+          float env = layer(p.y);
+          if(env <= 0.0) return 0.0;
+          vec3 q = p * vec3(0.052, 0.075, 0.052) + 31.7;
+          float n = n3(q) * 0.52 + n3(q * 2.1 + 5.2) * 0.26 + n3(q * 4.3 + 9.1) * 0.14 + n3(q * 8.7 + 2.3) * 0.08;
+          return smoothstep(1.0 - uCover, 1.26 - uCover, n) * env;
+        }
+        float densCoarse(vec3 p){
+          vec3 q = p * vec3(0.052, 0.075, 0.052) + 31.7;
+          return smoothstep(1.0 - uCover, 1.26 - uCover, n3(q) * 0.64 + n3(q * 2.1 + 5.2) * 0.36) * layer(p.y);
+        }
+        void main(){
+          // Stereographic map of the upper hemisphere: centre = zenith, unit circle = horizon
+          float r2 = dot(v, v);
+          if(r2 > 1.0){ gl_FragColor = vec4(0.0); return; }
+          vec3 d = vec3(2.0 * v.x, 1.0 - r2, 2.0 * v.y) / (1.0 + r2);
+
+          float cosT = dot(d, sun);
+          float g = 0.62;
+          float hg = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * cosT, 0.05), 1.5);
+          float phase = 0.4 + min(hg * 0.32, 1.35);
+          vec3 shadowCol = mix(vec3(0.28, 0.32, 0.44), uSkyCol * 0.75, 0.45) * uShade;
+          vec3 litCol = mix(vec3(1.05, 0.94, 0.80), uSunCol * 1.28, 0.65) * uLight;
+
+          float a = 38.0 / (d.y + 0.06);
+          float b = min(66.0 / (d.y + 0.06), a + 95.0);
+          float rise = (d.y + 0.06); // Flattens the layer near the horizon, like a curved sky
+          float st = (b - a) / 28.0;
+          float t = a + st * 0.5;
+          float al = 0.0;
+          vec3 c = vec3(0.0);
+          for(int i = 0; i < 28; i++){
+            vec3 p = vec3(d.x * t, rise * t, d.z * t);
+            float q = dens(p);
+            if(q > 0.01){
+              float depth = densCoarse(p + sun * 3.0 + vec3(0.0, 1.0, 0.0)) * 3.0 + densCoarse(p + sun * 8.0 + vec3(0.0, 2.5, 0.0)) * 5.0;
+              float lit = exp(-depth * 0.34) * (0.55 + 0.45 * q);
+              float s = 1.0 - exp(-q * st * 0.2);
+              vec3 col = shadowCol * (0.75 + 0.5 * clamp((p.y - 38.0) / 28.0, 0.0, 1.0)) + litCol * phase * lit;
+              c += (1.0 - al) * s * col;
+              al += (1.0 - al) * s;
+            }
+            t += st;
+            if(al > 0.97) break;
+          }
+          // High, thin cirrus
+          vec2 cuv = d.xz / (d.y + 0.15) * vec2(0.9, 2.2);
+          float wisps = n3(vec3(cuv, 1.7)) * 0.6 + n3(vec3(cuv * 2.7, 3.1)) * 0.28 + n3(vec3(cuv * 6.1, 7.7)) * 0.12;
+          float cirrus = smoothstep(0.52, 0.86, wisps) * 0.3 * smoothstep(0.05, 0.35, d.y);
+          c += (1.0 - al) * cirrus * mix(uSkyCol * uShade, uSunCol * uLight, clamp(cosT * 0.5 + 0.5, 0.0, 1.0));
+          al += cirrus * (1.0 - al);
+          gl_FragColor = vec4(c, al);
+        }`,
+    });
+    const quad = new FullScreenQuad(material);
+    const previous = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    quad.render(renderer);
+    renderer.setRenderTarget(previous);
+    quad.dispose();
+    material.dispose();
+  };
+
+  const mesh = new T.Mesh(
+    new T.SphereGeometry(10, 32, 16),
+    new T.ShaderMaterial({
+      side: T.BackSide,
+      transparent: true,
+      depthWrite: false,
+      uniforms: { uMap: { value: target.texture }, uTime: G.time, uOpacity: { value: 1 } },
+      vertexShader: SKY_VERTEX,
+      fragmentShader: `uniform sampler2D uMap;
+        uniform float uTime, uOpacity;
+        varying vec3 vDir;
+        void main(){
+          vec3 d = normalize(vDir);
+          if(d.y < 0.01) discard;
+          float a = uTime * 0.0004; // Slow drift around the zenith
+          vec2 p = vec2(d.x * cos(a) - d.z * sin(a), d.x * sin(a) + d.z * cos(a)) / (1.0 + d.y);
+          vec4 c = texture2D(uMap, p * 0.5 + 0.5);
+          gl_FragColor = vec4(c.rgb / max(c.a, 0.001), c.a * smoothstep(0.01, 0.16, d.y) * uOpacity);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    })
+  );
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -1; // After opaque terrain, before water and particles
+  mesh.onBeforeRender = (renderer) => {
+    if (baked) return;
+    baked = true;
+    bake(renderer);
+  };
+  mesh.userData.dispose = () => target.dispose();
+  return mesh;
+};
+
+/* ---------- Plain gradient sky for night and storm, matched to the fog colour at the horizon ---------- */
+G.gradientSky = (topColor, disc = 0x000000) => {
+  const mesh = new T.Mesh(
+    new T.SphereGeometry(10, 32, 16),
+    new T.ShaderMaterial({
+      side: T.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uTop: { value: topColor },
+        uDisc: { value: new T.Color(disc) },
+        uHorizon: G.fogUniforms.uFogHorizonColor,
+        uSunDir: G.fogUniforms.uSunDir,
+        uSunCol: G.fogUniforms.uSunScatterColor,
+        uPower: G.fogUniforms.uSunScatterPower,
+        uStrength: G.fogUniforms.uSunScatterStrength,
+      },
+      vertexShader: SKY_VERTEX,
+      fragmentShader: `uniform vec3 uTop, uDisc, uHorizon, uSunDir, uSunCol;
+        uniform float uPower, uStrength;
+        varying vec3 vDir;
+        void main(){
+          vec3 d = normalize(vDir);
+          float toSun = max(dot(d, uSunDir), 0.0);
+          vec3 c = mix(uHorizon, uTop, pow(clamp(d.y, 0.0, 1.0), 0.55));
+          c = mix(c, uSunCol, clamp(pow(toSun, uPower) * uStrength, 0.0, 0.92));
+          c += uDisc * smoothstep(0.99984, 0.99992, toSun);
+          gl_FragColor = vec4(c, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    })
+  );
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 10; // Last of the opaque objects, so hidden sky costs nothing
   return mesh;
 };
 

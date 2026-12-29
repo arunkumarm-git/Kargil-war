@@ -1,7 +1,5 @@
 /* Unified Quaternius GLB / GLTF / FBX + Procedural Fallback Asset Loader.
-   - Shares one cached download across many soldiers using SkeletonUtils.clone().
-   - Drives all 43 embedded skeletal animations in models/characters/soldier_ual.glb.
-   - Attaches real Quaternius FBX rifles onto the hand_r bone!
+   - Soldiers come from soldier-rig.js, weapons from weapon-models.js.
    - Falls back cleanly to articulated procedural rigs if any file is absent or still loading. */
 import { THREE } from './three-global.js';
 import '../kargil-assets.js';
@@ -9,7 +7,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { createTacticalSoldier, createShepherd, createMountainGoat, createYak, createRifle } from './characters.js';
+import { createTacticalSoldier, createShepherd, createMountainGoat, createYak } from './characters.js';
+import { createSkinnedSoldier, registerSoldierAsset, soldierReady } from './soldier-rig.js';
+import { createWeapon } from './weapon-models.js';
+import { createBunker, createCampfire, createSandbagWall, createTruck } from './scenery-props.js';
+
+const BUILT_PROPS = { bunker: createBunker, bonfire: createCampfire, sandbagWall: createSandbagWall, truck: createTruck };
 
 const gltfLoader = new GLTFLoader();
 gltfLoader.setMeshoptDecoder(MeshoptDecoder);
@@ -65,6 +68,30 @@ async function loadFbxCached(path) {
   }
 }
 
+const SOLDIER_TEXTURES = ['indian', 'driver', 'enemy', 'flanker', 'shepherd'];
+
+async function loadSoldier() {
+  try {
+    const loader = new THREE.TextureLoader();
+    const texture = async (name) => {
+      const t = await loader.loadAsync(`models/characters/soldier_${name}.jpg`);
+      t.flipY = false; // glTF UV convention
+      t.anisotropy = 4;
+      t.userData.shared = true;
+      return t;
+    };
+    const [gltf, normalMap, ...maps] = await Promise.all([
+      gltfLoader.loadAsync('models/characters/soldier.glb'),
+      texture('normal'),
+      ...SOLDIER_TEXTURES.map(texture),
+    ]);
+    maps.forEach((t) => (t.colorSpace = THREE.SRGBColorSpace));
+    registerSoldierAsset(gltf, Object.fromEntries(SOLDIER_TEXTURES.map((n, i) => [n, maps[i]])), normalMap);
+  } catch (err) {
+    console.warn('Soldier model failed to load, using the simple figures:', err?.message || err);
+  }
+}
+
 /* Preload our selected Quaternius runtime assets once during app startup. */
 export async function preloadRuntimeModels() {
   if (preloadPromise) return preloadPromise;
@@ -77,15 +104,9 @@ export async function preloadRuntimeModels() {
       'models/props/yak.gltf',
       'models/props/goat.gltf',
     ];
-    for (const role of ['arjun', 'thapa', 'rao', 'joseph', 'imran', 'enemy', 'shepherd']) {
-      const p = `models/characters/${role}.glb`;
-      if (hasAsset(p)) gltfs.push(p);
-    }
+    tasks.push(loadSoldier());
     for (const p of gltfs) if (hasAsset(p)) tasks.push(loadGltfCached(p));
     const fbxs = [
-      'models/weapons/insas.fbx',
-      'models/weapons/slr.fbx',
-      'models/weapons/carbine.fbx',
       'models/equipment/radio.fbx',
       'models/equipment/backpack.fbx',
       'models/equipment/canteen.fbx',
@@ -95,8 +116,6 @@ export async function preloadRuntimeModels() {
       'models/equipment/scope.fbx',
       'models/equipment/bipod.fbx',
       'models/structures/tent.fbx',
-      'models/props/bonfire.fbx',
-      'models/props/bonfire_fire.fbx',
       'models/props/ration_can.fbx',
       'models/props/gas_can.fbx',
       'models/props/wood_log.fbx',
@@ -129,62 +148,10 @@ function normalizeToHeight(obj, targetHeight) {
   obj.position.y -= box2.min.y;
 }
 
-function normalizeToLength(obj, targetLength) {
-  obj.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(obj);
-  const size = box.getSize(new THREE.Vector3());
-  const maxDim = Math.max(size.x, size.y, size.z);
-  if (maxDim > 0.001) obj.scale.multiplyScalar(targetLength / maxDim);
-}
-
-/* Instantiate a real Quaternius FBX gun scaled cleanly in meters! */
-export function createWeaponModel(weaponId = 'insas') {
-  const map = {
-    insas: { path: 'models/weapons/insas.fbx', len: 0.92 },
-    slr: { path: 'models/weapons/slr.fbx', len: 1.08 },
-    smg: { path: 'models/weapons/carbine.fbx', len: 0.62 },
-    carbine: { path: 'models/weapons/carbine.fbx', len: 0.62 },
-  };
-  const spec = map[weaponId] || map.insas;
-  const cached = fbxCache.get(spec.path);
-  if (!cached) return null;
-  const clone = cached.clone(true);
-  normalizeToLength(clone, spec.len);
-  // Orient FBX gun so barrel points cleanly along +Z forward (handles X-aligned Quaternius exports!)
-  clone.updateMatrixWorld(true);
-  const b = new THREE.Box3().setFromObject(clone);
-  const sz = b.getSize(new THREE.Vector3());
-  if (sz.x > sz.z) {
-    clone.rotation.y = -Math.PI * 0.5;
-  }
-  // Center gun nicely at grip height
-  clone.updateMatrixWorld(true);
-  const b2 = new THREE.Box3().setFromObject(clone);
-  const c2 = b2.getCenter(new THREE.Vector3());
-  clone.position.sub(new THREE.Vector3(c2.x, c2.y, c2.z - sz.x * 0.12));
-
-  clone.traverse((o) => {
-    if (o.isMesh) {
-      o.castShadow = true;
-      o.receiveShadow = true;
-      const m = o.material;
-      if (m && m.clone) {
-        const cm = m.clone();
-        cm.metalness = 0.58;
-        cm.roughness = 0.45;
-        o.material = cm;
-      }
-    }
-  });
-  return clone;
-}
-
 /* Instantiate an optional Quaternius Survival/Animal asset scaled cleanly. */
 export function tryCreateProp(name, targetHeight = 1.2) {
   const fbxMap = {
     tent: 'models/structures/tent.fbx',
-    bonfire: 'models/props/bonfire.fbx',
-    bonfire_fire: 'models/props/bonfire_fire.fbx',
     radio: 'models/equipment/radio.fbx',
     medkit: 'models/equipment/medkit.fbx',
     ration_can: 'models/props/ration_can.fbx',
@@ -264,287 +231,27 @@ export function tryCreateProp(name, targetHeight = 1.2) {
   return null;
 }
 
-/* Role-tinted cloth palette for Quaternius UAL1_Standard.glb humanoid soldiers */
-function roleTint(who) {
-  switch (who) {
-    case 'arjun':
-    case 'thapa':
-    case 'rao':
-    case 'joseph':
-    case 'imran':
-      return 0x5c663b; // Indian Army olive drab
-    case 'shepherd':
-      return 0x876f56; // Warm Ladakhi wool phiran
-    case 'caller':
-      return 0x6a5c44; // Enemy radio operator
-    case 'flanker':
-      return 0x4f493d; // Dark recon flanker
-    case 'gunner':
-      return 0x5e5440; // Heavy gunner
-    default:
-      return 0x7b715c; // Enemy drab tan
-  }
-}
-
-/* Map our tactical pose names -> actual clip names inside UAL1_Standard.glb! */
-const POSE_TO_CLIP = {
-  idle: ['Idle_Loop'],
-  walk: ['Walk_Loop'],
-  sprint: ['Sprint_Loop', 'Jog_Fwd_Loop'],
-  crouch: ['Crouch_Idle_Loop'],
-  crouchAim: ['Crouch_Idle_Loop'],
-  peekLeft: ['Pistol_Aim_Neutral', 'Idle_Loop'],
-  peekRight: ['Pistol_Aim_Neutral', 'Idle_Loop'],
-  aim: ['Pistol_Aim_Neutral', 'Pistol_Idle_Loop'],
-  reload: ['Pistol_Reload', 'Interact'],
-  radio: ['Fixing_Kneeling', 'Crouch_Idle_Loop'],
-  throw: ['Pistol_Shoot', 'Interact'],
-  pointUp: ['Idle_Talking_Loop', 'Idle_Loop'],
-  warn: ['Idle_Talking_Loop', 'Idle_Loop'],
-  point: ['Idle_Talking_Loop', 'Idle_Loop'],
-  flinch: ['Hit_Chest', 'Hit_Head'],
-  dead: ['Death01'],
-};
-
-/* Primary character factory:
-   - Uses a named clothed GLB ONLY when present (e.g. models/characters/arjun.glb, enemy.glb).
-   - Otherwise uses our clothed, camo-textured, brown-skinned articulated tactical soldiers
-     equipped with REAL Quaternius FBX rifles (insas.fbx / slr.fbx / carbine.fbx)!
-   - Avoids using the bare green UAL1 mannequin mesh as a soldier skin. */
+/* Soldiers use the skinned rig; the older articulated figures remain only as a fallback
+   for when models/characters/soldier.glb could not be loaded. */
 export function createSoldier(who = 'arjun', weaponId = 'insas') {
-  const namedPath = `models/characters/${who}.glb`;
-  const entry = hasAsset(namedPath) ? glbCache.get(namedPath) : null;
-  if (!entry) {
-    if (who === 'shepherd') return createShepherd();
-    const soldier = createTacticalSoldier(who, weaponId);
-    // Use preloaded sculpted Quaternius FBX rifles when available; fall back to procedural createRifle!
-    const attachRealOrFallback = (wId) => {
-      if (wId === 'rl1') {
-        if (soldier.userData.parts?.rifle) soldier.userData.parts.rifle.visible = false;
-        return;
-      }
-      if (who === 'driver') return;
-      const realGun = createWeaponModel(wId);
-      if (realGun && soldier.userData.attachWeaponVisual) {
-        soldier.userData.attachWeaponVisual(realGun);
-        return;
-      }
-      const nextGun = createRifle(wId);
-      if (nextGun && soldier.userData.attachWeaponVisual) {
-        soldier.userData.attachWeaponVisual(nextGun);
-      }
-    };
-    attachRealOrFallback(weaponId);
-    soldier.userData.swapWeaponModel = attachRealOrFallback;
-    return soldier;
-  }
-
-  const root = new THREE.Group();
-  const rig = SkeletonUtils.clone(entry.scene);
-  normalizeToHeight(rig, 1.76);
-  root.add(rig);
-
-  const isEnemy = ['enemy', 'caller', 'flanker', 'gunner'].includes(who);
-  const tint = new THREE.Color(roleTint(who));
-  let headBone = null;
-  let rightHandBone = null;
-  let spineBone = null;
-
-  rig.traverse((o) => {
-    if (o.isBone || o.type === 'Bone') {
-      const n = o.name.toLowerCase();
-      if (n === 'head') headBone = o;
-      else if (n === 'hand_r') rightHandBone = o;
-      else if (n === 'spine_03') spineBone = o;
-    }
-    if (o.isMesh) {
-      o.castShadow = true;
-      o.receiveShadow = true;
-      const mat = o.material ? o.material.clone() : new THREE.MeshStandardMaterial({ roughness: 0.85 });
-      if (mat.color) mat.color.copy(tint);
-      mat.roughness = 0.88;
-      mat.metalness = 0.05;
-      o.material = mat;
-    }
-  });
-
-  // Attach recognizable silhouette gear onto bones!
-  const helmetColor = who === 'caller' ? 0x6b6048 : who === 'flanker' ? 0x454135 : isEnemy ? 0x867e67 : 0x3f4726;
-  if (headBone) {
-    if (who === 'shepherd') {
-      const turban = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.16, 0.14, 10),
-        new THREE.MeshStandardMaterial({ color: 0xe3d8c3, roughness: 0.94 })
-      );
-      turban.position.set(0, 0.16, 0);
-      headBone.add(turban);
-    } else {
-      const helmet = new THREE.Mesh(
-        new THREE.SphereGeometry(0.165, 10, 8),
-        new THREE.MeshStandardMaterial({ color: helmetColor, roughness: 0.72, metalness: 0.15 })
-      );
-      helmet.scale.set(1.0, 0.78, 1.05);
-      helmet.position.set(0, 0.15, 0);
-      helmet.castShadow = true;
-      headBone.add(helmet);
-    }
-  }
-
-  let radioBeacon = null;
-  if (spineBone && who !== 'shepherd') {
-    const pack = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.38, 0.16),
-      new THREE.MeshStandardMaterial({ color: isEnemy ? 0x524c3e : 0x444729, roughness: 0.92 })
-    );
-    pack.position.set(0, 0.08, -0.2);
-    pack.castShadow = true;
-    spineBone.add(pack);
-    if (who === 'imran' || who === 'caller') {
-      const ant = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.008, 0.008, 0.85, 6),
-        new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.4, metalness: 0.8 })
-      );
-      ant.position.set(0.1, 0.48, -0.26);
-      spineBone.add(ant);
-      if (who === 'caller') {
-        radioBeacon = new THREE.Mesh(
-          new THREE.SphereGeometry(0.055, 8, 8),
-          new THREE.MeshBasicMaterial({ color: 0xffa833 })
-        );
-        radioBeacon.position.set(0.1, 0.92, -0.26);
-        spineBone.add(radioBeacon);
-      }
-    }
-    if (who === 'joseph') {
-      const rMat = new THREE.MeshBasicMaterial({ color: 0xc8262b });
-      const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.02), rMat);
-      const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.14, 0.02), rMat);
-      c1.position.set(0, 0.08, -0.29);
-      c2.position.set(0, 0.08, -0.29);
-      spineBone.add(c1, c2);
-    }
-  }
-
-  // Attach real Quaternius FBX rifle onto right hand (or fallback muzzle anchor)
-  const muzzlePoint = new THREE.Object3D();
-  muzzlePoint.position.set(0.15, 1.32, 0.72);
-  root.add(muzzlePoint);
-
-  let attachedWeapon = null;
-  if (who !== 'shepherd' && rightHandBone) {
-    attachedWeapon = createWeaponModel(weaponId);
-    if (attachedWeapon) {
-      attachedWeapon.position.set(0.04, 0.02, 0.12);
-      attachedWeapon.rotation.set(0, Math.PI, Math.PI * 0.5);
-      rightHandBone.add(attachedWeapon);
-    }
-  } else if (who === 'shepherd' && rightHandBone) {
-    const staff = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.02, 0.016, 1.5, 6),
-      new THREE.MeshStandardMaterial({ color: 0x523926, roughness: 0.9 })
-    );
-    staff.position.set(0.02, 0.2, 0.02);
-    rightHandBone.add(staff);
-  }
-
-  // AnimationMixer wiring all 43 clips!
-  const mixer = new THREE.AnimationMixer(rig);
-  const clipByName = new Map(entry.animations.map((c) => [c.name, c]));
-  let currentAction = null;
-  let currentPoseName = '';
-  let flinchTimer = 0;
-
-  const playPoseClip = (pose) => {
-    const candidates = POSE_TO_CLIP[pose] || POSE_TO_CLIP.idle;
-    let clip = null;
-    for (const c of candidates) {
-      if (clipByName.has(c)) {
-        clip = clipByName.get(c);
-        break;
-      }
-    }
-    if (!clip) clip = entry.animations[0];
-    if (!clip) return;
-    const nextAction = mixer.clipAction(clip);
-    if (pose === 'dead') {
-      nextAction.setLoop(THREE.LoopOnce, 1);
-      nextAction.clampWhenFinished = true;
-    } else {
-      nextAction.setLoop(THREE.LoopRepeat, Infinity);
-    }
-    if (currentAction && currentAction !== nextAction) {
-      nextAction.reset().fadeIn(0.16).play();
-      currentAction.fadeOut(0.16);
-    } else if (!currentAction) {
-      nextAction.reset().play();
-    }
-    currentAction = nextAction;
+  if (soldierReady()) return createSkinnedSoldier(who, weaponId);
+  if (who === 'shepherd') return createShepherd();
+  const soldier = createTacticalSoldier(who, weaponId);
+  const swap = (id) => {
+    if (id === 'rl1') soldier.userData.parts.rifle.visible = false;
+    else if (who !== 'driver') soldier.userData.attachWeaponVisual(createWeapon(id));
   };
-
-  playPoseClip('idle');
-  currentPoseName = 'idle';
-
-  root.userData.isRiggedGlb = true;
-  root.userData.muzzlePoint = muzzlePoint;
-  root.userData.helmetColor = helmetColor;
-  root.userData.isEnemy = isEnemy;
-  root.userData.role = who;
-
-  root.userData.triggerFlinch = () => {
-    flinchTimer = 0.25;
-  };
-
-  root.userData.setPose = (pose = 'idle', t = 0, dt = 0.016) => {
-    const safeDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
-    let effectivePose = pose;
-    if (flinchTimer > 0 && pose !== 'dead') {
-      flinchTimer -= safeDt;
-      effectivePose = 'flinch';
-    }
-    if (effectivePose !== currentPoseName) {
-      currentPoseName = effectivePose;
-      playPoseClip(effectivePose);
-    }
-    mixer.update(safeDt);
-
-    if (radioBeacon) {
-      const pulse = pose === 'radio' ? 0.5 + 0.5 * Math.sin(t * 16) : 0.25;
-      radioBeacon.material.color.setHex(
-        pose === 'radio' ? (pulse > 0.5 ? 0xff4422 : 0xffcc44) : 0xffa833
-      );
-      radioBeacon.scale.setScalar(pose === 'radio' ? 1.15 + pulse * 0.65 : 0.8);
-    }
-  };
-
-  root.userData.swapWeaponModel = (newWeaponId) => {
-    if (!rightHandBone || who === 'shepherd') return;
-    if (attachedWeapon) {
-      rightHandBone.remove(attachedWeapon);
-      disposeObject(attachedWeapon);
-      attachedWeapon = null;
-    }
-    attachedWeapon = createWeaponModel(newWeaponId);
-    if (attachedWeapon) {
-      attachedWeapon.position.set(0.04, 0.02, 0.12);
-      attachedWeapon.rotation.set(0, Math.PI, Math.PI * 0.5);
-      rightHandBone.add(attachedWeapon);
-    }
-  };
-
-  root.userData.walk = (s) => {
-    root.userData.setPose(Math.abs(s) > 0.001 ? 'walk' : 'idle', s, 0.025);
-  };
-
-  return root;
+  swap(weaponId);
+  soldier.userData.swapWeaponModel = swap;
+  return soldier;
 }
 
 export function createAsset(kind, ...args) {
+  if (BUILT_PROPS[kind]) return BUILT_PROPS[kind](...args);
   const propHeights = {
     tent: 2.8,
     radio: 0.55,
     medkit: 0.35,
-    bonfire: 0.65,
-    bonfire_fire: 0.9,
     backpack: 0.55,
     canteen: 0.32,
     bandages: 0.24,
@@ -597,7 +304,8 @@ export function disposeObject(root) {
   const disposedTexs = new Set();
 
   root.traverse((obj) => {
-    if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+    if (obj.isSkinnedMesh) obj.skeleton.dispose();
+    if (obj.geometry && !obj.geometry.userData.shared && !disposedGeos.has(obj.geometry)) {
       disposedGeos.add(obj.geometry);
       obj.geometry.dispose();
     }

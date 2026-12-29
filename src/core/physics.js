@@ -3,7 +3,9 @@
    debris, and brass casings with per-quality-tier pooling caps. */
 import * as CANNON from 'cannon-es';
 import { THREE } from './three-global.js';
-import { disposeObject, createWeaponModel } from './model-loader.js';
+import { disposeObject } from './model-loader.js';
+import { createWeapon } from './weapon-models.js';
+import { Ragdoll } from './ragdoll.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 
 const TIER_LIMITS = {
@@ -155,7 +157,7 @@ export class PhysicsSystem {
     if (crate.hp <= 0) {
       crate.alive = false;
       crate.mesh.visible = false;
-      this.audio.play('crateBreak');
+      this.audio.play('crateBreak', { pos: crate.mesh.position });
       const cx = crate.x;
       const cy = crate.y + 0.35;
       const cz = crate.z;
@@ -267,13 +269,21 @@ export class PhysicsSystem {
     });
   }
 
-  /* 6-segment physics ragdoll on enemy death using shared cached materials */
-  spawnRagdoll(pos, yaw, impulseVec, isHeadshot = false, isEnemy = true) {
+  /* Ragdoll on death. A rigged soldier falls with his own body; the simple fallback
+     figures are replaced by six boxes. */
+  spawnRagdoll(pos, yaw, impulseVec, isHeadshot = false, isEnemy = true, soldier = null) {
     const cap = TIER_LIMITS[this.quality].ragdolls;
     while (this.ragdolls.length >= cap) {
       const old = this.ragdolls.shift();
       this._removeRagdoll(old);
     }
+
+    if (soldier?.userData.rig) {
+      const velocity = new THREE.Vector3(impulseVec.x, Math.max(0.6, impulseVec.y * 0.7), impulseVec.z).multiplyScalar(0.8);
+      this.ragdolls.push({ body: new Ragdoll(soldier, velocity, isHeadshot), parts: [], constraints: [], age: 0, maxAge: 40 });
+      return;
+    }
+    if (soldier) soldier.visible = false;
 
     const clothMat = isEnemy ? this._ragMats.enemy : this._ragMats.ally;
     const skinMat = this._ragMats.skin;
@@ -335,6 +345,7 @@ export class PhysicsSystem {
   }
 
   _removeRagdoll(rag) {
+    rag.body?.release();
     for (const c of rag.constraints) this.world.removeConstraint(c);
     for (const p of rag.parts) {
       this.world.removeBody(p.body);
@@ -396,7 +407,7 @@ export class PhysicsSystem {
   }
 
   deploySmokeCloud(pos, radius = 6.5, maxAge = 11.0) {
-    this.audio.play('smokeHiss');
+    this.audio.play('smokeHiss', { pos });
     const tex = KargilGraphics.softSmokeTexture();
     const sprites = [];
     for (let i = 0; i < 16; i++) {
@@ -430,18 +441,10 @@ export class PhysicsSystem {
   /* Spinning dropped weapon + ammo pouch on enemy death! */
   spawnAmmoDrop(pos, dir = new THREE.Vector3(0, 0, 1), weaponId = 'insas', bonusGrenade = false) {
     const group = new THREE.Group();
-    const gun = createWeaponModel(weaponId);
-    if (gun) {
-      gun.rotation.y = Math.PI * 0.5;
-      gun.position.y = 0.08;
-      group.add(gun);
-    } else {
-      const box = new THREE.Mesh(
-        new THREE.BoxGeometry(0.12, 0.14, 0.65),
-        new THREE.MeshStandardMaterial({ color: 0x3a3e42, roughness: 0.5, metalness: 0.6 })
-      );
-      group.add(box);
-    }
+    const gun = createWeapon(weaponId);
+    gun.rotation.set(0, Math.PI * 0.5, Math.PI * 0.5); // Lying on its side
+    gun.position.set(-0.1, 0.0, 0);
+    group.add(gun);
     const pouch = new THREE.Mesh(
       new THREE.BoxGeometry(0.26, 0.16, 0.2),
       new THREE.MeshStandardMaterial({ color: 0x9b8248, roughness: 0.85 })
@@ -450,11 +453,11 @@ export class PhysicsSystem {
     group.add(pouch);
 
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.32, 0.44, 18),
-      new THREE.MeshBasicMaterial({
+      KargilGraphics.markerGeometry(0.48),
+      new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(),
         color: bonusGrenade ? 0xffcf5c : 0xe09a4a,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.45,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -523,7 +526,10 @@ export class PhysicsSystem {
       b.velocity.z += (dz / d) * f;
     };
     for (const item of this.dynamicItems) pushBody(item.body);
-    for (const rag of this.ragdolls) for (const p of rag.parts) pushBody(p.body);
+    for (const rag of this.ragdolls) {
+      rag.body?.push(center, radius, strength);
+      for (const p of rag.parts) pushBody(p.body);
+    }
   }
 
   getActiveGrenadeThreats() {
@@ -580,6 +586,7 @@ export class PhysicsSystem {
     for (let i = this.ragdolls.length - 1; i >= 0; i--) {
       const rag = this.ragdolls[i];
       rag.age += dt;
+      rag.body?.update(dt, this.heightAt);
       for (const p of rag.parts) {
         if (p.body.sleepState === CANNON.Body.SLEEPING) continue;
         this._constrainToTerrain(p.body, p.radius, 0.14, 0.78);
@@ -604,7 +611,7 @@ export class PhysicsSystem {
       const impact = this._constrainToTerrain(g.body, 0.12, 0.42, 0.76);
       if (impact > 1.8 && g.age - g.lastBounce > 0.15) {
         g.lastBounce = g.age;
-        this.audio.play('grenadeBounce');
+        this.audio.play('grenadeBounce', { pos: g.body.position });
       }
       g.mesh.position.set(g.body.position.x, g.body.position.y, g.body.position.z);
       g.mesh.quaternion.set(
@@ -632,7 +639,7 @@ export class PhysicsSystem {
         if (kind === 'smoke') {
           this.deploySmokeCloud(pos, 6.5, 11.0);
         } else {
-          this.audio.play('grenadeBoom');
+          this.audio.play('grenadeBoom', { pos });
           this.applyRadialImpulse(pos, 9.5, 13.5);
           if (this._onExplosion) this._onExplosion(pos, 8.0, 120, owner);
         }
@@ -705,7 +712,7 @@ export class PhysicsSystem {
         c.vz *= 0.5;
         if (!c.bounced) {
           c.bounced = true;
-          this.audio.play('shell');
+          this.audio.play('shell', { pos: c });
         }
       }
       if (c.age > 3.5) {

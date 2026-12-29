@@ -1,13 +1,24 @@
 /* Upgraded third-person player controller for Sepoy Arjun Singh.
-   COD-style feel: ADS + sway, progressive recoil, brass shell ejection,
-   cooked frag grenades (G) with arc preview, low-cover vaulting, suppression flinch,
-   and clean checkpoint reset. */
+   COD-style feel: ADS + sway, learnable recoil with bloom, brass shell ejection,
+   cooked frag grenades (G) with arc preview, suppression flinch and clean checkpoint reset.
+   Movement has momentum, steep slopes slide, falls hurt, low cover is vaulted, and the
+   camera swaps shoulder, leans and stays out of solid objects. */
 import { THREE } from './three-global.js';
 import { createSoldier } from './model-loader.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { WEAPON_LIST } from './weapons.js';
+import { setSoldierGround } from './soldier-rig.js';
 
 const GRAVITY = 22;
+const STEP_SNAP = 0.12; // Height difference always treated as still standing on the ground
+const MAX_STICK_SLOPE = 1.8; // Steepest descent (rise/run) Arjun's feet follow before he is falling
+const COYOTE_TIME = 0.1; // Grace period to still jump just after leaving an edge
+const BODY_RADIUS = 0.42;
+const VAULT_HEIGHT = 1.28;
+const SLIDE_SLOPE = 1.3; // Rise/run (about 52 degrees) where boots start to slip
+const SAFE_LANDING = 12; // m/s, a drop of about 3.3 m
+const FALL_DAMAGE = 9; // Health lost per m/s above that
+const CAMERA_MARGIN = 0.22;
 
 export class PlayerController {
   constructor(scene, camera, input, audio) {
@@ -23,8 +34,8 @@ export class PlayerController {
     // Additive star-flare muzzle flash + dynamic PointLight illuminating nearby cover!
     this.muzzle = new THREE.Sprite(
       new THREE.SpriteMaterial({
-        map: KargilGraphics.starFlareTexture(),
-        color: 0xffd275,
+        map: KargilGraphics.muzzleFlashTexture(),
+        color: 0xffd9a0,
         transparent: true,
         opacity: 0,
         blending: THREE.AdditiveBlending,
@@ -57,6 +68,7 @@ export class PlayerController {
     this.bodyYaw = Math.PI;
     this.camDist = 4.6;
     this.grounded = true;
+    this.coyoteTimer = 0;
     this.crouching = false;
     this.crouchToggled = false;
     this.prone = false;
@@ -65,8 +77,12 @@ export class PlayerController {
     this.sprinting = false;
     this.aiming = false;
     this.firstPersonEye = false; // True when binoculars are raised!
-    this.vaultTimer = 0;
-    this.vaultDir = new THREE.Vector3();
+    this.vault = null; // The vault in progress, see _planVault
+    this.slide = new THREE.Vector3(); // Slipping down a steep slope
+    this.airTime = 0;
+    this.landing = 0; // 1 right after a heavy landing, fades to 0
+    this.lean = 0; // -1 left to 1 right
+    this.shoulderSide = 1; // 1 = camera over the right shoulder
 
     // Multi-weapon loadout (INSAS 5.56 / L1A1 SLR 7.62 / 9mm Carbine)
     this.weapons = WEAPON_LIST.map((def) => ({
@@ -95,15 +111,14 @@ export class PlayerController {
     this.reloadTimer = 0;
     this.fireCooldown = 0;
     this.muzzleTimer = 0;
-    this.recoilPitch = 0;
-    this.recoilYaw = 0;
+    this._resetRecoil();
     this.screenShake = 0;
     this.damageFlash = 0;
     this.suppression = 0; // Builds when bullets whiz near Arjun
     this.hitMarker = 0;
     this.hitMarkerHead = false;
     this.walkCycle = 0;
-    this.stepTimer = 0;
+    this._gaitHalf = 0;
     this.noiseLevel = 0;
     this.cookingGrenade = false;
     this.cookTime = 0;
@@ -113,6 +128,7 @@ export class PlayerController {
     this.overrideFov = null;
     this.overrideHideMesh = false;
     this.lookSensScale = 1;
+    this.lookSettings = { sens: 1, aimSens: 1, invertY: false }; // Player preferences (settings.js)
     this.cameraLock = false; // True during cutscenes
 
     // World hooks
@@ -135,9 +151,52 @@ export class PlayerController {
     this._move = new THREE.Vector3();
     this._camTarget = new THREE.Vector3();
     this._camPos = new THREE.Vector3();
+    this._camHead = new THREE.Vector3();
+    this._pivot = new THREE.Vector3(); // Smoothed point the camera orbits
+    this._cam = { eye: 1.64, dist: 4.6, shoulder: 0.48, clear: 1, sideClear: 1, lift: 0 }; // Smoothed values
     this._aimOrigin = new THREE.Vector3();
     this._aimDir = new THREE.Vector3();
     this._muzzleWorld = new THREE.Vector3();
+  }
+
+  /* recoilPitch/Yaw are what the camera shows; they chase the goal, which settles between shots. */
+  _resetRecoil() {
+    this.recoilPitch = 0;
+    this.recoilYaw = 0;
+    this._recoilGoal = { pitch: 0, yaw: 0 };
+    this._sinceShot = 9;
+    this._burst = 0; // Shots in the current burst
+    this.bloom = 0; // Loss of accuracy from sustained fire, 0 to 1
+    this.kick = 0; // Rifle driven back into the shoulder, 1 at the shot
+  }
+
+  _updateRecoil(dt) {
+    const g = this._recoilGoal;
+    this._sinceShot += dt;
+    const settle = Math.exp(-dt * (this._sinceShot > 0.08 ? 9 : 3));
+    g.pitch *= settle;
+    g.yaw *= settle;
+    const chase = 1 - Math.exp(-dt * 38);
+    this.recoilPitch += (g.pitch - this.recoilPitch) * chase;
+    this.recoilYaw += (g.yaw - this.recoilYaw) * chase;
+    this.bloom = Math.max(0, this.bloom - dt * 2.2);
+    this.kick *= Math.exp(-dt * 16);
+  }
+
+  _addRecoil(wep) {
+    if (this._sinceShot > 0.35) this._burst = 0;
+    this._sinceShot = 0;
+    const hold = (this.prone ? 0.55 : this.crouching ? 0.78 : 1) * (this.aiming ? 1 : 1.4);
+    const up = wep.recoilPitch * hold * (0.9 + Math.random() * 0.2);
+    // Drifts one way, then the other, so a burst can be learned and corrected
+    const drift = Math.sin(this._burst * 0.8 + 0.6) * 0.7 + (Math.random() - 0.5) * 0.8;
+    const g = this._recoilGoal;
+    g.pitch = Math.min(0.12, g.pitch + up);
+    g.yaw += wep.recoilYaw * hold * drift;
+    this.pitch = Math.max(-0.78, this.pitch - up * 0.15); // A little climb stays; pull down to correct it
+    this._burst += 1;
+    this.bloom = Math.min(1, this.bloom + 0.1 + wep.recoilPitch * 3);
+    this.kick = 1;
   }
 
   getActiveWeapon() {
@@ -177,7 +236,7 @@ export class PlayerController {
     if (this.mesh.userData.swapWeaponModel) {
       this.mesh.userData.swapWeaponModel(this.getActiveWeapon().id);
     }
-    this.audio.play('uiClick');
+    this.audio.play('weaponSwap');
   }
 
   unlockWeapon(id, ammoTotal = 4) {
@@ -201,6 +260,7 @@ export class PlayerController {
     grenades = 3,
   }) {
     this.heightAt = heightAt || (() => 0);
+    setSoldierGround(this.heightAt);
     this.obstacles = obstacles;
     this.bounds = bounds || { minX: -65, maxX: 65, minZ: -65, maxZ: 65 };
     this.maxHealth = maxHealth;
@@ -241,6 +301,7 @@ export class PlayerController {
     this.bodyYaw = yaw + Math.PI;
     this.camDist = 4.6;
     this.grounded = true;
+    this.coyoteTimer = 0;
     this.crouching = false;
     this.crouchToggled = false;
     this.prone = false;
@@ -249,7 +310,11 @@ export class PlayerController {
     this.sprinting = false;
     this.aiming = false;
     this.firstPersonEye = false;
-    this.vaultTimer = 0;
+    this.vault = null;
+    this.slide.set(0, 0, 0);
+    this.airTime = 0;
+    this.landing = 0;
+    this.lean = 0;
     this.health = health;
     this.dead = false;
     this.dizzyLevel = 0;
@@ -270,8 +335,7 @@ export class PlayerController {
     this.reloadTimer = 0;
     this.fireCooldown = 0;
     this.muzzleTimer = 0;
-    this.recoilPitch = 0;
-    this.recoilYaw = 0;
+    this._resetRecoil();
     this.screenShake = 0;
     this.damageFlash = 0;
     this.suppression = 0;
@@ -342,6 +406,7 @@ export class PlayerController {
       this.dead = true;
       this.cookingGrenade = false;
       this.arcLine.visible = false;
+      if (!this.overrideHideMesh) this.mesh.visible = true; // Hidden if the camera was pressed against him
       this.mesh.rotation.x = -Math.PI / 2.2;
       if (this.onDeath) this.onDeath();
     }
@@ -369,7 +434,7 @@ export class PlayerController {
     if (this.ammo >= this.magSize || this.reserve <= 0) return false;
     this.reloading = true;
     this.reloadTimer = this.getActiveWeapon().reloadTime;
-    this.audio.play('reload');
+    this.audio.play('reload', { rate: THREE.MathUtils.clamp(1.25 / this.getActiveWeapon().reloadTime, 0.75, 1.1) });
     return true;
   }
 
@@ -386,7 +451,7 @@ export class PlayerController {
 
   _findVaultableCover(moveDir) {
     for (const o of this.obstacles) {
-      if ((o.h || 1.6) > 1.28) continue;
+      if (o.isRoof || (o.h || 1.6) > VAULT_HEIGHT) continue;
       const dx = o.x - this.position.x;
       const dz = o.z - this.position.z;
       const dist = Math.hypot(dx, dz);
@@ -395,6 +460,103 @@ export class PlayerController {
       if (dot > 0.55) return o;
     }
     return null;
+  }
+
+  /* Path over the low cover ahead: null if there is none, or no clear ground behind it. */
+  _planVault(moveDir) {
+    const dir = moveDir.clone().normalize();
+    if (!this._findVaultableCover(dir)) return null;
+    let top = null;
+    for (let d = 0.2; d <= 3.6; d += 0.15) {
+      const x = this.position.x + dir.x * d;
+      const z = this.position.z + dir.z * d;
+      let blocked = false;
+      for (const o of this.obstacles) {
+        if (o.isRoof || Math.hypot(o.x - x, o.z - z) >= o.r + BODY_RADIUS) continue;
+        if ((o.h || 1.6) > VAULT_HEIGHT) return null;
+        blocked = true;
+        top = Math.max(top ?? -Infinity, (o.y ?? this.heightAt(o.x, o.z)) + (o.h || 1.6));
+      }
+      if (blocked || top === null) continue;
+      const y = this.heightAt(x, z);
+      const b = this.bounds;
+      if (Math.abs(y - this.position.y) > 2 || x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) return null;
+      const rise = THREE.MathUtils.clamp(top + 0.08 - (this.position.y + y) / 2, 0.35, 1.6);
+      return { from: this.position.clone(), to: new THREE.Vector3(x, y, z), dir, rise, time: 0, duration: 0.3 + d * 0.11 };
+    }
+    return null;
+  }
+
+  _updateVault(dt) {
+    const v = this.vault;
+    v.time += dt;
+    const k = Math.min(1, v.time / v.duration);
+    this.position.lerpVectors(v.from, v.to, k);
+    this.position.y += Math.sin(k * Math.PI) * v.rise;
+    if (k < 1) return;
+    this.vault = null;
+    this.grounded = true;
+    this.airTime = 0;
+    this.velocity.set(v.dir.x * 3.5, 0, v.dir.z * 3.5);
+    this.landing = 0.35;
+    this.audio.step(this.position.x, this.position.y, this.position.z, { own: true });
+  }
+
+  /* Returns the damage caused by the fall. */
+  _land() {
+    const impact = -this.velocity.y;
+    this.grounded = true;
+    if (impact < 3) return 0;
+    this.landing = Math.max(this.landing, THREE.MathUtils.clamp((impact - 3) / 11, 0, 1));
+    const keep = 1 - this.landing * 0.55; // A heavy landing costs momentum
+    this.velocity.x *= keep;
+    this.velocity.z *= keep;
+    this.audio.step(this.position.x, this.position.y, this.position.z, { own: true, vol: 0.8 + this.landing * 0.5 });
+    return Math.max(0, Math.round((impact - SAFE_LANDING) * FALL_DAMAGE));
+  }
+
+  /* How far along a-b (0..1) the camera can travel before a solid object. */
+  _clearFraction(a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    const flat = dx * dx + dz * dz;
+    let best = 1;
+    if (flat < 1e-6) return best;
+    for (const o of this.obstacles) {
+      if (o.isRoof) {
+        let near = 0, far = best;
+        for (const [p, d, lo, hi] of [
+          [a.x, dx, o.x - o.halfW, o.x + o.halfW],
+          [a.y, dy, o.yMin, o.yMax],
+          [a.z, dz, o.z - o.halfD, o.z + o.halfD],
+        ]) {
+          const t0 = (lo - CAMERA_MARGIN * 0.5 - p) / (d || 1e-9);
+          const t1 = (hi + CAMERA_MARGIN * 0.5 - p) / (d || 1e-9);
+          near = Math.max(near, Math.min(t0, t1));
+          far = Math.min(far, Math.max(t0, t1));
+        }
+        if (near > 0 && near < far) best = near;
+        continue;
+      }
+      const fx = a.x - o.x, fz = a.z - o.z;
+      const r = o.r + CAMERA_MARGIN;
+      const c = fx * fx + fz * fz - r * r;
+      if (c <= 0) continue; // Already against it
+      const half = fx * dx + fz * dz;
+      const disc = half * half - flat * c;
+      if (half >= 0 || disc <= 0) continue;
+      const root = Math.sqrt(disc);
+      const enter = (-half - root) / flat;
+      if (enter >= best) continue;
+      const exit = Math.min(1, (-half + root) / flat);
+      const base = o.y ?? this.heightAt(o.x, o.z);
+      const top = base + (o.h || 1.6) + 0.15;
+      const yIn = a.y + dy * enter;
+      const yOut = a.y + dy * exit;
+      if (Math.max(yIn, yOut) < base - 0.3) continue;
+      if (yIn < top) best = enter;
+      else if (yOut < top) best = Math.min(best, (top - a.y) / dy); // Comes down onto it
+    }
+    return best;
   }
 
   _computeGrenadeThrow() {
@@ -440,8 +602,7 @@ export class PlayerController {
     this.suppression = Math.max(0, this.suppression - dt * 0.52);
     this.hitMarker = Math.max(0, this.hitMarker - dt * 5.2);
     this.screenShake = Math.max(0, this.screenShake - dt * 2.6);
-    this.recoilPitch = Math.max(0, this.recoilPitch - dt * 0.4);
-    this.recoilYaw *= Math.pow(0.05, dt);
+    this._updateRecoil(dt);
 
     // Subtle COD-style breathing recovery behind cover
     if (!this.dead && this.health < this.maxHealth) {
@@ -455,8 +616,7 @@ export class PlayerController {
       this.muzzleTimer -= dt;
       const on = this.muzzleTimer > 0;
       this.muzzle.material.opacity = on ? 0.95 : 0;
-      this.muzzle.material.rotation = Math.random() * Math.PI;
-      this.muzzleLight.intensity = on ? 5.5 : 0;
+      this.muzzleLight.intensity = on ? 9 : 0;
     }
 
     if (this.dead) {
@@ -466,9 +626,10 @@ export class PlayerController {
 
     // Look input (widened vertical range so Arjun can look all the way up at towering Kargil peaks!)
     const look = this.input.consumeLook();
-    const sens = (this.aiming ? 0.0017 : 0.0029) * this.lookSensScale;
+    const prefs = this.lookSettings;
+    const sens = (this.aiming ? 0.0017 * prefs.aimSens : 0.0029 * prefs.sens) * this.lookSensScale;
     this.yaw -= look.dx * sens;
-    this.pitch = THREE.MathUtils.clamp(this.pitch + look.dy * sens, -0.78, 1.05);
+    this.pitch = THREE.MathUtils.clamp(this.pitch + look.dy * sens * (prefs.invertY ? -1 : 1), -0.78, 1.05);
     if (look.wheel && this.overrideFov === null) {
       this.camDist = THREE.MathUtils.clamp(this.camDist + look.wheel * 0.55, 2.7, 9.0);
     }
@@ -511,6 +672,12 @@ export class PlayerController {
     this.prone = !this.carrying && this.proneToggled;
     this.crouching = !this.carrying && !this.prone && (this.crouchToggled || this.input.isDown('ControlLeft'));
     this.aiming = this.input.isAiming();
+    if (this.input.consumeJustPressed('MouseMiddle') || this.input.consumeJustPressed('KeyJ')) this.shoulderSide *= -1;
+    // Lean around cover while aiming: Q left, E right
+    const wantLean = this.aiming && !this.prone && !this.carrying && !this.firstPersonEye
+      ? Number(this.input.isDown('KeyE')) - Number(this.input.isDown('KeyQ'))
+      : 0;
+    this.lean += (wantLean - this.lean) * Math.min(1, dt * 10);
 
     // Movement axes
     const axes = this.input.getMoveAxes();
@@ -558,13 +725,14 @@ export class PlayerController {
     }
     baseSpeed *= this.speedMultiplier;
 
-    // Cover vaulting active
-    if (this.vaultTimer > 0) {
-      this.vaultTimer -= dt;
-      this.position.x += this.vaultDir.x * 7.2 * dt;
-      this.position.z += this.vaultDir.z * 7.2 * dt;
-      this.position.y = Math.max(this.heightAt(this.position.x, this.position.z) + 0.65 * Math.sin((this.vaultTimer / 0.28) * Math.PI), this.position.y);
+    this.landing *= Math.exp(-dt * 6);
+    let fallDamage = 0;
+    if (this.vault) {
+      this._updateVault(dt);
     } else {
+      const startX = this.position.x;
+      const startZ = this.position.z;
+      const v = this.velocity;
       if (isMoving) {
         const hNow = this.heightAt(this.position.x, this.position.z);
         const hAhead = this.heightAt(this.position.x + this._move.x * 0.8, this.position.z + this._move.z * 0.8);
@@ -572,9 +740,38 @@ export class PlayerController {
         if (slope > 0.35) {
           baseSpeed *= THREE.MathUtils.clamp(1 - (slope - 0.35) * 0.55, 0.38, 1);
         }
-        this.position.x += this._move.x * baseSpeed * dt;
-        this.position.z += this._move.z * baseSpeed * dt;
       }
+
+      // Speed up and brake instead of starting and stopping instantly
+      const goalX = this._move.x * baseSpeed;
+      const goalZ = this._move.z * baseSpeed;
+      const gap = Math.hypot(goalX - v.x, goalZ - v.z);
+      let accel; // m/s per second
+      if (!this.grounded) accel = isMoving ? 8 : 2;
+      else if (this.prone) accel = 10;
+      else if (Math.hypot(goalX, goalZ) < Math.hypot(v.x, v.z)) accel = 30;
+      else accel = this.sprinting ? 16 : 28;
+      if (gap > 0) {
+        const k = Math.min(1, (accel * dt) / gap);
+        v.x += (goalX - v.x) * k;
+        v.z += (goalZ - v.z) * k;
+      }
+
+      // Boots slip on very steep ground, but pushing uphill always still gains height
+      const gx = (this.heightAt(startX + 0.4, startZ) - this.heightAt(startX - 0.4, startZ)) / 0.8;
+      const gz = (this.heightAt(startX, startZ + 0.4) - this.heightAt(startX, startZ - 0.4)) / 0.8;
+      const steep = Math.hypot(gx, gz);
+      let slip = 0;
+      if (this.grounded && steep > SLIDE_SLOPE) {
+        slip = Math.min(5, (steep - SLIDE_SLOPE) * 6) * (this.prone || this.crouching ? 0.5 : 1);
+        if (gx * this._move.x + gz * this._move.z > 0) slip = Math.min(slip, baseSpeed * 0.35);
+      }
+      const settle = Math.min(1, dt * 6);
+      this.slide.x += ((slip ? (-gx / steep) * slip : 0) - this.slide.x) * settle;
+      this.slide.z += ((slip ? (-gz / steep) * slip : 0) - this.slide.z) * settle;
+
+      this.position.x += (v.x + this.slide.x) * dt;
+      this.position.z += (v.z + this.slide.z) * dt;
 
       // Apply explosion knockback
       if (this.knockback.lengthSq() > 0.01) {
@@ -583,54 +780,72 @@ export class PlayerController {
       }
 
       // Circle obstacle collisions
-      const pRadius = 0.42;
       for (let i = 0; i < this.obstacles.length; i++) {
         const o = this.obstacles[i];
         if (o.isRoof) continue;
         if (o.h !== undefined && this.position.y > (o.y || 0) + o.h) continue;
         const dx = this.position.x - o.x;
         const dz = this.position.z - o.z;
-        const minD = pRadius + o.r;
+        const minD = BODY_RADIUS + o.r;
         const dSq = dx * dx + dz * dz;
         if (dSq < minD * minD) {
           const d = Math.sqrt(dSq) || 0.001;
-          const push = minD - d;
-          this.position.x += (dx / d) * push;
-          this.position.z += (dz / d) * push;
+          const nx = dx / d;
+          const nz = dz / d;
+          this.position.x += nx * (minD - d);
+          this.position.z += nz * (minD - d);
+          const into = v.x * nx + v.z * nz;
+          if (into < 0) { // Slide along it instead of pushing on
+            v.x -= nx * into;
+            v.z -= nz * into;
+          }
         }
       }
 
-      // Jump or vault low sandbag cover!
+      // Space: vault low cover, get up, or jump
       const groundY = this.heightAt(this.position.x, this.position.z);
-      if (this.grounded && this.input.consumeJustPressed('Space')) {
-        if (this.crouching || this.prone) {
-          this.crouchToggled = false;
-          this.proneToggled = false;
-          this.crouching = false;
-          this.prone = false;
-        }
-        const vaultObj = isMoving ? this._findVaultableCover(this._move) : null;
-        if (vaultObj) {
-          this.vaultTimer = 0.28;
-          this.vaultDir.copy(this._move).normalize();
+      this.coyoteTimer = this.grounded ? COYOTE_TIME : Math.max(0, this.coyoteTimer - dt);
+      if (this.coyoteTimer > 0 && this.input.consumeJustPressed('Space')) {
+        const wasLow = this.crouching || this.prone;
+        this.crouchToggled = false;
+        this.proneToggled = false;
+        this.crouching = false;
+        this.prone = false;
+        this.vault = isMoving ? this._planVault(this._move) : null;
+        if (this.vault) {
           this.audio.play('vault');
-        } else {
-          this.velocity.y = 7.4;
+        } else if (!wasLow) {
+          v.y = 7.4;
           this.grounded = false;
+          this.coyoteTimer = 0;
         }
       }
-      this.velocity.y -= GRAVITY * dt;
-      this.position.y += this.velocity.y * dt;
-      if (this.position.y <= groundY) {
-        this.position.y = groundY;
-        this.velocity.y = 0;
-        this.grounded = true;
+      if (this.grounded && !this.vault) {
+        // Follow walkable descents; a bigger drop than that means he has left the edge
+        const moved = Math.hypot(this.position.x - startX, this.position.z - startZ);
+        if (this.position.y - groundY > STEP_SNAP + moved * MAX_STICK_SLOPE) this.grounded = false;
+      }
+      if (!this.grounded) {
+        v.y -= GRAVITY * dt;
+        this.position.y += v.y * dt;
+        this.airTime += dt;
+        if (this.position.y <= groundY) fallDamage = this._land();
+      }
+      if (this.grounded) {
+        if (!this.vault) this.position.y = groundY;
+        v.y = 0;
+        this.airTime = 0;
       }
     }
+    const speed = this.vault ? 0 : Math.hypot(this.velocity.x, this.velocity.z);
+    const travelling = speed > 0.35;
 
     // Clamp to chapter bounds
-    this.position.x = THREE.MathUtils.clamp(this.position.x, this.bounds.minX, this.bounds.maxX);
-    this.position.z = THREE.MathUtils.clamp(this.position.z, this.bounds.minZ, this.bounds.maxZ);
+    const { x: freeX, z: freeZ } = this.position;
+    this.position.x = THREE.MathUtils.clamp(freeX, this.bounds.minX, this.bounds.maxX);
+    this.position.z = THREE.MathUtils.clamp(freeZ, this.bounds.minZ, this.bounds.maxZ);
+    if (this.position.x !== freeX) this.velocity.x = 0;
+    if (this.position.z !== freeZ) this.velocity.z = 0;
 
     // Facing & articulated animation pose
     const targetYaw =
@@ -654,29 +869,37 @@ export class PlayerController {
     if (isRocket && !this.prone) pose = 'shoulderLauncher';
     else if (this.throwAnimTimer > 0) pose = 'throw';
     else if (this.reloading) pose = 'reload';
-    else if (this.prone) pose = isMoving ? 'proneCrawl' : 'prone';
+    else if (this.prone) pose = travelling ? 'proneCrawl' : 'prone';
     else if (this.crouching) pose = this.aiming ? 'crouchAim' : 'crouch';
     else if (this.aiming) pose = 'aim';
     else if (this.sprinting) pose = 'sprint';
-    else if (isMoving) pose = 'walk';
+    else if (travelling) pose = 'walk';
 
-    if (isMoving && this.grounded) {
-      const rate = this.prone ? 0.52 : this.sprinting ? 1.5 : this.crouching ? 0.65 : 1.0;
-      this.walkCycle += dt * rate;
-      this.stepTimer -= dt * rate;
-      if (this.stepTimer <= 0) {
-        this.audio.play('step');
+    this.walkCycle += dt * (!travelling ? 0.5 : this.prone ? 0.52 : this.sprinting ? 1.5 : this.crouching ? 0.65 : 1.0);
+    const rig = this.mesh.userData;
+    rig.aimPitch = this.recoilPitch - this.pitch; // The rifle kicks with the camera
+    rig.lean = this.lean;
+    rig.kick = this.kick;
+    rig.landing = this.landing;
+    rig.airborne = !!this.vault || this.airTime > 0.1;
+    rig.setPose(pose, this.walkCycle, dt);
+
+    // A step sounds each time a boot lands in the animation
+    this._gait = rig.gait ?? (this.walkCycle * 1.25) % 1;
+    const gaitHalf = Math.floor(this._gait * 2);
+    if (gaitHalf !== this._gaitHalf) {
+      this._gaitHalf = gaitHalf;
+      if (speed > 0.6 && this.grounded) {
+        this.audio.step(this.position.x, this.position.y, this.position.z, {
+          own: true,
+          vol: this.prone ? 0.18 : this.crouching ? 0.26 : this.sprinting ? 0.7 : 0.45,
+        });
         if (this.onFootstep && !this.prone) {
           this._footLeft = !this._footLeft;
           this.onFootstep(this.position.x, this.position.z, this.bodyYaw, this._footLeft);
         }
-        this.stepTimer = 0.4;
       }
-    } else {
-      this.walkCycle += dt * 0.5;
-      this.stepTimer = 0.1;
     }
-    this.mesh.userData.setPose(pose, this.walkCycle, dt);
     // Hard-enforce weapon visibility every frame so RL-1 Launcher ALWAYS replaces rifle on shoulder!
     const parts = this.mesh.userData.parts;
     if (parts?.launcher) {
@@ -684,7 +907,7 @@ export class PlayerController {
       if (parts.rifle) parts.rifle.visible = !isRocket;
     }
 
-    const targetNoise = !isMoving ? 0.05 : this.prone ? 0.09 : this.crouching ? 0.18 : this.sprinting ? 0.92 : 0.48;
+    const targetNoise = !travelling ? 0.05 : this.prone ? 0.09 : this.crouching ? 0.18 : this.sprinting ? 0.92 : 0.48;
     this.noiseLevel += (targetNoise - this.noiseLevel) * Math.min(1, dt * 6);
 
     // Smoke grenade quick-toss (T)
@@ -736,6 +959,7 @@ export class PlayerController {
     }
 
     if (!this.cameraLock) this.updateCamera(dt);
+    if (fallDamage > 0) this.damage(fallDamage, 0.6); // Last, because it can end the chapter
   }
 
   _releaseGrenade() {
@@ -763,19 +987,24 @@ export class PlayerController {
     this.ammo -= 1;
     this.weapons[this.weaponIndex].ammo = this.ammo;
     this.fireCooldown = wep.fireRate;
-    this.muzzleTimer = 0.055;
-    this.recoilPitch = Math.min(0.14, this.recoilPitch + (this.aiming ? wep.recoilPitch : wep.recoilPitch * 1.45));
-    this.recoilYaw += (Math.random() - 0.5) * (this.aiming ? wep.recoilYaw : wep.recoilYaw * 1.7);
-    this.screenShake = Math.min(0.5, this.screenShake + 0.045);
+    const spreadNow = (this.aiming ? wep.adsSpread : wep.hipSpread)
+      * (1 + this.bloom * 1.5)
+      * (this.prone ? 0.6 : this.crouching ? 0.8 : 1)
+      * (Math.hypot(this.velocity.x, this.velocity.z) > 1 ? 1.4 : 1);
+    this.muzzleTimer = 0.045;
+    this.muzzle.scale.setScalar((0.45 + wep.recoilPitch * 14) * (0.8 + Math.random() * 0.45));
+    this.muzzle.material.rotation = Math.random() * Math.PI * 2;
+    this._addRecoil(wep);
+    this.screenShake = Math.min(0.5, this.screenShake + 0.03 + wep.recoilPitch);
     this.noiseLevel = 1.0;
 
     this.bodyYaw = this.yaw + Math.PI;
     this.mesh.rotation.y = this.bodyYaw;
     this.audio.play(wep.sfx || 'shot');
 
-    if (this.onShellEject) {
+    if (this.onShellEject && !wep.isRocket) {
       const ejectPos = new THREE.Vector3();
-      this.mesh.userData.muzzlePoint.getWorldPosition(ejectPos);
+      (this.mesh.userData.parts?.rifle || this.mesh.userData.muzzlePoint).getWorldPosition(ejectPos);
       this.onShellEject(ejectPos, this._right.clone());
     }
 
@@ -789,10 +1018,9 @@ export class PlayerController {
 
     if (this.onShot) {
       const ray = this.getAimRay();
-      const spread = this.aiming ? wep.adsSpread : wep.hipSpread;
-      ray.direction.x += (Math.random() - 0.5) * spread;
-      ray.direction.y += (Math.random() - 0.5) * spread;
-      ray.direction.z += (Math.random() - 0.5) * spread;
+      ray.direction.x += (Math.random() - 0.5) * spreadNow;
+      ray.direction.y += (Math.random() - 0.5) * spreadNow;
+      ray.direction.z += (Math.random() - 0.5) * spreadNow;
       ray.direction.normalize();
       this.mesh.userData.muzzlePoint.getWorldPosition(this._muzzleWorld);
       this.onShot(ray.origin, ray.direction, this._muzzleWorld.clone(), wep);
@@ -801,7 +1029,8 @@ export class PlayerController {
 
   updateCamera(dt, instant = false) {
     const wep = this.getActiveWeapon();
-    const headHeight = this.prone ? 0.62 : this.crouching ? 1.24 : 1.64;
+    const cam = this._cam;
+    const ease = (rate) => (instant ? 1 : 1 - Math.exp(-dt * rate));
     const targetFov =
       this.overrideFov !== null
         ? this.overrideFov
@@ -811,19 +1040,30 @@ export class PlayerController {
         ? 65
         : 58;
 
-    this.camera.fov += (targetFov - this.camera.fov) * (instant ? 1 : Math.min(1, dt * 11));
+    this.camera.fov += (targetFov - this.camera.fov) * ease(11);
     this.camera.updateProjectionMatrix();
+
+    // Standing, crouching and lying down change the eye height gradually
+    cam.eye += ((this.prone ? 0.62 : this.crouching ? 1.24 : 1.64) - cam.eye) * ease(8);
 
     const effPitch = this.pitch - this.recoilPitch;
     const effYaw = this.yaw + this.recoilYaw;
     const fwdX = -Math.sin(effYaw);
     const fwdZ = -Math.cos(effYaw);
 
+    // The camera trails his movement a little but turns exactly with the mouse
+    if (instant || this._pivot.distanceToSquared(this.position) > 16) this._pivot.copy(this.position);
+    else {
+      this._pivot.x += (this.position.x - this._pivot.x) * ease(16);
+      this._pivot.y += (this.position.y - this._pivot.y) * ease(13);
+      this._pivot.z += (this.position.z - this._pivot.z) * ease(16);
+    }
+
     // First-person eye view when binoculars are raised (never clips behind helmet!)
     if (this.firstPersonEye) {
       this._camPos.set(
         this.position.x + fwdX * 0.25,
-        this.position.y + headHeight,
+        this.position.y + cam.eye,
         this.position.z + fwdZ * 0.25
       );
       this.camera.position.copy(this._camPos);
@@ -835,39 +1075,45 @@ export class PlayerController {
       return;
     }
 
-    const desiredDist = this.aiming ? 2.25 : this.camDist;
-    const shoulder = this.aiming ? 0.68 : 0.48;
-    const horiz = Math.cos(effPitch) * desiredDist;
-    const vert = Math.sin(effPitch) * desiredDist;
+    const wantLean = Math.abs(this.lean) > 0.15 ? Math.sign(this.lean) : 0; // Look past the side he leans to
+    cam.dist += ((this.aiming ? 2.25 : this.camDist) - cam.dist) * ease(13);
+    cam.shoulder += ((wantLean || this.shoulderSide) * (this.aiming ? 0.68 : 0.48) - cam.shoulder) * ease(10);
 
-    const rightX = Math.cos(effYaw);
-    const rightZ = -Math.sin(effYaw);
+    const speed = Math.hypot(this.velocity.x, this.velocity.z);
+    const bob = this.grounded && !this.aiming ? Math.sin((this._gait || 0) * Math.PI * 4) * Math.min(0.05, speed * 0.0055) : 0;
+    const head = this._camHead.set(this._pivot.x, this._pivot.y + cam.eye + bob - this.landing * 0.3, this._pivot.z);
 
-    const bob =
-      this.grounded && !this.aiming && this.input.getMoveAxes().z !== 0
-        ? Math.sin(this.walkCycle * (this.sprinting ? 11.5 : 7.0)) * (this.sprinting ? 0.055 : 0.025)
-        : 0;
+    // Move out to the shoulder, then back, stopping short of anything solid.
+    // Pulls in at once so it never shows the inside of a wall, and eases back out.
+    const approach = (now, goal) => (goal < now ? goal : now + (goal - now) * ease(5));
+    const side = cam.shoulder + this.lean * 0.4;
+    this._camTarget.set(head.x + Math.cos(effYaw) * side, head.y, head.z - Math.sin(effYaw) * side);
+    cam.sideClear = approach(cam.sideClear, this._clearFraction(head, this._camTarget));
+    this._camTarget.lerpVectors(head, this._camTarget, cam.sideClear);
 
-    this._camTarget.set(
-      this.position.x + rightX * shoulder,
-      this.position.y + headHeight + bob,
-      this.position.z + rightZ * shoulder
-    );
-
-    const sx = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake * 0.25 : 0;
-    const sy = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake * 0.25 : 0;
-
+    const dist = cam.dist - this.kick * 0.05; // Pushed forward a touch by each shot
+    const horiz = Math.cos(effPitch) * dist;
     this._camPos.set(
-      this._camTarget.x - fwdX * horiz + sx,
-      this._camTarget.y + vert + 0.34 + sy,
+      this._camTarget.x - fwdX * horiz,
+      this._camTarget.y + Math.sin(effPitch) * dist + 0.34,
       this._camTarget.z - fwdZ * horiz
     );
+    cam.clear = approach(cam.clear, this._clearFraction(this._camTarget, this._camPos));
+    this._camPos.lerpVectors(this._camTarget, this._camPos, cam.clear);
 
-    const camGround = this.heightAt(this._camPos.x, this._camPos.z) + 0.65;
-    if (this._camPos.y < camGround) this._camPos.y = camGround;
+    // Rise over ground behind him
+    const ground = this.heightAt(this._camPos.x, this._camPos.z);
+    cam.lift += (Math.max(0, ground + 0.65 - this._camPos.y) - cam.lift) * ease(12);
+    this._camPos.y = Math.max(this._camPos.y + cam.lift, ground + 0.3);
 
-    if (instant) this.camera.position.copy(this._camPos);
-    else this.camera.position.lerp(this._camPos, Math.min(1, dt * 16));
+    const shakeT = performance.now() * 0.001;
+    if (this.screenShake > 0) {
+      this._camPos.x += Math.sin(shakeT * 43) * this.screenShake * 0.06;
+      this._camPos.y += Math.sin(shakeT * 37 + 1) * this.screenShake * 0.06;
+    }
+    this.camera.position.copy(this._camPos);
+    // Pressed against a wall the camera would sit inside him
+    if (!this.dead && this._camPos.distanceToSquared(head) < 0.55) this.mesh.visible = false;
 
     const lookAtPoint = this._camTarget
       .clone()
@@ -878,6 +1124,8 @@ export class PlayerController {
       lookAtPoint.y += Math.cos(swayT * 0.92) * 0.85 * this.dizzyLevel;
     }
     this.camera.lookAt(lookAtPoint);
+    if (Math.abs(this.lean) > 0.01) this.camera.rotateZ(-this.lean * 0.07);
+    if (this.screenShake > 0) this.camera.rotateZ((Math.sin(shakeT * 31) + Math.sin(shakeT * 53 + 2)) * this.screenShake * 0.012);
     if (this.dizzyLevel > 0.04) {
       const swayT = performance.now() * 0.0018;
       this.camera.rotation.z += Math.sin(swayT) * 0.068 * this.dizzyLevel;

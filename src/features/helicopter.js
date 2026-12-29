@@ -282,7 +282,7 @@ export class HelicopterFeature {
       this._hitOnce = true;
       if (this.onFirstHit) this.onFirstHit();
     }
-    if (this.audio) this.audio.play('grenadeBoom');
+    if (this.audio) this.audio.play('grenadeBoom', { pos: this.mesh.position });
     this.player.screenShake = Math.max(this.player.screenShake || 0, 0.55);
     this._spawnPuff(this.mesh.position, 0xffaa44, 5.5, 0.55);
     this._spawnPuff(this.mesh.position, 0x3a3532, 4.2, 2.2);
@@ -292,7 +292,7 @@ export class HelicopterFeature {
       this.crashTimer = 2.6;
       this.crashVel.set(9.5, -3.5, -4.0);
       this.el.classList.add('hidden');
-      if (this.audio) this.audio.play('heliCrash');
+      if (this.audio) this.audio.play('heliCrash', { pos: this.mesh.position });
     }
   }
 
@@ -332,7 +332,7 @@ export class HelicopterFeature {
       if (r.mesh.position.y <= gy || r.age >= r.life) {
         this._spawnPuff(r.mesh.position, 0xffaa44, 5.2, 0.55);
         this._spawnPuff(r.mesh.position, 0x45413d, 4.0, 2.2);
-        if (this.audio) this.audio.play('grenadeBoom');
+        if (this.audio) this.audio.play('grenadeBoom', { pos: r.mesh.position });
         if (this.onRocketImpact) this.onRocketImpact(r.mesh.position.clone(), 10.5, r.damage);
         this.worldGroup.remove(r.mesh);
         this.rockets.splice(i, 1);
@@ -381,7 +381,7 @@ export class HelicopterFeature {
       this.chopTimer -= dt;
       if (this.chopTimer <= 0) {
         this.chopTimer = 0.145;
-        if (this.audio) this.audio.play('heliChop');
+        if (this.audio) this.audio.play('heliChop', { pos: this.mesh.position });
       }
 
       // Damaged dark smoke trail
@@ -414,7 +414,7 @@ export class HelicopterFeature {
             effectiveRange: 120,
             maxDist: 160,
           });
-          if (this.audio) this.audio.play('enemyShot');
+          if (this.audio) this.audio.play('shotSlr', { pos: from });
         }
       }
     } else if (this.state === 'crashing') {
