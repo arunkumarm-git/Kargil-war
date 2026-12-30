@@ -152,6 +152,13 @@ LINES = [
     ("Havildar Thapa", "You are not fine. But you are standing, and that will do."),
     ("Havildar Thapa", "Say nothing, then. I shook too, my first time."),
     ("Sepoy Arjun Singh", "You came back for me, Havildar sahib. Now it is my turn."),
+    # Chapter 1 — the bridge falls, river rescue
+    ("Havildar Thapa", "Shells! Stay off the bridge, Arjun! Stay back—"),
+    ("Havildar Thapa", "My arm… the bullet… I cannot swim! Arjun!"),
+    ("Sepoy Arjun Singh", "Keep your head up, sahib! I am coming in!"),
+    ("Sepoy Arjun Singh", "I have you! Stop fighting me and breathe!"),
+    ("Sepoy Arjun Singh", "Breathe, sahib! Cough it up! You are on our side of the river now."),
+    ("Havildar Thapa", "You jumped in under shellfire… for one old man who cannot swim."),
     ("Lt. Sameer Rao", "Battalion HQ, cancel routine patrol — Batalik is fortified! Alert the Dras convoy immediately!"),
 
     # Chapter 2 — The Road to Dras (May 1999)
@@ -261,6 +268,7 @@ def tts_text(text: str) -> str:
     t = t.replace("INCOMING — GET DOWN!", "Incoming! Get down!")
     t = t.replace("SNIPER ON THE LAST LEDGE — JOSEPH, GET DOWN!", "Sniper on the last ledge! Joseph, get down!")
     t = t.replace("go—", "go!")
+    t = t.replace("back—", "back!")
     t = re.sub(r"\s*—\s*", ", ", t)
     t = re.sub(r"\s*…\s*", "... ", t)
     # Expand single-key letters/abbreviations slightly where helpful for speech clarity

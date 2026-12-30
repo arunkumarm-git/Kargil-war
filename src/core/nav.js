@@ -21,7 +21,7 @@ export class NavGrid {
     this.obstacles = [];
   }
 
-  build({ heightAt, obstacles, bounds }) {
+  build({ heightAt, obstacles, bounds, water = null }) {
     this.obstacles = obstacles;
     this.heightAt = heightAt;
     this.x0 = bounds.minX - MARGIN;
@@ -30,13 +30,17 @@ export class NavGrid {
     this.h = Math.ceil((bounds.maxZ - bounds.minZ + MARGIN * 2) / CELL);
     const n = this.w * this.h;
     this.blocked = new Uint8Array(n);
+    this.deep = new Uint8Array(n); // Water too deep to wade
     this.ground = new Float32Array(n);
     this.cost = new Float32Array(n);
     this.from = new Int32Array(n);
     this.seen = new Uint32Array(n);
     this.closed = new Uint32Array(n);
     this.stamp = 0;
-    for (let i = 0; i < n; i++) this.ground[i] = heightAt(this._x(i), this._z(i));
+    for (let i = 0; i < n; i++) {
+      this.ground[i] = heightAt(this._x(i), this._z(i));
+      if (water && water.levelAt(this._x(i), this._z(i)) - this.ground[i] > 0.9) this.blocked[i] = this.deep[i] = 1;
+    }
     for (const o of obstacles) {
       if (o.isRoof || o.moving || !o.r) continue;
       const r = o.r + CLEARANCE;
@@ -61,11 +65,11 @@ export class NavGrid {
   _z(c) { return this.z0 + (Math.floor(c / this.w) + 0.5) * CELL; }
   _cell(x, z) { return [Math.floor((x - this.x0) / CELL), Math.floor((z - this.z0) / CELL)]; }
 
-  /* Nearest open cell within about 5 m, or -1. */
+  /* Nearest open cell within about 9 m, or -1. */
   _openCell(x, z) {
     const [ci, cj] = this._cell(x, z);
     let best = -1, bestD = Infinity;
-    for (let ring = 0; ring <= 6; ring++) {
+    for (let ring = 0; ring <= 12; ring++) {
       for (let j = cj - ring; j <= cj + ring; j++) {
         for (let i = ci - ring; i <= ci + ring; i++) {
           if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) !== ring) continue;
@@ -82,6 +86,8 @@ export class NavGrid {
   }
 
   _insideObstacle(x, z) {
+    const [i, j] = this._cell(x, z);
+    if (i >= 0 && j >= 0 && i < this.w && j < this.h && this.deep[j * this.w + i]) return true;
     return this.obstacles.some((o) => !o.isRoof && Math.hypot(o.x - x, o.z - z) < o.r + 0.3);
   }
 
@@ -194,7 +200,14 @@ export class NavGrid {
         push([g + Math.hypot(ni - gi, nj - gj) * 1.2, n]);
       }
     }
-    if (!found) return null;
+    if (!found) { // Wait on this side rather than walk along a river bed
+      const len = Math.hypot(gx - sx, gz - sz);
+      for (let d = 0; d < len; d += CELL) {
+        const [i, j] = this._cell(sx + ((gx - sx) * d) / len, sz + ((gz - sz) * d) / len);
+        if (i >= 0 && j >= 0 && i < w && j < h && this.deep[j * w + i]) return [{ x: sx, z: sz }];
+      }
+      return null;
+    }
 
     const cells = [];
     for (let c = goal; c >= 0; c = from[c]) cells.push({ x: this._x(c), z: this._z(c) });

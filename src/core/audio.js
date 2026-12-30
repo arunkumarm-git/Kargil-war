@@ -21,10 +21,11 @@ const SOUND_RANGE = {
   impactRock: 'impact', impactWood: 'impact', impactMetal: 'impact', impactDirt: 'impact', impactSnow: 'impact',
   bulletWhiz: 'impact', crateBreak: 'voice', grenadeBounce: 'impact', shell: 'step', smokeHiss: 'voice',
   stepSnow: 'step', stepGravel: 'step', stepRock: 'step', stepWood: 'step',
+  splash: 'voice', bigSplash: 'blast', swimStroke: 'step', gasp: 'voice',
   radioCall: 'voice', hurt: 'voice', reload: 'step',
 };
 const ALIAS = { shot: 'shotInsas', enemyShot: 'shotInsas', step: 'stepGravel' };
-const STEP_SOUND = { snow: 'stepSnow', gravel: 'stepGravel', rock: 'stepRock', road: 'stepRock', wood: 'stepWood' };
+const STEP_SOUND = { snow: 'stepSnow', gravel: 'stepGravel', rock: 'stepRock', road: 'stepRock', wood: 'stepWood', water: 'swimStroke' };
 const SPEED_OF_SOUND = 343;
 const MAX_VOICES = 36;
 const ECHO_LEVEL = 2.4;
@@ -821,6 +822,23 @@ export class AudioSystem {
         break;
       case 'breath':
         this._noise(0.38, 920, 0.12, 1.6, 'bandpass');
+        break;
+      case 'splash':
+        this._noise(0.5, 1500, 0.24, 2.0, 'bandpass');
+        this._noise(0.28, 420, 0.2, 2.2);
+        break;
+      case 'bigSplash':
+        // Shell bursting under water, then the column falling back
+        this._noise(0.7, 260, 0.42, 1.8);
+        this._noise(1.5, 1900, 0.2, 1.2, 'bandpass');
+        this._tone(80, 30, 0.4, 0.26, 'sine');
+        break;
+      case 'swimStroke':
+        this._noise(0.3, 1100, 0.13, 1.6, 'bandpass');
+        break;
+      case 'gasp':
+        this._noise(0.34, 1500, 0.15, 0.9, 'bandpass');
+        this._noise(0.16, 700, 0.12, 1.8, 'bandpass');
         break;
       case 'mortarWhistle':
         this._tone(1950, 360, 1.55, 0.13, 'sine');

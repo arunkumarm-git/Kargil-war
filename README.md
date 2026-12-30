@@ -11,12 +11,12 @@ Run `python -m http.server` in this folder, then open:
 - `models/` GLB files by category (`manifest.json` active)
 - `src/` asset and graphics code (`kargil-assets.js`, `kargil-graphics.js`)
 - `src/core/` shared game engine, sky and lighting presets, sun rays (`sun-rays-pass.js`), built props (`scenery-props.js`), generated sounds (`sound-bank.js`), route finding (`nav.js`), physics (`cannon-es`), ballistics, tactical AI, cutscenes, characters, input, player, audio, atmosphere, checkpoints, HUD, chapter lifecycle
-- `src/features/` opt-in per-chapter mechanics (`spotting.js` binoculars, `interactive-scene.js` interactive movies: exploring, timed choices, quick-time events)
+- `src/features/` opt-in per-chapter mechanics (`spotting.js` binoculars, `interactive-scene.js` interactive movies: exploring, timed choices, quick-time events; `river-rescue.js` saving a drowning man from a river)
 - `src/chapters/` isolated chapter registry & modules (`ch01-shepherds-warning.js` through `epilogue-memorial.js`; `ch01-sheepfold.js` is Chapter 1's interactive movie)
 - `styles/` HUD, AI tag, cutscene, binoculars, and chapter-select UI styles
 
 ## Controls
-`WASD` Move · `Shift` Sprint / Steady Aim · `C` Crouch · `Space` Jump / Vault Low Cover · `LMB` Fire · `RMB / Tab` Aim · `Aim + Q / E` Lean Left / Right · `J / Middle Mouse` Swap Shoulder · `G` Cook & Throw Frag Grenade · `V / X / N` Squad Follow / Hold / Flank (Ch 4–6) · `B` Binoculars (Ch 1) · `R` Reload · `Q` Cycle Graphics (`Low`/`Med`/`High`) · `M` Mute Audio · `Esc` Pause
+`WASD` Move · `Shift` Sprint / Steady Aim · `C` Crouch · `Space` Jump / Vault Low Cover · `LMB` Fire · `RMB / Tab` Aim · `Aim + Q / E` Lean Left / Right · `J / Middle Mouse` Swap Shoulder · `G` Cook & Throw Frag Grenade · `V / X / N` Squad Follow / Hold / Flank (Ch 4–6) · `WASD` / `Shift` Swim, `Space` Keep Thapa's Head Up (Ch 1 river) · `B` Binoculars (Ch 1) · `R` Reload · `Q` Cycle Graphics (`Low`/`Med`/`High`) · `M` Mute Audio · `Esc` Pause
 
 Mouse sensitivity, invert look and volumes are under **Settings** in the main menu and the pause screen.
 
@@ -26,7 +26,7 @@ Mouse sensitivity, invert look and volumes are under **Settings** in the main me
 ## Soldiers
 All soldiers share `models/characters/soldier.glb` (body, gear pieces, three detail levels, 23 bones, clips) and one colour atlas per force. `src/core/soldier-rig.js` picks each character's outfit, drives the legs from real ground speed and places the hands on the rifle; `src/core/ragdoll.js` drops the same body on death; `src/core/weapon-models.js` builds the guns.
 
-To change the uniform, camouflage or gear, edit `scripts/build-soldier.py` and run it (about 1 minute; needs numpy, scipy, Pillow, Node, and the two Quaternius source packs, which are not in git). `--no-textures` rebuilds only the geometry.
+To change the uniform, camouflage or gear, edit `scripts/build-soldier.py` and run it (about 1 minute; needs numpy, scipy, Pillow, Node, and the two Quaternius source packs, which are not in git). `--no-textures` rebuilds only the geometry; `--uniforms` repaints only the uniforms and camouflaged gear (colours are in `VARIANTS`).
 
 ## Assets & Licenses
 - Soldier body and animations: **Quaternius** Universal Base Characters and Universal Animation Library (CC0 1.0).

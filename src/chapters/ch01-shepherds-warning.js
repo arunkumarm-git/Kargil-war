@@ -8,8 +8,9 @@
    Act II  — Battalion HQ Radio Order Cutscene + Interactive Outpost Prep ([E] Radio/Map & Ammo/Binos)
    Act III — Long Switchback Ascent with Altitude Stamina & 2 Inspectable Clues (north-only tracks & ration tin)
    Act IV  — High Recon Spur: Long-range Binoculars [B] across 58m gorge to locate 4 hidden positions
-   Act V   — Plunging Fire Ambush, the Sheepfold interactive movie (ch01-sheepfold.js), Flank Pincers at
-             Stream Bridge, Mortar Warnings, Friendly Covering Fire & Ending */
+   Act V   — Plunging Fire Ambush, the Sheepfold interactive movie (ch01-sheepfold.js), Shells
+             bring down the Jubbar bridge, Thapa is swept away and pulled out of the river
+             (features/river-rescue.js), Friendly Covering Fire & Ending */
 import { THREE } from '../core/three-global.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { KargilGraphics } from '../kargil-graphics.js';
@@ -22,11 +23,48 @@ import { SpottingFeature } from '../features/spotting.js';
 import { AltitudeStamina } from '../features/altitude.js';
 import { CarryFeature } from '../features/carry.js';
 import { BriefingMap } from '../features/briefing-map.js';
+import { RiverRescue } from '../features/river-rescue.js';
 import { buildSheepfold, foldMask, playSheepfoldScene } from './ch01-sheepfold.js';
 
 function trailCenterX(z) {
   if (z > 211 || z < -26) return 0;
   return Math.sin(((z - 211) / 121) * Math.PI * 2) * 10.5;
+}
+
+/* The Jubbar, in spring flood. It runs towards +X, under the bridge and on to the rapids. */
+const RIVER = { level: 3.0, half: 6.8, depth: 2.6, current: 1.1, rapidsX: 38 };
+const RIVER_BEND = 0.06;
+const BRIDGE_X = trailCenterX(189);
+const BRIDGE_GAP = 4.4; // Half the length of deck the shell brings down
+const riverZ = (x) => 189 + Math.sin((x - BRIDGE_X) * RIVER_BEND) * 2.2;
+const riverDistance = (x, z) => Math.abs(z - riverZ(x));
+
+/* What PlayerController, NavGrid and RiverRescue need to know about the river. */
+function createRiverWater(ballistics) {
+  return {
+    level: RIVER.level,
+    half: RIVER.half,
+    centerZ: riverZ,
+    levelAt: (x, z) => (riverDistance(x, z) < RIVER.half + 2 ? RIVER.level : -Infinity),
+    flowAt(x, z, out) {
+      const d = Math.min(1, riverDistance(x, z) / RIVER.half);
+      const bend = 2.2 * RIVER_BEND * Math.cos((x - BRIDGE_X) * RIVER_BEND);
+      out.x = RIVER.current * (1 - d * d * 0.65); // Slower along the banks
+      out.z = out.x * bend;
+      return out;
+    },
+    onSplash: (x, y, z, size) => ballistics.splash(x, y, z, size),
+  };
+}
+
+function createRiverMesh() {
+  const geo = new THREE.PlaneGeometry(330, (RIVER.half + 1) * 2, 110, 6).rotateX(-Math.PI / 2);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i), RIVER.level, p.getZ(i) + riverZ(p.getX(i)));
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  // The ripple pattern travels against flowDir
+  return KargilGraphics.glacialWater(geo, { flowDir: new THREE.Vector2(-1, 0), speed: RIVER.current * 0.69 });
 }
 
 function createRealScaleHeightFn() {
@@ -38,9 +76,10 @@ function createRealScaleHeightFn() {
       base = 2.0;
     } else if (z >= 62) {
       // The lower valley crosses a rise that hides the outpost from the slopes above
-      if (z >= 183) base = 2.0 + ((217 - z) / 34) * 6.0;
-      else base = 8.0 + Math.pow(Math.sin(((z - 62) / 121) * Math.PI), 2) * 6.0;
-      base -= Math.exp(-Math.pow((z - 189) / 5.5, 2)) * 1.4; // Jubbar stream channel
+      const rise = (at) => 8.0 + Math.pow(Math.sin(((at - 62) / 121) * Math.PI), 2) * 6.0;
+      if (z >= 196) base = 2.0 + ((217 - z) / 21) * 1.9; // Low home bank of the Jubbar
+      else if (z >= 166) base = 3.9 + ((196 - z) / 30) * (rise(166) - 3.9);
+      else base = rise(z);
     } else if (z >= -10) {
       const t = (62 - z) / 72;
       base = 8.0 + Math.pow(t, 1.08) * 23.0;
@@ -73,11 +112,18 @@ function createRealScaleHeightFn() {
     // 4. Visual blind shoulder obscuring the heights from the lower outpost
     const blindShoulder = Math.exp(-Math.pow((z - 32) / 14, 2)) * Math.exp(-Math.pow((x - 16) / 18, 2)) * 8.5;
 
+    const toRiver = riverDistance(x, z);
+    const onBank = 1 - THREE.MathUtils.smoothstep(toRiver, 10, 22);
     const crags =
       (ridged(x * 0.028 + 4.1, z * 0.028 + 9.2) - 0.34) *
-      (7.5 * (1 - Math.max(onTrail * 0.85, onOutpost * 0.92, onRidge * 0.6, fold * 0.93)));
+      (7.5 * (1 - Math.max(onTrail * 0.85, onOutpost * 0.92, onRidge * 0.6, fold * 0.93, onBank)));
 
-    return Math.max(0, base + sideWalls + backWall + blindShoulder + crags);
+    const land = Math.max(0, base + sideWalls + backWall + blindShoulder + crags);
+    // The river has cut its bed through everything, valley walls included
+    const channel = toRiver < RIVER.half
+      ? RIVER.level - RIVER.depth * THREE.MathUtils.smoothstep(RIVER.half - toRiver, 0, RIVER.half * 0.7)
+      : RIVER.level + (toRiver - RIVER.half) * 0.75;
+    return Math.min(land, channel);
   };
 }
 
@@ -89,12 +135,13 @@ function getBridgeSpec(H) {
   const yNorth = H(bx, zNorth);
   const ySouth = H(bx, zSouth);
   const deckY = Math.max(yNorth, ySouth) + 0.55;
-  return { bx, zNorth, zSouth, halfW, yNorth, ySouth, deckY };
+  return { bx, zNorth, zSouth, halfW, yNorth, ySouth, deckY, broken: false };
 }
 
 function makeWalkableHeight(rawH, b) {
   return (x, z) => {
     const terrainY = rawH(x, z);
+    if (b.broken && Math.abs(z - 189) < BRIDGE_GAP) return terrainY;
     if (Math.abs(x - b.bx) <= b.halfW && z >= b.zNorth && z <= b.zSouth) {
       // Smoothly ramp onto both banks so player walks ON TOP of the planks!
       const rampLen = 3.2;
@@ -112,6 +159,8 @@ function makeWalkableHeight(rawH, b) {
   };
 }
 
+const timberFlow = { x: 0, z: 0 };
+
 function addBridge(world, rawH, b) {
   const g = new THREE.Group();
   const woodTex = KargilGraphics.woodTextures();
@@ -119,18 +168,26 @@ function addBridge(world, rawH, b) {
   const postMat = new THREE.MeshStandardMaterial({ color: 0x3b2b1a, normalMap: woodTex.normalMap, roughness: 0.95 });
   const walkable = makeWalkableHeight(rawH, b);
 
-  // Merge all deck planks into 1 draw call, and all pilings + handrails into 1 draw call!
+  // Merged into 1 draw call each: planks, and pilings + handrails. The middle span is kept
+  // apart from the two ends, because a shell brings it down.
+  const span = new THREE.Group();
+  g.add(span);
+  const inSpan = (z) => Math.abs(z - 189) < BRIDGE_GAP;
+  const addBatch = (parent, geos, mat) => {
+    const batch = new THREE.Mesh(mergeGeometries(geos.map((e) => e.geo)), mat);
+    batch.castShadow = batch.receiveShadow = true;
+    geos.forEach((e) => e.geo.dispose());
+    parent.add(batch);
+  };
   const plankGeos = [];
   for (let z = b.zNorth; z <= b.zSouth; z += 0.95) {
     const y = walkable(b.bx, z);
     const pg = new THREE.BoxGeometry(b.halfW * 2.0, 0.22, 0.88);
     pg.translate(b.bx, y - 0.11, z);
-    plankGeos.push(pg);
+    plankGeos.push({ geo: pg, z });
   }
-  const plankBatch = new THREE.Mesh(mergeGeometries(plankGeos), plankMat);
-  plankBatch.castShadow = plankBatch.receiveShadow = true;
-  plankGeos.forEach((geo) => geo.dispose());
-  g.add(plankBatch);
+  addBatch(g, plankGeos.filter((e) => !inSpan(e.z)), plankMat);
+  addBatch(span, plankGeos.filter((e) => inSpan(e.z)), plankMat);
 
   const postGeos = [];
   [-b.halfW + 0.16, b.halfW - 0.16].forEach((ox) => {
@@ -140,7 +197,7 @@ function addBridge(world, rawH, b) {
       const pileH = Math.max(1.2, topY + 1.08 - bedY);
       const pg = new THREE.BoxGeometry(0.18, pileH, 0.18);
       pg.translate(b.bx + ox, bedY + pileH * 0.5, z);
-      postGeos.push(pg);
+      postGeos.push({ geo: pg, z });
     }
     for (let z = b.zNorth; z < b.zSouth; z += 3.6) {
       const z2 = Math.min(b.zSouth, z + 3.6);
@@ -150,13 +207,21 @@ function addBridge(world, rawH, b) {
       const rg = new THREE.BoxGeometry(0.13, 0.12, segLen);
       rg.rotateX(Math.atan2(y1 - y2, z2 - z));
       rg.translate(b.bx + ox, (y1 + y2) * 0.5, (z + z2) * 0.5);
-      postGeos.push(rg);
+      postGeos.push({ geo: rg, z: (z + z2) * 0.5 });
     }
   });
-  const postBatch = new THREE.Mesh(mergeGeometries(postGeos), postMat);
-  postBatch.castShadow = true;
-  postGeos.forEach((geo) => geo.dispose());
-  g.add(postBatch);
+  addBatch(g, postGeos.filter((e) => !inSpan(e.z)), postMat);
+  addBatch(span, postGeos.filter((e) => inSpan(e.z)), postMat);
+
+  // Timbers blown off the bridge: they fall, then go down the river
+  const timberGeo = new THREE.BoxGeometry(2.6, 0.16, 0.5);
+  const timbers = Array.from({ length: 12 }, () => {
+    const mesh = new THREE.Mesh(timberGeo, plankMat);
+    mesh.castShadow = true;
+    mesh.visible = false;
+    g.add(mesh);
+    return { mesh, v: new THREE.Vector3(), spin: new THREE.Vector3(), afloat: false };
+  });
 
   // Batch all 20 wind-reactive Himalayan prayer flags into 1 InstancedMesh (down from 20 meshes + 20 materials!)
   const flagColors = [0x3b6ea5, 0xd8d3c8, 0xb83c32, 0x457d50, 0xd8a832].map((h) => new THREE.Color(h));
@@ -180,7 +245,7 @@ function addBridge(world, rawH, b) {
       const sag = Math.sin(u * Math.PI) * 0.28;
       pts.push(new THREE.Vector3(b.bx + ox, walkable(b.bx, z) + 1.48 - sag, z));
     }
-    g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), ropeMat));
+    span.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), ropeMat));
     for (let i = 1; i < count; i++) {
       const p = pts[i];
       flagEntries.push({ idx: fIdx, px: p.x, py: p.y, pz: p.z, phase: i * 0.7 + sideIdx * 1.4 });
@@ -195,12 +260,66 @@ function addBridge(world, rawH, b) {
   flagIM.count = fIdx;
   if (flagIM.instanceColor) flagIM.instanceColor.needsUpdate = true;
   flagIM.computeBoundingSphere();
-  g.add(flagIM);
+  span.add(flagIM);
 
   world.add(g);
   return {
     group: g,
+    /* debris: false when a checkpoint is restored after the fact. */
+    collapse(debris = true) {
+      if (b.broken) return;
+      b.broken = true;
+      span.visible = false;
+      if (!debris) return;
+      for (const p of timbers) {
+        p.mesh.visible = true;
+        p.afloat = false;
+        p.mesh.position.set(b.bx + (Math.random() - 0.5) * 4, b.deckY + Math.random() * 0.5, 189 + (Math.random() - 0.5) * 8);
+        p.mesh.scale.set(0.5 + Math.random() * 0.6, 1, 0.6 + Math.random() * 0.8);
+        p.mesh.rotation.set(Math.random() * 3, Math.random() * 6, Math.random() * 3);
+        p.v.set((Math.random() - 0.4) * 7, 4 + Math.random() * 7, (Math.random() - 0.5) * 5);
+        p.spin.set(Math.random() * 8 - 4, Math.random() * 6 - 3, Math.random() * 8 - 4);
+      }
+    },
+    repair() {
+      b.broken = false;
+      span.visible = true;
+      for (const p of timbers) p.mesh.visible = false;
+    },
+    updateTimbers(dt, t, water) {
+      for (const [i, p] of timbers.entries()) {
+        if (!p.mesh.visible) continue;
+        const m = p.mesh;
+        if (!p.afloat) {
+          p.v.y -= 14 * dt;
+          m.position.addScaledVector(p.v, dt);
+          m.rotation.x += p.spin.x * dt;
+          m.rotation.y += p.spin.y * dt;
+          m.rotation.z += p.spin.z * dt;
+          const floor = Math.max(water.levelAt(m.position.x, m.position.z), rawH(m.position.x, m.position.z));
+          if (m.position.y > floor) continue;
+          if (floor > water.level + 0.05) { // Came down on the bank
+            m.position.y = floor + 0.08;
+            m.rotation.set(0, m.rotation.y, 0);
+            p.v.set(0, 0, 0);
+            p.spin.set(0, 0, 0);
+            continue;
+          }
+          p.afloat = true;
+          water.onSplash(m.position.x, water.level, m.position.z, 0.6);
+        }
+        const flow = water.flowAt(m.position.x, m.position.z, timberFlow);
+        m.position.x += flow.x * dt;
+        m.position.z += (flow.z + (riverZ(m.position.x) - m.position.z) * 0.05) * dt;
+        m.position.y = water.level + Math.sin(t * 1.7 + i) * 0.05;
+        m.rotation.x = Math.sin(t * 1.3 + i * 2) * 0.08;
+        m.rotation.z = Math.cos(t * 1.1 + i) * 0.08;
+        m.rotation.y += Math.sin(i * 3.1) * 0.35 * dt;
+        if (m.position.x > 70) m.visible = false;
+      }
+    },
     update(t, gust = 0.5) {
+      if (!span.visible) return;
       for (const fe of flagEntries) {
         const amp = 0.32 + gust * 0.72;
         fDummy.position.set(fe.px, fe.py, fe.pz);
@@ -211,6 +330,27 @@ function addBridge(world, rawH, b) {
       flagIM.instanceMatrix.needsUpdate = true;
     },
   };
+}
+
+/* Boulders and white water at the end of the swim. */
+function addRapids(world, rawH, rockMat) {
+  const foamMat = new THREE.SpriteMaterial({ map: KargilGraphics.softSmokeTexture(), color: 0xe8f1f5, transparent: true, opacity: 0.5, depthWrite: false });
+  for (let i = 0; i < 9; i++) {
+    const x = RIVER.rapidsX + 3 + (i % 5) * 2.6 + Math.random();
+    const z = riverZ(x) + (i / 8 - 0.5) * RIVER.half * 1.7;
+    const r = 0.9 + Math.random() * 0.7;
+    const rock = KargilGraphics.boulder(r, rockMat);
+    rock.position.set(x, Math.max(rawH(x, z), RIVER.level - r * 0.5), z);
+    rock.rotation.y = i * 1.9;
+    world.add(rock);
+    for (const dx of [-r, -r * 0.3]) {
+      const foam = new THREE.Sprite(foamMat);
+      foam.position.set(x + dx, RIVER.level + 0.15, z + (Math.random() - 0.5) * r);
+      foam.scale.set(r * 2.4, r * 0.9, 1);
+      foam.renderOrder = 3;
+      world.add(foam);
+    }
+  }
 }
 
 function createBreathPool(world) {
@@ -273,7 +413,7 @@ function createBreathPool(world) {
 }
 
 const BOUNDS = { minX: -66, maxX: 40, minZ: -120, maxZ: 249 }; // Where the player can go
-const nearStream = (_x, z) => Math.abs(z - 189) < 13;
+const nearStream = (x, z) => riverDistance(x, z) < 16;
 
 export default {
   id: 'ch01-shepherds-warning',
@@ -291,11 +431,15 @@ export default {
 
   surfaceAt(x, z) {
     const b = this._bridge;
-    return Math.abs(x - b.bx) <= b.halfW && z >= b.zNorth && z <= b.zSouth ? 'wood' : null;
+    const deck = Math.abs(x - b.bx) <= b.halfW && z >= b.zNorth && z <= b.zSouth && !(b.broken && Math.abs(z - 189) < BRIDGE_GAP);
+    if (deck) return 'wood';
+    return this._water.levelAt(x, z) > this._H(x, z) + 0.1 ? 'water' : null;
   },
 
   init(ctx) {
     const { world, player, combat, squad, compass, physics, checkpoints, hud, atmosphere, quality, cutscene, featureHud, camera, input, audio } = ctx;
+    const water = createRiverWater(ctx.ballistics);
+    this._water = water;
 
     const segs = quality === 'low' ? 112 : quality === 'high' ? 184 : 148;
     const land = KargilGraphics.terrain(340, 62, segs, {
@@ -308,6 +452,7 @@ export default {
     });
     world.add(land);
     const rawH = land.userData.heightAt;
+    water.bedAt = rawH; // Swimmers pass under the bridge deck
     const bridgeSpec = getBridgeSpec(rawH);
     const H = makeWalkableHeight(rawH, bridgeSpec);
     this._bridge = bridgeSpec;
@@ -327,8 +472,8 @@ export default {
 
     // Foliage kept down in the lower valley & ravine (barren rocky heights above snowline!)
     const excludeTrail = (x, z) =>
-      Math.abs(x - trailCenterX(z)) < 8.5 || z < 26 || (z > 219 && Math.abs(x) < 18) || Math.abs(z - 189) < 6;
-    const inStream = (_x, z) => Math.abs(z - 189) < 5.5;
+      Math.abs(x - trailCenterX(z)) < 8.5 || z < 26 || (z > 219 && Math.abs(x) < 18) || riverDistance(x, z) < 8.5;
+    const inStream = (x, z) => riverDistance(x, z) < 7.5;
     const grassCount = quality === 'low' ? 450 : quality === 'medium' ? 1200 : 2100;
     const treeCount = quality === 'low' ? 18 : quality === 'medium' ? 38 : 56;
     const screeCount = quality === 'low' ? 160 : 480;
@@ -355,7 +500,8 @@ export default {
     const peaks = KargilGraphics.horizonPeaks(360, 165);
     peaks.position.z = 60;
     world.add(peaks);
-    world.add(KargilGraphics.mountainStream(rawH, -95, 95, 189, 6.8));
+    world.add(createRiverMesh());
+    addRapids(world, rawH, cragMat);
 
     // === ACT I & II: VALLEY OUTPOST (z ~ +229..+243, zero sightline to enemy!) ===
     const truck = placeOnTerrain(createAsset('truck'), H, 10.5, 239, -2.05);
@@ -571,6 +717,7 @@ export default {
       heightAt: H,
       obstacles,
       bounds: BOUNDS,
+      water,
       maxHealth: 100,
       magSize: 20,
       reserve: 40, // +20 picked up during Outpost Prep!
@@ -646,6 +793,7 @@ export default {
     this.spotting = new SpottingFeature(featureHud, camera, player, input, hud, audio);
     this.carry = new CarryFeature(world, player, input, hud, audio);
     this.briefingMap = new BriefingMap(featureHud, input, audio);
+    this.river = new RiverRescue({ mountEl: featureHud, world, player, input, hud, audio, water, rapidsX: RIVER.rapidsX });
     this.spotting.setTargets(
       [
         { id: 'spot-left', label: 'LEFT SANGAR (SMOKE)', pos: new THREE.Vector3(-26, H(-26, -86) + 1.8, -86) },
@@ -675,6 +823,8 @@ export default {
     this.smokeDeployedOnEscape = false;
     this.foldDone = false; // The sheepfold scene has been played
     this.thapaHitTriggered = false;
+    this.riverDone = false; // Thapa has been pulled out of the river
+    this._bankPos = null; // Where he lies
     this.thapaRescued = false;
     this.bandageShoutPlayed = false;
     this.allowEnemyFire = false;
@@ -741,7 +891,7 @@ export default {
                   'Inspect Radio Map & pick up Recon Kit at OP-1.',
                   'Climb switchbacks past Jubbar Bridge (2 clues).',
                   'Crouch/Prone at spur & spot <strong>4 bunkers [B]</strong>.',
-                  'Pop <strong>Smoke [T]</strong> under fire & rescue wounded Thapa!',
+                  'Pop <strong>Smoke [T]</strong> under fire & bring every man home!',
                 ],
               });
             }
@@ -875,7 +1025,8 @@ export default {
   _playThapaHitCutscene(ctx) {
     if (this.thapaHitTriggered) return;
     this.thapaHitTriggered = true;
-    const { world, cutscene, ballistics, audio, hud, combat, checkpoints, player } = ctx;
+    const { world, cutscene, ballistics, audio, combat, checkpoints, player } = ctx;
+    const water = this._water;
 
     const bx = trailCenterX(189);
     const bz = 187.5;
@@ -903,6 +1054,22 @@ export default {
     world.add(movieBullet);
     let impactTriggered = false;
     let flashSprite = null;
+
+    // Arjun is still on the enemy side of the bridge when it goes
+    const north = new THREE.Vector3(bx + 1.0, this._H(bx + 1.0, 181.5), 181.5);
+    const edge = new THREE.Vector3(bx + 1.2, this._bridge.deckY, 184.0);
+    const arjun = player.mesh;
+    const standArjun = (at, pose) => {
+      arjun.position.copy(at);
+      arjun.rotation.set(0, 0, 0); // Facing the river
+      arjun.userData.setPose(pose, 0, 0.1);
+    };
+    standArjun(north, 'crouch');
+    let shellLanded = false;
+    let thapaHitWater = false;
+    let dived = false;
+    const shotGround = new THREE.Vector3(bx, by, bz);
+    const fallTo = new THREE.Vector3(bx + 3.0, water.level - 1.5, 189);
 
     cutscene.play(
       [
@@ -973,16 +1140,92 @@ export default {
           },
         },
         {
-          duration: 3.4,
-          fov: 48,
-          fromPos: new THREE.Vector3(bx - 1.2, by + 2.6, bz + 9.2),
-          toPos: new THREE.Vector3(bx + 0.5, by + 2.4, bz + 7.2),
-          fromLook: new THREE.Vector3(bx, by + 1.1, bz),
-          toLook: new THREE.Vector3(0, this._H(0, 225) + 1.6, 225),
-          speaker: 'Lt. Sameer Rao',
-          text: 'Get him on your shoulder, Arjun! We are laying covering fire from the gate — GO!',
-          onStart: () => {
-            audio.play('radioCall');
+          // The shell: seen from downstream
+          duration: 3.8,
+          fov: 50,
+          fromPos: new THREE.Vector3(bx + 13, water.level + 2.6, 194.0),
+          toPos: new THREE.Vector3(bx + 11.5, water.level + 2.1, 193.4),
+          fromLook: new THREE.Vector3(bx, by + 0.6, 187.5),
+          toLook: new THREE.Vector3(bx + 1.5, by - 0.8, 188.2),
+          speaker: 'Havildar Thapa',
+          text: 'Shells! Stay off the bridge, Arjun! Stay back—',
+          onStart: () => audio.play('mortarWhistle'),
+          onUpdate: (_total, localT) => {
+            if (!shellLanded && localT > 1.5) {
+              shellLanded = true;
+              combat.spawnExplosion(bx - 0.6, by, 190.2, 1.3);
+              ballistics.splash(bx + 0.5, water.level, 190.5, 3);
+              audio.play('grenadeBoom', { pos: { x: bx, y: by, z: 190 } });
+              audio.play('crateBreak');
+              this._breakBridge(ctx, true);
+            }
+            if (!shellLanded) {
+              this._thapa.userData.setPose('wounded', localT, 0.03);
+              return;
+            }
+            const u = Math.min(1, (localT - 1.5) / 0.9);
+            this._thapa.position.lerpVectors(shotGround, fallTo, u);
+            this._thapa.position.y += Math.sin(u * Math.PI) * 1.6;
+            this._thapa.rotation.y += 0.05;
+            this._thapa.userData.setPose('drown', localT, 0.03);
+            if (u >= 1) {
+              if (!thapaHitWater) {
+                thapaHitWater = true;
+                ballistics.splash(fallTo.x, water.level, fallTo.z, 1.4);
+                audio.play('splash');
+              }
+              const t = localT - 2.4;
+              this._thapa.position.x = fallTo.x + t * RIVER.current;
+              this._thapa.position.y = water.level - 1.5 - Math.sin(Math.min(1, t) * Math.PI) * 0.6;
+            }
+            const shake = 0.16 * Math.max(0, 1 - (localT - 1.5));
+            ctx.camera.position.x += Math.sin(localT * 61) * shake;
+            ctx.camera.position.y += Math.sin(localT * 47) * shake;
+          },
+        },
+        {
+          // The current takes him
+          duration: 3.8,
+          fov: 40,
+          fromPos: new THREE.Vector3(bx + 12.5, water.level + 0.9, 192.2),
+          toPos: new THREE.Vector3(bx + 16.5, water.level + 0.8, 192.6),
+          fromLook: new THREE.Vector3(bx + 6, water.level + 0.1, 189.4),
+          toLook: new THREE.Vector3(bx + 11.5, water.level + 0.1, 190.2),
+          speaker: 'Havildar Thapa',
+          text: 'My arm… the bullet… I cannot swim! Arjun!',
+          onUpdate: (_total, localT) => {
+            const x = bx + 6 + localT * RIVER.current;
+            this._thapa.position.set(x, water.level - 1.5 - Math.max(0, Math.sin(localT * 1.9)) * 0.28, riverZ(x));
+            this._thapa.rotation.y += 0.006;
+            this._thapa.userData.setPose('drown', localT, 0.02);
+          },
+        },
+        {
+          // Arjun goes in after him
+          duration: 2.8,
+          fov: 46,
+          fromPos: new THREE.Vector3(bx + 8.5, water.level + 1.9, 191.0),
+          toPos: new THREE.Vector3(bx + 7.5, water.level + 1.3, 190.4),
+          fromLook: new THREE.Vector3(edge.x, edge.y + 0.8, edge.z),
+          toLook: new THREE.Vector3(bx + 3, water.level + 0.2, 187.5),
+          speaker: 'Sepoy Arjun Singh',
+          text: 'Keep your head up, sahib! I am coming in!',
+          onStart: () => standArjun(edge, 'crouch'),
+          onUpdate: (_total, localT) => {
+            const u = THREE.MathUtils.clamp((localT - 0.9) / 0.75, 0, 1);
+            if (u === 0) return;
+            arjun.position.set(edge.x + u * 2.2, THREE.MathUtils.lerp(edge.y, water.level - 1.7, u) + Math.sin(u * Math.PI) * 0.9, edge.z + u * 3.4);
+            arjun.rotation.y = 0.6 * u;
+            arjun.userData.airborne = u < 1;
+            arjun.userData.setPose(u < 1 ? 'sprint' : 'swim', localT, 0.02);
+            if (u === 1) {
+              arjun.position.x += (localT - 1.65) * 1.8;
+              if (!dived) {
+                dived = true;
+                ballistics.splash(arjun.position.x, water.level, arjun.position.z, 1.2);
+                audio.play('splash');
+              }
+            }
           },
         },
       ],
@@ -995,39 +1238,159 @@ export default {
             world.remove(flashSprite);
             flashSprite.material.dispose();
           }
-          // Start interactive 2s field-bandage + carry rescue right on the bridge!
-          this.bandageShoutPlayed = false;
-          this.carry.start({
-            mesh: this._thapa,
-            pos: new THREE.Vector3(bx, by, bz),
-            label: 'Havildar Thapa',
-            dropoffPos: new THREE.Vector3(0, this._H(0, 224.5), 224.5),
-            dropoffRadius: 6.0,
-            requireBandage: true,
-            bandageDuration: 2.0,
-            onBandaged: () => {
-              hud.showToast('Field dressing tied — lifting Thapa!', 2.2);
-            },
-            onPickedUp: () => {
-              hud.queueSubtitle(
-                'Havildar Thapa',
-                'Move, Arjun… drop smoke if they pin us! Get us behind those sandbags!',
-                4.0
-              );
-            },
-            onDelivered: () => {
-              this.thapaRescued = true;
-              hud.setSmokeConcealed(false);
-              this._playEndingScene(ctx);
-            },
-          });
+          arjun.userData.airborne = false;
+          this._beginRiverRescue(ctx);
+          checkpoints.captureSnapshot('cp-river', player, combat, this.getCheckpointData());
+        },
+      }
+    );
+  },
 
+  _breakBridge(ctx, debris) {
+    if (this._bridge.broken) return;
+    this._prayerFlags.collapse(debris);
+    ctx.squad.nav?.build(ctx.player); // Nobody can cross now
+  },
+
+  /* Arjun is in the water and Thapa is being carried off. Also where a death here restarts. */
+  _beginRiverRescue(ctx) {
+    const { player, hud, combat } = ctx;
+    this._breakBridge(ctx, false);
+    if (this._thapaAlly) this._thapaAlly.active = false;
+    combat.blackboard.exposedDeadlyFire = false;
+    hud.setSmokeConcealed(false);
+
+    const x = BRIDGE_X + 4;
+    player.position.set(x, this._water.level - 1.4, riverZ(x) - 1.2);
+    player.velocity.set(0, 0, 0);
+    player.knockback.set(0, 0, 0);
+    player.yaw = -Math.PI / 2; // Looking downstream
+    player.pitch = 0.12;
+    player.bodyYaw = player.yaw + Math.PI;
+    player.crouchToggled = player.proneToggled = false;
+    player.health = Math.max(player.health, 80);
+
+    const tx = BRIDGE_X + 16;
+    this.river.start({
+      mesh: this._thapa,
+      x: tx,
+      z: riverZ(tx),
+      easy: ctx.difficulty === 'standard',
+      onGrab: () => {
+        hud.queueSubtitle('Sepoy Arjun Singh', 'I have you! Stop fighting me and breathe!', 3);
+        hud.showToast('Pull him to the SOUTH bank! Tap [SPACE] to keep his head up!', 4);
+      },
+      onSaved: (sx) => this._playBankScene(ctx, sx),
+      onLost: () => player.damage(9999, 0),
+    });
+    hud.showToast('Swim! [W] towards Thapa, [Shift] for stronger strokes!', 4.5);
+    ctx.input.requestPointerLock();
+  },
+
+  /* Coughing on the south bank, then the dressing and the carry. */
+  _playBankScene(ctx, x) {
+    const { cutscene, player, combat, checkpoints, hud, audio } = ctx;
+    const z = riverZ(x) + RIVER.half + 2.6;
+    const at = (dx, dz, up = 0) => new THREE.Vector3(x + dx, this._H(x + dx, z + dz) + up, z + dz);
+    this.riverDone = true;
+    this._bankPos = { x, z };
+    hud.setPrompt('');
+    hud.setFrostLevel(0);
+
+    const thapa = this._thapa;
+    thapa.position.copy(at(0, 0));
+    thapa.rotation.set(0, 0, 0);
+    thapa.userData.setPose('wounded', 0, 0.1);
+    player.position.copy(at(-1.1, 0.4));
+    player.velocity.set(0, 0, 0);
+    player.swimming = false;
+    player.grounded = true;
+    player.crouchToggled = true;
+    player.yaw = Math.atan2(-1.1, 0.4); // Towards Thapa
+    player.bodyYaw = player.yaw + Math.PI;
+    player.mesh.position.copy(player.position);
+    player.mesh.rotation.set(0, player.bodyYaw, 0);
+    player.mesh.userData.setPose('crouch', 0, 0.1);
+    const breathe = (_t, localT) => {
+      thapa.userData.setPose('wounded', localT * 1.6, 0.03);
+      player.mesh.userData.setPose('crouch', localT, 0.03);
+    };
+
+    cutscene.play(
+      [
+        {
+          duration: 2.8,
+          fov: 42,
+          fromPos: at(2.6, 2.4, 1.3),
+          toPos: at(2.0, 2.1, 1.1),
+          fromLook: at(-0.4, 0, 0.7),
+          toLook: at(-0.4, 0, 0.6),
+          speaker: 'Sepoy Arjun Singh',
+          text: 'Breathe, sahib! Cough it up! You are on our side of the river now.',
+          onStart: () => audio.play('gasp'),
+          onUpdate: breathe,
+        },
+        {
+          duration: 3.2,
+          fov: 36,
+          fromPos: at(1.5, 1.7, 0.95),
+          toPos: at(1.2, 1.5, 0.9),
+          fromLook: at(0, 0, 0.6),
+          toLook: at(0, 0, 0.6),
+          speaker: 'Havildar Thapa',
+          text: 'You jumped in under shellfire… for one old man who cannot swim.',
+          onUpdate: breathe,
+        },
+        {
+          duration: 3.2,
+          fov: 48,
+          fromPos: at(-2.2, -2.4, 2.0),
+          toPos: at(-1.6, -1.6, 2.1),
+          fromLook: at(0, 0, 0.9),
+          toLook: new THREE.Vector3(0, this._H(0, 225) + 1.6, 225),
+          speaker: 'Lt. Sameer Rao',
+          text: 'Get him on your shoulder, Arjun! We are laying covering fire from the gate — GO!',
+          onStart: () => audio.play('radioCall'),
+          onUpdate: breathe,
+        },
+      ],
+      {
+        skipAfter: 1.5, // He was tapping Space a moment ago
+        onComplete: () => {
+          this._startThapaCarry(ctx);
           checkpoints.captureSnapshot('cp-bridge-rescue', player, combat, this.getCheckpointData());
-          hud.showToast('Thapa is down! Hold [E] beside him (2s) to bandage & carry him!', 4.5);
+          hud.showToast('He is still bleeding! Hold [E] beside him (2s) to bandage & carry him!', 4.5);
           ctx.input.requestPointerLock();
         },
       }
     );
+  },
+
+  _startThapaCarry(ctx) {
+    const { hud } = ctx;
+    const { x, z } = this._bankPos;
+    if (this._thapaAlly) this._thapaAlly.active = false;
+    this.bandageShoutPlayed = false;
+    this.mortarTimer = 5;
+    this.carry.complete(); // Off Arjun's shoulders, if he died carrying him
+    this.carry.start({
+      mesh: this._thapa,
+      pos: new THREE.Vector3(x, this._H(x, z), z),
+      label: 'Havildar Thapa',
+      dropoffPos: new THREE.Vector3(0, this._H(0, 224.5), 224.5),
+      dropoffRadius: 6.0,
+      requireBandage: true,
+      bandageDuration: 2.0,
+      onBandaged: () => hud.showToast('Field dressing tied — lifting Thapa!', 2.2),
+      onPickedUp: () => {
+        hud.queueSubtitle('Havildar Thapa', 'Move, Arjun… drop smoke if they pin us! Get us behind those sandbags!', 4.0);
+      },
+      onDelivered: () => {
+        this.thapaRescued = true;
+        hud.setSmokeConcealed(false);
+        this._playEndingScene(ctx);
+      },
+    });
   },
 
   _playEndingScene(ctx) {
@@ -1129,7 +1492,10 @@ export default {
     for (const a of this._animals) a.mesh.userData.update(this.time, a.seed);
     for (const c of this._cairns) c.userData.update(this.time);
     const gustWave = 0.5 + 0.5 * Math.sin(this.time * 0.42 + Math.cos(this.time * 0.19) * 1.4);
-    if (this._prayerFlags) this._prayerFlags.update(this.time, gustWave);
+    if (this._prayerFlags) {
+      this._prayerFlags.update(this.time, gustWave);
+      this._prayerFlags.updateTimbers(dt, this.time, this._water);
+    }
 
     // Cold dawn breath vapor puffs from squad, shepherd & yak!
     if (this._breath) {
@@ -1180,7 +1546,8 @@ export default {
       // Frost edge intensifies with high-altitude fatigue & gust peaks!
       const elevFrost = Math.max(0, (player.position.y - 8) / 26) * 0.36;
       const fatigueFrost = (1 - this.altitude.stamina) * 0.52;
-      hud.setFrostLevel(!cutscene.active ? Math.max(elevFrost * gustWave, fatigueFrost) : 0);
+      const soaked = player.swimming ? 0.55 : 0; // Snowmelt
+      hud.setFrostLevel(!cutscene.active ? Math.max(elevFrost * gustWave, fatigueFrost, soaked) : 0);
     }
 
     // Loose mountain pebbles on climb
@@ -1222,7 +1589,11 @@ export default {
     } else if (this.phase === 'spot') {
       ctx.compass.setObjective({ label: 'ENEMY RIDGE', x: 0, z: -91 });
     } else if (this.phase === 'retreat') {
-      if (this.carry && this.carry.active && !this.carry.carrying) {
+      if (this.river.active) {
+        ctx.compass.setObjective(this.river.towing
+          ? { label: 'SOUTH BANK', x: player.position.x, z: riverZ(player.position.x) + RIVER.half + 3 }
+          : { label: 'THAPA', x: this.river.pos.x, z: this.river.pos.z });
+      } else if (this.carry && this.carry.active && !this.carry.carrying) {
         ctx.compass.setObjective({
           label: 'RESCUE THAPA',
           x: this.carry.woundedPos.x,
@@ -1347,6 +1718,20 @@ export default {
         return;
       }
 
+      // In the water with Thapa
+      if (this.river.active) {
+        hud.setPrompt(this.river.update(dt));
+        if (this.river.active) {
+          hud.setObjective(
+            this.river.towing
+              ? 'Pull Thapa to the SOUTH bank! Tap [SPACE] to keep his head above the water!'
+              : 'Thapa cannot swim! Reach him before the river takes him, then press [E]!',
+            `RAPIDS: ${Math.max(0, Math.round(RIVER.rapidsX - this.river.pos.x))}m`
+          );
+        }
+        return;
+      }
+
       // Check active smoke concealment breaking deadly exposed ridge fire!
       const clouds = physics.getActiveSmokeClouds ? physics.getActiveSmokeClouds() : [];
       const inSmokeCover = clouds.some(
@@ -1431,7 +1816,7 @@ export default {
       const distOutpost = Math.max(0, Math.round(player.position.z < 224 ? 224 - player.position.z : 0));
       let objText = 'FALL BACK under plunging fire to the Jubbar Bridge & Valley Outpost!';
       if (this.carry.active && !this.carry.carrying) {
-        objText = 'Havildar Thapa is hit! Run to him on the bridge and press [E] to carry him!';
+        objText = 'Havildar Thapa is bleeding! Hold [E] beside him on the river bank to bandage & carry him!';
       } else if (this.carry.carrying) {
         objText = 'CARRY THAPA to the Valley Outpost sandbags! (Rao & Imran are covering — [T] Smoke works!)';
       } else if (!this.smokeDeployedOnEscape && player.position.z < 14) {
@@ -1457,6 +1842,8 @@ export default {
       smokeDeployedOnEscape: this.smokeDeployedOnEscape,
       foldDone: this.foldDone,
       thapaHitTriggered: this.thapaHitTriggered,
+      riverDone: this.riverDone,
+      bankPos: this._bankPos,
       thapaRescued: this.thapaRescued,
       clues: this._clues ? this._clues.map((c) => c.inspected) : [],
       spotting: this.spotting ? this.spotting.getState() : null,
@@ -1473,39 +1860,18 @@ export default {
     this.foldDone = !!data.foldDone;
     this.thapaHitTriggered = !!data.thapaHitTriggered;
     this.thapaRescued = !!data.thapaRescued;
-    if (this.thapaHitTriggered && !this.thapaRescued && this.carry && this._thapa) {
-      const bx = trailCenterX(189);
-      const bz = 187.5;
-      const by = this._H(bx, bz);
-      if (this._thapaAlly) this._thapaAlly.active = false;
-      this.carry.start({
-        mesh: this._thapa,
-        pos: new THREE.Vector3(bx, by, bz),
-        label: 'Havildar Thapa',
-        dropoffPos: new THREE.Vector3(0, this._H(0, 224.5), 224.5),
-        dropoffRadius: 6.0,
-        requireBandage: true,
-        bandageDuration: 2.0,
-        onBandaged: () => {
-          if (this._lastCtx) this._lastCtx.hud.showToast('Field dressing tied — lifting Thapa!', 2.2);
-        },
-        onPickedUp: () => {
-          if (this._lastCtx) {
-            this._lastCtx.hud.queueSubtitle(
-              'Havildar Thapa',
-              'Move, Arjun… drop smoke if they pin us! Get us behind those sandbags!',
-              4.0
-            );
-          }
-        },
-        onDelivered: () => {
-          this.thapaRescued = true;
-          if (this._lastCtx) {
-            this._lastCtx.hud.setSmokeConcealed(false);
-            this._playEndingScene(this._lastCtx);
-          }
-        },
-      });
+    this.riverDone = !!data.riverDone;
+    this._bankPos = data.bankPos || null;
+    this.river.stop();
+    const ctx = this._lastCtx;
+    if (this.thapaHitTriggered) {
+      this._breakBridge(ctx, false);
+      if (!this.riverDone) this._beginRiverRescue(ctx);
+      else if (!this.thapaRescued) this._startThapaCarry(ctx);
+    } else if (this._bridge.broken) {
+      this._prayerFlags.repair();
+      ctx.squad.nav?.build(ctx.player);
+      if (this._thapaAlly) this._thapaAlly.active = true;
     }
     if (Array.isArray(data.clues) && this._clues) {
       this._clues.forEach((c, idx) => {
@@ -1553,6 +1919,11 @@ export default {
     this._flankers = [];
     this._fireLight = null;
     this._ember = null;
+    if (this.river) {
+      this.river.dispose();
+      this.river = null;
+    }
     this._H = null;
+    this._water = null;
   },
 };

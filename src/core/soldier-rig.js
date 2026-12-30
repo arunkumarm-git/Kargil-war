@@ -267,6 +267,11 @@ function authorClips() {
     return { hip: [0, 0.145, -0.34], pitch: 84, spine: -28, yaw: c * 7, feet: [[0.27, 0.12, -1.02 + c * 0.2], [-0.27, 0.12, -1.02 - c * 0.2]], toe: [75, 75], turnout: 25, poles: [[1, -0.25, 0.2], [-1, -0.25, 0.2]] };
   });
   author('Wounded', 1, () => ({ hip: [0, 0.13, -0.1], pitch: -34, spine: 34, roll: 5, feet: [[0.17, 0.075, 0.72], [-0.14, 0.09, 0.42]], toe: [-22, 0], turnout: 18 }));
+  // Afloat: the root hangs about 1.4 m under the surface
+  author('Swim', 13, (a) => {
+    const c = Math.sin(a * 2);
+    return { hip: [0, 1.2, -0.25], pitch: 74, spine: -16, yaw: Math.sin(a) * 6, feet: [[0.13, 1.0 + c * 0.15, -1.03], [-0.13, 1.0 - c * 0.15, -1.03]], toe: [75, 75], poles: [[0.3, -1, 0], [-0.3, -1, 0]] };
+  });
   // Draped over the carrier's shoulders; coordinates are the carrier's
   author('Carried', 1, () => ({ hip: [-0.27, 1.60, -0.14], pitch: 90, yaw: 90, spine: 0, feet: [[-0.66, 1.03, 0.1], [-0.6, 1.0, -0.06]], turnout: 0, toe: [60, 60], poles: [[-1, 0.1, 0.4], [-1, 0.1, -0.2]] }));
 }
@@ -293,6 +298,10 @@ const HOLD = {
   point: { gun: null, spine: [4, 14], r: [-0.17, 0.22, 0.56] },
   warn: { gun: null, spine: [9, 0], r: [-0.2, 0.08, 0.42] },
   empty: { gun: null, spine: [1, 0] },
+  swim: { gun: null, spine: [-4, 0], l: 'stroke', r: 'stroke' },
+  swimTow: { gun: null, spine: [-4, 0], l: 'stroke', r: [-0.24, -0.1, -0.42] },
+  tread: { gun: null, spine: [4, 0], l: 'scull', r: 'scull' },
+  drown: { gun: null, spine: [-8, 0], l: 'flail', r: 'flail' },
 };
 const POLE = { l: new THREE.Vector3(0.55, -1, -0.12), r: new THREE.Vector3(-0.5, -1, -0.12) };
 
@@ -314,9 +323,10 @@ function cadence(v) {
   return 2;
 }
 
-const LAYERS = ['Idle_Loop', 'Idle_Talking_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Kneel', 'Prone', 'Crawl', 'Wounded', 'Carried', 'Air'];
+const LAYERS = ['Idle_Loop', 'Idle_Talking_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Kneel', 'Prone', 'Crawl', 'Wounded', 'Carried', 'Air', 'Swim'];
+const AFLOAT = new Set(['swim', 'swimTow', 'tread', 'drown']);
 const L = Object.fromEntries(LAYERS.map((n, i) => [n, i]));
-const LOCOMOTION = new Set([L.Walk_Loop, L.Jog_Fwd_Loop, L.Sprint_Loop, L.Crouch_Fwd_Loop, L.Crawl]);
+const LOCOMOTION = new Set([L.Walk_Loop, L.Jog_Fwd_Loop, L.Sprint_Loop, L.Crouch_Fwd_Loop, L.Crawl, L.Swim]);
 let variety = 0;
 
 /* ------------------------------------------------------------------ the soldier */
@@ -455,6 +465,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
 
   const setPose = (pose = 'idle', t = 0, dt = 0.016) => {
     const data = root.userData;
+    const afloat = AFLOAT.has(pose);
     data.ragdolled = false;
     // One-off calls from cutscenes pass a large dt and expect the finished pose
     const snap = !started || dt >= 0.1;
@@ -475,7 +486,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     let run = speed;
     if (!started && pose === 'sprint') run = speed = 6;
     started = true;
-    if (v > 0.4) {
+    if (v > 0.4 && !afloat) { // A current moves him without turning his hips
       const c = Math.cos(root.rotation.y), sn = Math.sin(root.rotation.y);
       let a = Math.atan2(vx * c - vz * sn, vx * sn + vz * c);
       const back = Math.abs(a) > 1.85;
@@ -497,6 +508,9 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
       const carried = !!root.parent?.userData.carrying;
       goals[carried ? L.Carried : L.Wounded] = 1;
       hold = carried ? 'carried' : 'wounded';
+    } else if (afloat) {
+      goals[pose === 'swim' || pose === 'swimTow' ? L.Swim : L.Air] = 1;
+      hold = pose;
     } else if (pose === 'prone' || crawling) {
       goals[crawling ? L.Crawl : L.Prone] = 1;
       hold = 'prone';
@@ -526,7 +540,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
       if (showLauncher) rifle.visible = false;
     }
     const armed = showLauncher || rifle.visible;
-    if (!armed && !['wounded', 'carried', 'carrying', 'point', 'warn', 'brace', 'radio', 'wave'].includes(hold)) hold = 'empty';
+    if (!armed && !['wounded', 'carried', 'carrying', 'point', 'warn', 'brace', 'radio', 'wave', ...AFLOAT].includes(hold)) hold = 'empty';
     const H = HOLD[hold];
     for (let i = 0; i < weights.length; i++) weights[i] += (goals[i] - weights[i]) * ease(11);
     sample();
@@ -548,7 +562,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     const { x: rx, y: ry, z: rz } = root.position;
     const size = root.scale.x;
     const cosY = Math.cos(root.rotation.y), sinY = Math.sin(root.rotation.y);
-    const onGround = !!groundAt && !data.airborne && hold !== 'carried' && mesh.geometry !== geos[2] && Math.abs(groundAt(rx, rz) - ry) < 0.3;
+    const onGround = !!groundAt && !afloat && !data.airborne && hold !== 'carried' && mesh.geometry !== geos[2] && Math.abs(groundAt(rx, rz) - ry) < 0.3;
     _q.identity();
     if (onGround) {
       const gx = (groundAt(rx + 0.4, rz) - groundAt(rx - 0.4, rz)) / 0.8;
@@ -624,7 +638,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
       const h = hands[side];
       const fist = side === 'l' ? FIST_L : FIST_R;
       let mode = staff && side === 'l' ? 'staff' : H[side] ?? (H.gun && armed ? (side === 'l' ? 'fore' : 'grip') : null);
-      if (typeof mode === 'string' && !armed && !['wave', 'staff', 'helmet'].includes(mode)) mode = null;
+      if (typeof mode === 'string' && !armed && !['wave', 'staff', 'helmet', 'stroke', 'scull', 'flail'].includes(mode)) mode = null;
       let oriented = false;
       if (mode === 'grip' || mode === 'fore' || mode === 'mag') {
         h.tq.multiplyQuaternions(held.quaternion, mode === 'grip' ? GRIP_Q : FORE_Q);
@@ -650,6 +664,14 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
         h.p.set(-0.32 + k * 0.1, 0.36 + k * 0.1, -0.18 + k * 0.5).add(chest);
       } else if (mode === 'helmet') {
         h.p.set(side === 'l' ? 0.1 : -0.1, 0.12, -0.03).add(s.wp[6]);
+      } else if (mode === 'stroke') { // Over the water going forward, under it pulling back
+        const a = t * 5.2 + (side === 'l' ? 0 : Math.PI);
+        h.p.set(side === 'l' ? 0.22 : -0.22, 0.02 - Math.sin(a) * 0.24, 0.22 + Math.cos(a) * 0.4).add(chest);
+      } else if (mode === 'scull') {
+        h.p.set((0.4 + Math.cos(t * 5) * 0.1) * (side === 'l' ? 1 : -1), -0.1, 0.22 + Math.sin(t * 5) * 0.1).add(chest);
+      } else if (mode === 'flail') { // One arm grabs at the surface; the wounded one barely moves
+        if (side === 'l') h.p.set(0.24 + Math.cos(t * 5) * 0.12, 0.3 + Math.sin(t * 8) * 0.24, 0.22).add(chest);
+        else h.p.set(-0.2, -0.14 + Math.sin(t * 3) * 0.04, 0.2).add(chest);
       } else if (mode === 'wave') {
         h.p.set(-0.3 + Math.sin(t * 8.5) * 0.12, 0.5, 0.14).add(chest);
       } else if (mode) {
@@ -676,7 +698,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
 
     for (let i = 0; i < N; i++) bones[i].quaternion.copy(s.lq[i]);
     bones[1].position.copy(s.hip);
-    blob.visible = hold !== 'carried';
+    blob.visible = hold !== 'carried' && !afloat;
 
     if (handset) handset.visible = pose === 'radio';
     if (radioBeacon) {

@@ -1732,6 +1732,24 @@ kbd {
   pointer-events: none;
   z-index: 12;
 }
+#river-hud {
+  position: fixed;
+  top: 112px;
+  left: 20px;
+  width: 215px;
+  padding: 7px 10px;
+  background: rgba(10, 22, 30, 0.82);
+  border: 1px solid rgba(255, 184, 77, 0.55);
+  border-radius: 6px;
+  pointer-events: none;
+  z-index: 12;
+}
+#river-hud .rv-fill {
+  height: 100%;
+  width: 100%;
+  background: #85c7de;
+}
+
 #arty-call-hud {
   position: fixed;
   bottom: 118px;

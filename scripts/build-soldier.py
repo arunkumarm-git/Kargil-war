@@ -1,6 +1,8 @@
 """Builds the runtime soldier from the CC0 Quaternius source packs.
 
 Usage:  python scripts/build-soldier.py            (needs numpy, scipy, Pillow, Node + npm)
+        --no-textures            rebuild only the geometry
+        --uniforms [variant ...] repaint only the colour atlases (all, or the ones named)
 Input:  models/Universal Base Characters[Standard]  (body)
         models/Universal Animation Library[Standard] (clips)
 Output: models/characters/soldier.glb               body + gear pieces x 3 detail levels, 23 bones, clips
@@ -625,10 +627,10 @@ def weave(shape, k=1.0):
 
 
 VARIANTS = {
-    'indian': dict(jacket=['#6f7047', '#4d5a33', '#6d5637', '#2e3a22'], boot='#1d1916', skin=(0.96, 0.92, 0.90), glove=None, web='#565a37', pack='#4c5232', helmet='#4b5433', wool='#5c5a3c', cap='#39452d', strap='#4a4d30', roll='#5d5f49', paint='#3f4a30', cloth=None, hair='#17110d'),
-    'driver': dict(jacket=['#7b7450', '#7b7450'], boot='#241c16', skin=(1.0, 0.95, 0.93), glove=None, web='#565a37', pack='#4c5232', helmet='#4b5433', wool='#6b5f43', cap='#29351f', strap='#3a2c1e', roll='#5d5f49', paint='#3f4a30', cloth=None, hair='#17110d'),
-    'enemy': dict(jacket=['#8d836c', '#6e6552', '#a0977f', '#575042'], boot='#2c241d', skin=(1.04, 0.99, 0.97), glove='#3b362e', web='#6b5f42', pack='#595139', helmet='#847b63', wool='#4a4238', cap='#6d6049', strap='#4a402d', roll='#746b57', paint='#4d4a3a', cloth=None, hair='#1a130e'),
-    'flanker': dict(jacket=['#5a5548', '#454136', '#6a6353', '#35322a'], boot='#221d18', skin=(1.0, 0.95, 0.93), glove='#2c2924', web='#4c4635', pack='#423e31', helmet='#4b473a', wool='#37332c', cap='#443c30', strap='#332e24', roll='#57503f', paint='#4d4a3a', cloth=None, hair='#1a130e'),
+    'indian': dict(jacket=['#7d7d4c', '#4f6134', '#6f5030', '#222d1a'], boot='#1d1916', skin=(0.96, 0.92, 0.90), glove=None, web='#565a37', pack='#4c5232', helmet='#4b5433', wool='#5c5a3c', cap='#39452d', strap='#4a4d30', roll='#5d5f49', paint='#3f4a30', cloth=None, hair='#17110d'),
+    'driver': dict(jacket=['#7d7d4c', '#4f6134', '#6f5030', '#222d1a'], boot='#241c16', skin=(1.0, 0.95, 0.93), glove=None, web='#565a37', pack='#4c5232', helmet='#4b5433', wool='#6b5f43', cap='#29351f', strap='#3a2c1e', roll='#5d5f49', paint='#3f4a30', cloth=None, hair='#17110d'),
+    'enemy': dict(jacket=['#958a6f', '#6a5f4a', '#aba083', '#4a4336'], boot='#2c241d', skin=(1.04, 0.99, 0.97), glove='#3b362e', web='#6b5f42', pack='#595139', helmet='#847b63', wool='#4a4238', cap='#6d6049', strap='#4a402d', roll='#746b57', paint='#4d4a3a', cloth=None, hair='#1a130e'),
+    'flanker': dict(jacket=['#625b4a', '#454136', '#756c57', '#2b2821'], boot='#221d18', skin=(1.0, 0.95, 0.93), glove='#2c2924', web='#4c4635', pack='#423e31', helmet='#4b473a', wool='#37332c', cap='#443c30', strap='#332e24', roll='#57503f', paint='#4d4a3a', cloth=None, hair='#1a130e'),
     'shepherd': dict(jacket=['#75614b', '#7e6a53', '#695641'], boot='#43301f', skin=(0.92, 0.86, 0.84), glove=None, web='#6b5f42', pack='#6b553c', helmet='#847b63', wool='#a58d6c', cap='#b9a88a', strap='#4f3a28', roll='#8a7657', paint='#4d4a3a', cloth=None, hair='#b9b2a6'),
 }
 src = lambda n: np.asarray(Image.open(os.path.join(PACK, n)).convert('RGB').resize((SIZE, SIZE), Image.LANCZOS)) / 255.0
@@ -656,6 +658,17 @@ def seam_mask():
 SEAM, RAISED = seam_mask()
 
 
+# Where the camouflaged gear lies in metres, so its blobs match the size of those on the jacket.
+# The helmet cover is painted around a cylinder and has no seam at the back.
+_turn = (gx - 0.04) / 0.92 * 2 * np.pi
+CAMO_GEAR = {
+    'helmet': np.stack([np.sin(_turn) * 0.13 + 2, 0.22 - gy * 0.22, np.cos(_turn) * 0.13 + 2], -1),
+    'pack': np.stack([gx * 0.36 + 3, 0.42 - gy * 0.42, np.full_like(gx, 1.3)], -1),
+    'web': np.stack([gx * 0.24 + 4, 0.26 - gy * 0.26, np.full_like(gx, 2.1)], -1),
+    'roll': np.stack([gx * 0.36 + 5, 0.42 - gy * 0.42, np.full_like(gx, 0.7)], -1),
+}
+
+
 def swatch(cell, name, v):
     c = dict(web=v['web'], helmet=v['helmet'], leather=v['boot'], sole='#12100e', metal='#2b2e30', pack=v['pack'], wool=v['wool'], strap=v['strap'], hair=v['hair'], brass='#8a6f35', paint=v['paint'], cap=v['cap'], roll=v['roll'])
     e = np.minimum.reduce([gx, gy, 1 - gx, 1 - gy])
@@ -673,6 +686,8 @@ def swatch(cell, name, v):
         fold = 1 - np.abs(2 * noise(p * np.array([24, 4, 1]), 1.0, 4) - 1)
         return im * (0.80 + 0.22 * fold - 0.25 * ss(0.96, 1.0, gy) + weave((CELL, CELL)))[..., None]
     im = np.broadcast_to(hexc(c[name]), (CELL, CELL, 3)).copy()
+    if name in CAMO_GEAR and v is not VARIANTS['shepherd']:
+        im = camo(CAMO_GEAR[name], v['jacket'], 1.35) * 0.9  # A shade darker, so it stands off the jacket
     q = np.stack([gx * 4, gy * 4, np.full_like(gx, cell * 3.7)], -1)
     grime = 0.86 + 0.28 * noise(q, 1.6, 2)
     k = grime + weave((CELL, CELL), 0.3 if name in ('metal', 'sole', 'paint', 'leather') else 1.2)
@@ -686,7 +701,7 @@ def swatch(cell, name, v):
         k = k * (0.72 + 0.28 * ss(0.0, 0.10, e)) - 0.30 * gauss_line(e - 0.055, 0.008)
     if name == 'helmet':  # Scrim net over the shell
         net = np.maximum(gauss_line(((gx * 26 + gy * 9) % 1) - 0.5, 0.13), gauss_line(((gx * 26 - gy * 9) % 1) - 0.5, 0.13))
-        k = k * (1.08 - 0.42 * net) * (1 - 0.35 * ss(0.90, 1.0, gy))
+        k = k * (1.08 - 0.24 * net) * (1 - 0.35 * ss(0.90, 1.0, gy))
     if name in ('wool', 'cap'):
         k = k * (0.84 + 0.2 * np.abs(np.sin(gx * np.pi * 46)))
     if name == 'brass':
@@ -775,6 +790,10 @@ def normal_atlas():
 os.makedirs(OUT, exist_ok=True)
 os.makedirs(WORK, exist_ok=True)
 save = lambda a, n, q: Image.fromarray((a * 255 + 0.5).astype('u1')).save(os.path.join(OUT, n), quality=q, optimize=True)
+if '--uniforms' in sys.argv:
+    for n in sys.argv[sys.argv.index('--uniforms') + 1:] or VARIANTS:
+        save(bake(VARIANTS[n]), f'soldier_{n}.jpg', 84)
+    sys.exit()
 if '--no-textures' not in sys.argv:
     save(normal_atlas(), 'soldier_normal.jpg', 88)
     with ThreadPoolExecutor(3) as pool:

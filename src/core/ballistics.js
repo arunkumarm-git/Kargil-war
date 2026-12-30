@@ -34,6 +34,7 @@ const IMPACTS = {
   snow: { color: 0xe3eaf2, chip: 0xd5dde8, dust: 6, chips: 5, sparks: 0, sfx: 'impactSnow' },
   wood: { color: 0x8a673c, chip: 0x7a5a34, dust: 3, chips: 6, sparks: 0, sfx: 'impactWood' },
   metal: { color: 0x8d8d8a, chip: 0x3b3d3f, dust: 1, chips: 1, sparks: 8, sfx: 'impactMetal' },
+  water: { color: 0xdfeaf0, chip: 0xc4d8e2, dust: 5, chips: 8, sparks: 0, sfx: 'splash' },
   flesh: { color: 0x7a2018, chip: 0x5a120d, dust: 3, chips: 3, sparks: 0, sfx: null },
 };
 
@@ -311,6 +312,21 @@ export class BallisticsSystem {
     for (let i = 0; i < conf.sparks; i++) {
       this._sparkPool.spawn(x, y, z, kick(6, 6, 'x'), kick(6, 6, 'y') + 1, kick(6, 6, 'z'),
         0xffc46a, 0.95, 0.1 + Math.random() * 0.12, 0.12 + Math.random() * 0.2, STYLE.spark);
+    }
+  }
+
+  /* A column of water thrown up; size 1 is a man falling in, 3 a shell. */
+  splash(x, y, z, size = 1) {
+    const n = Math.round(10 + size * 10);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const out = (0.4 + Math.random() * 1.6) * size;
+      this._smokePool.spawn(x, y, z, Math.cos(a) * out, (2 + Math.random() * 3.4) * Math.sqrt(size) * 1.3, Math.sin(a) * out,
+        0xd5e5ee, 0.9, (0.06 + Math.random() * 0.09) * Math.sqrt(size), 0.7 + Math.random() * 0.5, STYLE.chip);
+      if (i % 3 === 0) {
+        this._smokePool.spawn(x, y, z, Math.cos(a) * out, (1 + Math.random() * 2.6) * Math.sqrt(size) * 1.2, Math.sin(a) * out,
+          0xe6eff4, 0.55, (0.3 + Math.random() * 0.3) * Math.sqrt(size), 0.6 + Math.random() * 0.6, STYLE.dust);
+      }
     }
   }
 

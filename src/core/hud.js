@@ -2,7 +2,7 @@
    Cutscene Letterbox Bars, Death & Complete overlays. */
 /* Feature panels stacked away from each screen corner, in order. Only visible ones take up space. */
 const PANEL_STACKS = [
-  { anchor: 'hud-top-left', edge: 'top', panels: ['artillery-hud', 'stealth-hud', 'cold-hud', 'wave-hud'] },
+  { anchor: 'hud-top-left', edge: 'top', panels: ['artillery-hud', 'stealth-hud', 'cold-hud', 'river-hud', 'wave-hud'] },
   { anchor: 'hud-bottom-left', edge: 'bottom', panels: ['altitude-hud', 'medic-hud', 'squad-orders-hud'] },
   { anchor: 'hud-bottom-right', edge: 'bottom', panels: ['nvg-hud', 'arty-call-hud'] },
 ];

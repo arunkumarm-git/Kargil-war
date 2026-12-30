@@ -19,6 +19,9 @@ const SLIDE_SLOPE = 1.3; // Rise/run (about 52 degrees) where boots start to sli
 const SAFE_LANDING = 12; // m/s, a drop of about 3.3 m
 const FALL_DAMAGE = 9; // Health lost per m/s above that
 const CAMERA_MARGIN = 0.22;
+const SWIM_IN = 1.35; // Water deeper than this lifts him off his feet
+const SWIM_OUT = 1.15; // He stands again once it is shallower than this
+const FLOAT_DEPTH = 1.42; // How far his feet hang below the surface
 
 export class PlayerController {
   constructor(scene, camera, input, audio) {
@@ -74,6 +77,9 @@ export class PlayerController {
     this.prone = false;
     this.proneToggled = false;
     this.carrying = false; // True when carrying a wounded soldier
+    this.swimming = false;
+    this.towing = false; // Pulling a casualty through the water
+    this._flow = { x: 0, z: 0 };
     this.sprinting = false;
     this.aiming = false;
     this.firstPersonEye = false; // True when binoculars are raised!
@@ -133,6 +139,7 @@ export class PlayerController {
 
     // World hooks
     this.heightAt = () => 0;
+    this.water = null; // { levelAt(x, z), flowAt(x, z, out), bedAt?(x, z), onSplash?(x, y, z, size) }
     this.obstacles = [];
     this.bounds = { minX: -65, maxX: 65, minZ: -65, maxZ: 65 };
     this.speedMultiplier = 1;
@@ -258,8 +265,12 @@ export class PlayerController {
     magSize = 20,
     reserve = 80,
     grenades = 3,
+    water = null,
   }) {
     this.heightAt = heightAt || (() => 0);
+    this.water = water;
+    this.swimming = false;
+    this.towing = false;
     setSoldierGround(this.heightAt);
     this.obstacles = obstacles;
     this.bounds = bounds || { minX: -65, maxX: 65, minZ: -65, maxZ: 65 };
@@ -307,6 +318,8 @@ export class PlayerController {
     this.prone = false;
     this.proneToggled = false;
     this.carrying = false;
+    this.swimming = false;
+    this.towing = false;
     this.sprinting = false;
     this.aiming = false;
     this.firstPersonEye = false;
@@ -502,6 +515,50 @@ export class PlayerController {
     this.audio.step(this.position.x, this.position.y, this.position.z, { own: true });
   }
 
+  /* Deep water: he floats at the surface and the current carries him. Returns true while swimming. */
+  _updateSwim(dt, isMoving) {
+    const p = this.position;
+    const v = this.velocity;
+    const level = this.water ? this.water.levelAt(p.x, p.z) : -Infinity;
+    const was = this.swimming;
+    const bed = was && this.water?.bedAt ? this.water.bedAt : this.heightAt; // A bridge overhead is not the bottom
+    const ground = bed(p.x, p.z);
+    this.swimming = level - ground > (was ? SWIM_OUT : SWIM_IN) && (was || p.y < level - 0.9);
+    if (!this.swimming) {
+      if (was) { // Feet back on the bottom
+        this.grounded = true;
+        v.y = 0;
+        p.y = ground;
+      }
+      return false;
+    }
+    if (!was) {
+      this.audio.play('splash', { vol: Math.min(1, 0.35 - v.y * 0.06) });
+      this.water.onSplash?.(p.x, level, p.z, v.y < -3 ? 1 : 0.4);
+      this.cookingGrenade = false;
+    }
+    this.grounded = false;
+    this.coyoteTimer = 0;
+    this.airTime = 0;
+    this.slide.set(0, 0, 0);
+
+    const speed = (this.towing || this.carrying ? 1 : this.sprinting ? 3.2 : 2.3) * this.speedMultiplier;
+    const k = 1 - Math.exp(-dt * 3);
+    v.x += (this._move.x * speed - v.x) * k;
+    v.z += (this._move.z * speed - v.z) * k;
+    const flow = this.water.flowAt(p.x, p.z, this._flow);
+    p.x += (v.x + flow.x + this.knockback.x) * dt;
+    p.z += (v.z + flow.z + this.knockback.z) * dt;
+    this.knockback.multiplyScalar(Math.pow(0.05, dt));
+
+    // A dive carries him under for a moment, then he bobs back up
+    v.y *= Math.exp(-dt * 5);
+    const bob = Math.sin(performance.now() * 0.0021) * 0.05;
+    p.y += v.y * dt + (level - FLOAT_DEPTH + bob - p.y) * (1 - Math.exp(-dt * 4));
+    p.y = Math.max(p.y, bed(p.x, p.z));
+    return true;
+  }
+
   /* Returns the damage caused by the fall. */
   _land() {
     const impact = -this.velocity.y;
@@ -649,7 +706,7 @@ export class PlayerController {
     if (this.input.consumeJustPressed('Digit4')) this.switchWeapon(3);
 
     // Crouch TOGGLE with C; Prone/Crawl TOGGLE with Z (blocked while carrying wounded ally).
-    if (this.carrying) {
+    if (this.carrying || this.swimming) {
       this.proneToggled = false;
       this.crouchToggled = false;
       this.input.consumeJustPressed('KeyZ');
@@ -670,8 +727,8 @@ export class PlayerController {
       this.proneToggled = false;
     }
     this.prone = !this.carrying && this.proneToggled;
-    this.crouching = !this.carrying && !this.prone && (this.crouchToggled || this.input.isDown('ControlLeft'));
-    this.aiming = this.input.isAiming();
+    this.crouching = !this.carrying && !this.swimming && !this.prone && (this.crouchToggled || this.input.isDown('ControlLeft'));
+    this.aiming = this.input.isAiming() && !this.swimming;
     if (this.input.consumeJustPressed('MouseMiddle') || this.input.consumeJustPressed('KeyJ')) this.shoulderSide *= -1;
     // Lean around cover while aiming: Q left, E right
     const wantLean = this.aiming && !this.prone && !this.carrying && !this.firstPersonEye
@@ -704,6 +761,7 @@ export class PlayerController {
     this.sprinting =
       isMoving &&
       !this.carrying &&
+      !this.towing &&
       !this.prone &&
       !this.crouching &&
       !this.aiming &&
@@ -729,7 +787,7 @@ export class PlayerController {
     let fallDamage = 0;
     if (this.vault) {
       this._updateVault(dt);
-    } else {
+    } else if (!this._updateSwim(dt, isMoving)) {
       const startX = this.position.x;
       const startZ = this.position.z;
       const v = this.velocity;
@@ -866,7 +924,8 @@ export class PlayerController {
     if (this.throwAnimTimer > 0) this.throwAnimTimer -= dt;
     const isRocket = !!this.getActiveWeapon().isRocket;
     let pose = 'idle';
-    if (isRocket && !this.prone) pose = 'shoulderLauncher';
+    if (this.swimming) pose = this.towing ? 'swimTow' : isMoving ? 'swim' : 'tread';
+    else if (isRocket && !this.prone) pose = 'shoulderLauncher';
     else if (this.throwAnimTimer > 0) pose = 'throw';
     else if (this.reloading) pose = 'reload';
     else if (this.prone) pose = travelling ? 'proneCrawl' : 'prone';
@@ -889,6 +948,7 @@ export class PlayerController {
     const gaitHalf = Math.floor(this._gait * 2);
     if (gaitHalf !== this._gaitHalf) {
       this._gaitHalf = gaitHalf;
+      if (this.swimming && isMoving) this.audio.play('swimStroke', { vol: this.sprinting ? 0.8 : 0.5 });
       if (speed > 0.6 && this.grounded) {
         this.audio.step(this.position.x, this.position.y, this.position.z, {
           own: true,
@@ -903,15 +963,15 @@ export class PlayerController {
     // Hard-enforce weapon visibility every frame so RL-1 Launcher ALWAYS replaces rifle on shoulder!
     const parts = this.mesh.userData.parts;
     if (parts?.launcher) {
-      parts.launcher.visible = isRocket;
-      if (parts.rifle) parts.rifle.visible = !isRocket;
+      parts.launcher.visible = isRocket && !this.swimming;
+      if (parts.rifle) parts.rifle.visible = !isRocket || this.swimming;
     }
 
     const targetNoise = !travelling ? 0.05 : this.prone ? 0.09 : this.crouching ? 0.18 : this.sprinting ? 0.92 : 0.48;
     this.noiseLevel += (targetNoise - this.noiseLevel) * Math.min(1, dt * 6);
 
     // Smoke grenade quick-toss (T)
-    if (this.input.consumeJustPressed('KeyT') && this.smokeGrenades > 0 && this.canShoot) {
+    if (this.input.consumeJustPressed('KeyT') && this.smokeGrenades > 0 && this.canShoot && !this.swimming) {
       this.smokeGrenades -= 1;
       this.throwAnimTimer = 0.35;
       const { origin, velocity } = this._computeGrenadeThrow();
@@ -922,7 +982,7 @@ export class PlayerController {
 
     // Grenade cook & release (G)
     const gHeld = this.input.isDown('KeyG');
-    if (gHeld && this.grenades > 0 && this.canShoot) {
+    if (gHeld && this.grenades > 0 && this.canShoot && !this.swimming) {
       if (!this.cookingGrenade) {
         this.cookingGrenade = true;
         this.cookTime = 0;
@@ -954,7 +1014,7 @@ export class PlayerController {
     }
 
     const wantsShot = this.input.consumeShot() || this.input.isFiringHeld();
-    if (wantsShot && this.canShoot && !this.carrying && !this.cookingGrenade && !this.reloading && this.fireCooldown <= 0) {
+    if (wantsShot && this.canShoot && !this.carrying && !this.towing && !this.swimming && !this.cookingGrenade && !this.reloading && this.fireCooldown <= 0) {
       this._tryShoot();
     }
 
@@ -1044,7 +1104,7 @@ export class PlayerController {
     this.camera.updateProjectionMatrix();
 
     // Standing, crouching and lying down change the eye height gradually
-    cam.eye += ((this.prone ? 0.62 : this.crouching ? 1.24 : 1.64) - cam.eye) * ease(8);
+    cam.eye += ((this.swimming ? 1.95 : this.prone ? 0.62 : this.crouching ? 1.24 : 1.64) - cam.eye) * ease(8);
 
     const effPitch = this.pitch - this.recoilPitch;
     const effYaw = this.yaw + this.recoilYaw;
@@ -1102,7 +1162,8 @@ export class PlayerController {
     this._camPos.lerpVectors(this._camTarget, this._camPos, cam.clear);
 
     // Rise over ground behind him
-    const ground = this.heightAt(this._camPos.x, this._camPos.z);
+    let ground = this.heightAt(this._camPos.x, this._camPos.z);
+    if (this.water) ground = Math.max(ground, this.water.levelAt(this._camPos.x, this._camPos.z)); // Never under water
     cam.lift += (Math.max(0, ground + 0.65 - this._camPos.y) - cam.lift) * ease(12);
     this._camPos.y = Math.max(this._camPos.y + cam.lift, ground + 0.3);
 

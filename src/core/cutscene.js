@@ -34,7 +34,7 @@ export class CutscenePlayer {
   }
 
   /* shot: { duration, fromPos, toPos, fromLook, toLook, fov?, speaker?, text?, onStart?, onUpdate?(t, localT) } */
-  play(shots, { onComplete = null, hidePlayer = false, isSpeakingFn = null } = {}) {
+  play(shots, { onComplete = null, hidePlayer = false, isSpeakingFn = null, skipAfter = 0 } = {}) {
     if (!shots || shots.length === 0) {
       if (onComplete) onComplete();
       return;
@@ -46,6 +46,7 @@ export class CutscenePlayer {
     this.postSpeechGrace = 0;
     this.hasWaitedSpeech = false;
     this.isSpeakingFn = isSpeakingFn;
+    this.skipAfter = skipAfter; // Seconds before a key press can skip it
     this._begin(onComplete, hidePlayer, SKIP_SHOTS);
     this._enterShot(0);
   }
@@ -124,8 +125,9 @@ export class CutscenePlayer {
     }
 
     if (
-      this.input.consumeGlobalJustPressed('Space') ||
-      this.input.consumeGlobalJustPressed('KeyE')
+      this.totalTime >= this.skipAfter &&
+      (this.input.consumeGlobalJustPressed('Space') ||
+      this.input.consumeGlobalJustPressed('KeyE'))
     ) {
       this.stop(true);
       return true;
