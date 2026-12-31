@@ -1,15 +1,18 @@
 /* Chapter 2: The Road to Dras (May 1999)
    Fixed terrain/culvert collisions, sculpted Dras River valley & eastern peaks,
    broad sniper terraces with sandbags, detailed military convoy trucks,
-   plus Enemy Gunship Helicopter climax & pickupable RL-1 Rocket Launcher! */
+   plus Enemy Gunship Helicopter climax & pickupable RL-1 Rocket Launcher!
+   Ends with a Chetak flying the driver out and the Mi-17 rocket strike on Tololing. */
 import { THREE } from '../core/three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, createSoldier, placeOnTerrain } from '../core/model-loader.js';
-import { createBarriers, createCulvert, createGuardRail, createHowitzer, createHut, createMilestones, createTruck } from '../core/scenery-props.js';
+import { createBarriers, createCulvert, createGuardRail, createHowitzer, createHut, createMilestones, createTruck, fireHowitzer, recoilHowitzer } from '../core/scenery-props.js';
+import { flicker } from '../core/flashes.js';
 import { ArtillerySystem } from '../features/artillery.js';
 import { CarryFeature } from '../features/carry.js';
 import { BriefingMap } from '../features/briefing-map.js';
 import { HelicopterFeature } from '../features/helicopter.js';
+import { AirSupport } from '../features/air-support.js';
 
 function roadCenterX(z) {
   return Math.sin((z + 10) * 0.02) * 7.2 + Math.cos(z * 0.01) * 2.2;
@@ -264,12 +267,13 @@ export default {
   date: 'May 1999',
   atmosphere: 'day',
   fogDensityOverride: 0.0041,
+  snowOverride: 900, // A few flurries off the ridges
   windLevel: 0.068,
   windFreq: 380,
   allowEnemyFire: true,
   endingLine: 'Arjun finds a letter from his sister Priya waiting in the mailbag: "Come home soon."',
   historicalNote:
-    'Historical Context: Throughout May 1999, enemy artillery positioned on Tololing and surrounding ridges directly overlooked NH-1D (the Srinagar–Leh highway), the sole lifeline carrying food, ammunition, and mail to Dras and Kargil. Convoys pushed through under constant shell warnings before Indian forces recaptured the heights in June. The squad and gunship skirmish depicted here are fictionalized for gameplay.',
+    'Historical Context: Throughout May 1999, enemy artillery positioned on Tololing and surrounding ridges directly overlooked NH-1D (the Srinagar–Leh highway), the sole lifeline carrying food, ammunition, and mail to Dras and Kargil. Convoys pushed through under constant shell warnings before Indian forces recaptured the heights in June. Mi-17 transports fitted with 57 mm rocket pods struck the Tololing bunkers directly until 28 May 1999, when one was shot down by a shoulder-fired Stinger missile. All four of its crew were killed, and offensive helicopter missions were halted. Chetak helicopters carried light cargo and evacuated the wounded. The squad and gunship skirmish depicted here are fictionalized for gameplay.',
 
   surfaceAt(x, z) {
     return Math.abs(x - roadCenterX(z)) <= 6 ? 'road' : null;
@@ -295,6 +299,7 @@ export default {
       quality,
       fogDensityOverride: this.fogDensityOverride,
       fogBaseY: 0.0,
+      snowOverride: this.snowOverride,
     });
 
     // Real Dras River shimmering in the east gorge + sculpted Tololing massif + flurries!
@@ -312,23 +317,23 @@ export default {
     river.position.set(34, -10.8, 0);
     world.add(river);
     // Tololing beyond Dras
-    world.add(KargilGraphics.massif([
+    this._tololing = KargilGraphics.massif([
       { x: -64, z: -212, r: 78, h: 78 },
       { x: -14, z: -232, r: 92, h: 104 },
       { x: 38, z: -222, r: 76, h: 86 },
       { x: 92, z: -206, r: 80, h: 70 },
       { x: -108, z: -196, r: 70, h: 64 },
-    ], { snowY: 48, seed: 1.3 }));
+    ], { snowY: 48, seed: 1.3 });
+    world.add(this._tololing);
+    this.air = new AirSupport(world, audio, combat, H);
+    this._chetak = this.air.add('chetak', { medical: true });
+    this._mi17 = this.air.add('mi17', { armed: true });
     // Boulders and grass either side of the valley, clear of the road, shelters and river
     const riverside = { minX: BOUNDS.minX, maxX: 62, minZ: BOUNDS.minZ, maxZ: BOUNDS.maxZ };
     world.add(KargilGraphics.crags(H, { inner: riverside, area: 320, n: quality === 'low' ? 14 : 44, mat: KargilGraphics.rockMaterial(18.0, quality !== 'low') }));
     if (quality !== 'low') {
       world.add(KargilGraphics.grass(H, quality === 'high' ? 1500 : 800, 230, 17, (x, z, y) => Math.abs(x - roadCenterX(z)) < 7.5 || x < roadCenterX(z) - 12 || y < -9));
     }
-
-    // Light mountain snow flurries in a tight player-following box (fixes unused 3rd arg!)
-    this._snow = KargilGraphics.snowfallHeavy(quality === 'low' ? 420 : 1050, 72);
-    world.add(this._snow);
 
     // Layered 2K KTX2 highway + jersey blast barriers + guardrails
     const barrierObs = addHighwayRoadAndDetails(world, H, quality !== 'low');
@@ -488,7 +493,6 @@ export default {
         pos: new THREE.Vector3(hx, hy, bz),
         alive: true,
         fireCd: 2.2 + idx * 2.1,
-        flashTimer: 0,
         chargeProg: 0,
       };
     });
@@ -566,7 +570,7 @@ export default {
     this.heli = new HelicopterFeature(featureHud, world, player, audio, ballistics);
     this.heli.onRocketImpact = (pos, radius) => {
       this._checkHowitzerSplash(pos, radius, ctx);
-      combat.applyExplosionDamage(pos, radius * 0.85, 110, player);
+      combat.applyExplosionDamage(pos, radius * 0.85, 110, player, 1.7);
     };
 
     // Checkpoints
@@ -706,7 +710,7 @@ export default {
               lead.mesh.rotation.x = 0.08;
               this._truckFireLight.position.set(tx, ty + 2.5, tz + 2.0);
               this._truckFireLight.intensity = 14;
-              combat.addSmokeWisp(new THREE.Vector3(tx, ty + 2.6, tz + 2.1));
+              combat.addSmokeWisp(new THREE.Vector3(tx, ty + 2.6, tz + 2.1), { burning: true });
               this._driver.visible = true;
               this._driver.position.set(dx, dy, dz);
               this._driver.userData.setPose('wounded', 0, 0.1);
@@ -770,7 +774,7 @@ export default {
     hz.mesh.rotation.z = 0.24;
     ctx.audio.play('heliCrash', { pos: hz.pos });
     ctx.combat.spawnExplosion(hz.pos.x, hz.pos.y + 1.1, hz.pos.z, 1.5);
-    ctx.combat.addSmokeWisp(new THREE.Vector3(hz.pos.x, hz.pos.y + 1.8, hz.pos.z));
+    ctx.combat.addSmokeWisp(new THREE.Vector3(hz.pos.x, hz.pos.y + 1.8, hz.pos.z), { burning: true });
     if (ctx.decals) ctx.decals.stampCrater(hz.pos.x, hz.pos.z, 2.2);
     ctx.player.screenShake = Math.max(ctx.player.screenShake || 0, 0.7);
     if (ctx.stats) ctx.stats.kills += 1;
@@ -800,6 +804,7 @@ export default {
     this.artyRevealed = true;
     const h0 = this._howitzers[0];
     const h1 = this._howitzers[1];
+    const fired = [false, false];
     ctx.cutscene.play(
       [
         {
@@ -811,12 +816,18 @@ export default {
           toLook: new THREE.Vector3(h1.pos.x, h1.pos.y + 1.4, h1.pos.z),
           speaker: 'Havildar Thapa',
           text: 'Look above Culvert Four! Those are the two howitzers shelling our highway! Silence them before we roll into Dras!',
-          onStart: () => {
-            ctx.audio.play('explosion', { pos: h0.pos });
-            if (h0.alive) h0.flashTimer = 0.25;
-          },
-          onUpdate: () => {
-            if (h0.mesh.userData.flash) h0.mesh.userData.flash.material.opacity = Math.max(0, h0.flashTimer * 3.5);
+          onUpdate: (_t, lt) => { // Each gun fires as the camera comes to it
+            [h0, h1].forEach((hz, i) => {
+              const since = lt - 0.4 - i * 2.2;
+              if (!hz.alive || since < 0) return;
+              if (!fired[i]) {
+                fired[i] = true;
+                fireHowitzer(hz.mesh, ctx.combat.particles);
+                ctx.audio.play('explosion', { pos: hz.pos });
+              }
+              hz.mesh.userData.sinceShot = since;
+              recoilHowitzer(hz.mesh, 0);
+            });
           },
         },
         {
@@ -847,7 +858,10 @@ export default {
     ctx.hud.queueSubtitle('Havildar Thapa', 'Gunship inbound from the east gorge! Get under the culvert roof!', 3.6);
     ctx.hud.queueSubtitle('Naik Joseph', 'Arjun! Grab the rocket launcher from my crate — slot four! Bring that gunship down!', 4.5);
     ctx.hud.showToast('GRAB RL-1 LAUNCHER [E] inside Culvert 3 to shoot down the Gunship!', 5.0);
+    this._launchGunship(ctx);
+  },
 
+  _launchGunship(ctx) {
     this.heli.spawn({
       roadXFn: roadCenterX,
       heightAt: this._H,
@@ -855,8 +869,9 @@ export default {
       onFirstHit: () => {
         ctx.hud.queueSubtitle('Lt. Sameer Rao', 'Rocket away — direct hit! Keep tracking it!', 2.8);
       },
-      onDestroyed: () => {
+      onDestroyed: (where) => {
         this.heliDestroyed = true;
+        ctx.combat.addSmokeWisp(where, { burning: true });
         ctx.audio.play('checkpoint');
         ctx.hud.queueSubtitle('Imran (Radio)', '[STATIC] Gunship is going down! Clear the east rail — move, move!', 3.2);
         ctx.hud.queueSubtitle('Havildar Thapa', 'Nice shot, Arjun! Sky is clear — get the trucks into Dras!', 4.0);
@@ -900,36 +915,31 @@ export default {
     this.artillery.setEnabled(false);
     const { cutscene, atmosphere } = ctx;
 
-    // Smooth gradual golden-hour sunset fade (NO abrupt black night snap!)
-    const startSunCol = atmosphere.sunLight ? atmosphere.sunLight.color.clone() : new THREE.Color(0xfff3dc);
-    const endSunCol = new THREE.Color(0xffb478);
-    const startFogCol = atmosphere.scene.fog ? atmosphere.scene.fog.color.clone() : new THREE.Color(0xb8c3cc);
-    const endFogCol = new THREE.Color(0x8a7d90);
-    const startBgCol = atmosphere.scene.background ? atmosphere.scene.background.clone() : new THREE.Color(0x8ca4bc);
-    const endBgCol = new THREE.Color(0x5b5d74);
-    const startSunInt = atmosphere.sunLight ? atmosphere.sunLight.intensity : 3.1;
-    const startHemiInt = atmosphere.hemiLight ? atmosphere.hemiLight.intensity : 1.1;
-
-    const fadeLighting = (totalT) => {
-      const u = Math.min(1, totalT / 6.5);
-      const s = u * u * (3 - 2 * u);
-      if (atmosphere.sunLight) {
-        atmosphere.sunLight.color.copy(startSunCol).lerp(endSunCol, s);
-        atmosphere.sunLight.intensity = THREE.MathUtils.lerp(startSunInt, 2.05, s);
-      }
-      if (atmosphere.hemiLight) {
-        atmosphere.hemiLight.intensity = THREE.MathUtils.lerp(startHemiInt, 0.88, s);
-      }
-      if (atmosphere.scene.fog) {
-        atmosphere.scene.fog.color.copy(startFogCol).lerp(endFogCol, s);
-      }
-      if (atmosphere.scene.background && atmosphere.scene.background.isColor) {
-        atmosphere.scene.background.copy(startBgCol).lerp(endBgCol, s);
-      }
-    };
+    // The day turns to evening over the whole scene
+    const fadeLighting = (totalT) => atmosphere.blendTo('goldenHour', THREE.MathUtils.smoothstep(totalT, 0, 6.5));
 
     const gx = roadCenterX(-122);
     const gy = this._H(gx, -122);
+
+    // Chetak off the road shoulder, out over the gorge
+    const liftFrom = new THREE.Vector3(gx + 15, gy + 1.6, -112);
+    const liftTo = new THREE.Vector3(gx + 62, gy + 25, -84);
+    // Mi-17 rocket run at the crest, and the missile that finds it
+    const runFrom = new THREE.Vector3(62, gy + 32, -128.4);
+    const runTo = new THREE.Vector3(12.6, gy + 36, -169.6);
+    const crest = new THREE.Vector3(-14, gy + 32, -192);
+    const missileFrom = new THREE.Vector3(-46, gy + 20, -176);
+    let rockets = 0;
+    let missileAway = false;
+    const strikeRun = (t) => {
+      this._mi17.fly(runFrom, runTo, t, 7.5);
+      while (rockets < 12 && t > 1.6 + rockets * 0.24) {
+        const spread = new THREE.Vector3((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 9, 0);
+        this.air.fireRocket(this._mi17, rockets, spread.add(crest), this._tololing);
+        rockets += 1;
+      }
+    };
+    let strikeT = 0; // Carries the run across the cut
 
     cutscene.play(
       [
@@ -944,6 +954,70 @@ export default {
           text: '[STATIC] Convoy is inside Dras! Ammunition and rations unloaded — mailbag came through too, Arjun.',
           onStart: () => ctx.audio.play('radioCall'),
           onUpdate: (totalT) => fadeLighting(totalT),
+        },
+        {
+          duration: 5.4,
+          fov: 52,
+          fromPos: new THREE.Vector3(gx + 4.4, gy + 2.1, -102.5),
+          toPos: new THREE.Vector3(gx + 4.0, gy + 2.5, -101.5),
+          fromLook: new THREE.Vector3(gx + 15, gy + 3.2, -112),
+          toLook: new THREE.Vector3(gx + 34, gy + 12, -101),
+          speaker: 'Naik Joseph',
+          text: 'There goes the Chetak with our driver. He will be in a hospital bed before dark, and he will keep that leg.',
+          onUpdate: (totalT, lt) => {
+            fadeLighting(totalT);
+            this._chetak.fly(liftFrom, liftTo, Math.max(0, lt - 0.8), 5.4, 'leave');
+          },
+        },
+        {
+          duration: 5.6,
+          fov: 46,
+          fromPos: new THREE.Vector3(gx + 10.5, gy + 3.4, -106),
+          toPos: new THREE.Vector3(gx + 9.0, gy + 3.8, -107.5),
+          fromLook: new THREE.Vector3(48, gy + 29, -124),
+          toLook: new THREE.Vector3(8, gy + 36, -168),
+          speaker: 'Imran (Radio)',
+          text: '[STATIC] Look up! Mi-17 going in on the Tololing bunkers! Rockets away!',
+          onStart: () => ctx.audio.play('radioCall'),
+          onUpdate: (totalT, lt) => {
+            fadeLighting(totalT);
+            strikeT = lt;
+            strikeRun(lt);
+            this.air.watch(ctx.camera, this._mi17, crest, 0.2 + 0.25 * Math.min(1, lt / 5));
+          },
+        },
+        {
+          duration: 6.4,
+          fov: 40,
+          fromPos: new THREE.Vector3(gx + 9.0, gy + 3.8, -107.5),
+          toPos: new THREE.Vector3(gx + 8.4, gy + 4.0, -108.5),
+          fromLook: new THREE.Vector3(6, gy + 36, -166),
+          toLook: new THREE.Vector3(2, gy + 28, -172),
+          speaker: 'Lt. Sameer Rao',
+          text: 'Missile! Break off, break off!',
+          onUpdate: (totalT, lt) => {
+            fadeLighting(totalT);
+            strikeRun(strikeT + lt);
+            if (!missileAway) {
+              missileAway = true;
+              this.air.fireMissile(missileFrom, this._mi17);
+            }
+            this.air.watch(ctx.camera, this._mi17);
+          },
+        },
+        {
+          duration: 5.4,
+          fov: 44,
+          fromPos: new THREE.Vector3(gx + 7.4, gy + 2.6, -110),
+          toPos: new THREE.Vector3(gx + 7.0, gy + 2.8, -110.8),
+          fromLook: new THREE.Vector3(-8, gy + 24, -180),
+          toLook: new THREE.Vector3(-12, gy + 28, -190),
+          speaker: 'Lt. Sameer Rao',
+          text: 'Four men were in that helicopter. There will be no more rocket runs on Tololing. From here, it is the infantry who climb.',
+          onUpdate: (totalT) => {
+            fadeLighting(totalT);
+            this.air.watch(ctx.camera, this._mi17);
+          },
         },
         {
           duration: 3.8,
@@ -992,8 +1066,8 @@ export default {
     this._lastCtx = ctx;
     const { player, hud, combat, cutscene, input, compass } = ctx;
     this.time += dt;
-    if (this._snow && this._snow.userData.update) this._snow.userData.update(dt, 4.2, 1.4, 0.7);
     if (this._flag && this._flag.userData.wave) this._flag.userData.wave(this.time);
+    this.air.update(dt);
     for (const cv of this._culverts) {
       if (cv.lamp) cv.lamp.scale.setScalar(1.35 + Math.sin(this.time * 4.5 + cv.z) * 0.16);
     }
@@ -1013,7 +1087,7 @@ export default {
       this._driver.userData.setPose('wounded', this.time, dt);
     }
     if (this._truckFireLight && this._trucks[0].disabled) {
-      this._truckFireLight.intensity = 10 + Math.sin(this.time * 17) * 4;
+      this._truckFireLight.intensity = 11 * flicker(this.time);
     }
 
     if (cutscene.active) return;
@@ -1082,23 +1156,16 @@ export default {
       }
     }
 
-    // Update live Enemy Howitzers (firing flashes, pulsing rings, recoil)
+    // Live enemy howitzers
     if (this._howitzers) {
       for (const hz of this._howitzers) {
         if (!hz.alive) continue;
         hz.ring.scale.setScalar(1 + Math.sin(this.time * 4.5) * 0.08);
-        if (hz.flashTimer > 0) {
-          hz.flashTimer -= dt;
-          hz.mesh.userData.flash.material.opacity = Math.max(0, hz.flashTimer * 4.5);
-          hz.mesh.userData.barrelPivot.position.z = 0.35 - Math.max(0, hz.flashTimer) * 1.4;
-        } else {
-          hz.mesh.userData.flash.material.opacity = 0;
-          hz.mesh.userData.barrelPivot.position.z = 0.35;
-        }
+        recoilHowitzer(hz.mesh, dt);
         hz.fireCd -= dt;
         if (!this.artyCleared && hz.fireCd <= 0 && !cutscene.active && player.position.z < 110) {
           hz.fireCd = 5.2 + Math.random() * 2.5;
-          hz.flashTimer = 0.22;
+          fireHowitzer(hz.mesh, combat.particles);
           ctx.audio.play('explosion', { pos: hz.pos, vol: 1.2 });
         }
       }
@@ -1277,6 +1344,10 @@ export default {
         syncTruckColliders(t, this._H);
       });
     }
+    if (this.heli && this._lastCtx) { // Back in the air at full strength, or not there yet
+      if (this.heliSpawned && !this.heliDestroyed) this._launchGunship(this._lastCtx);
+      else this.heli.stop();
+    }
     if (this.artillery) {
       this.artillery.clearShells();
       this.artillery.setEnabled(this.phase !== 'intro' && this.phase !== 'ending');
@@ -1298,6 +1369,11 @@ export default {
       this.heli.dispose();
       this.heli = null;
     }
+    if (this.air) {
+      this.air.dispose();
+      this.air = null;
+    }
+    this._tololing = null;
     if (this.artillery) {
       this.artillery.dispose();
       this.artillery = null;
@@ -1314,7 +1390,6 @@ export default {
     this._culverts = [];
     this._rlCrates = [];
     this._howitzers = [];
-    this._snow = null;
     this._joseph = null;
     this._rao = null;
     this._imran = null;

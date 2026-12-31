@@ -25,6 +25,17 @@ import { SettingsPanel } from './settings.js';
 import { createAsset, createSoldier, preloadRuntimeModels, placeOnTerrain } from './model-loader.js';
 import { CHAPTER_REGISTRY } from '../chapters/registry.js';
 
+/* Resolves once the browser has drawn what is on the page now, so a long job does not hide it. */
+const painted = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+const IDLE_REDRAW = 400; // While paused, milliseconds between redraws
+
+/* Full screen, with Esc left to the game: a short press pauses, holding it still leaves full screen. */
+function goFullscreen() {
+  document.documentElement.requestFullscreen?.()
+    .then(() => navigator.keyboard?.lock?.(['Escape']))
+    .catch(() => {});
+}
+
 export class ChapterManager {
   constructor(canvasHost, hudRoot) {
     this.progress = loadProgress();
@@ -32,6 +43,10 @@ export class ChapterManager {
     this.engine.applyQuality(this.progress.quality);
 
     this.input = new InputSystem(this.engine.renderer.domElement);
+    this.input.wantRaw = this.progress.settings.rawMouse;
+    this.input.onLockLost = () => { // Esc outside full screen, or another window came to the front
+      if (!this.cutscene.active && !this.activeChapter?.isPeaceful) this.pause();
+    };
     this.audio = new AudioSystem();
     this.voice = new VoiceSystem(this.audio);
     this.audio.setMuted(this.progress.muted);
@@ -40,25 +55,25 @@ export class ChapterManager {
       this.audio.unlock();
       this.voice.unlock();
     };
-    this._onGlobalGesture = () => {
-      this.audio.unlock();
-      this.voice.unlock();
-    };
+    this._onGlobalGesture = this.input.onAnyGesture;
     window.addEventListener('pointerdown', this._onGlobalGesture, { passive: true });
     window.addEventListener('keydown', this._onGlobalGesture, { passive: true });
     this.audio.unlock();
 
     this.physics = new PhysicsSystem(this.engine.worldGroup, this.audio);
     this.physics.setQuality(this.engine.quality);
-    this.ballistics = new BallisticsSystem(this.engine.worldGroup, this.audio, this.physics);
+    this.physics.particles = this.engine.particles;
+    this.ballistics = new BallisticsSystem(this.audio, this.physics, this.engine.particles);
 
     this.player = new PlayerController(this.engine.scene, this.engine.camera, this.input, this.audio);
+    this.player.particles = this.engine.particles;
+    this.audio.onConcuss = (amount) => this.player.feelBlast(amount);
     this.combat = new CombatSystem(this.engine.worldGroup, this.audio, this.physics, this.ballistics);
     this.combat.setDifficulty(this.progress.difficulty);
     this.squad = new SquadAISystem(this.engine.worldGroup, this.audio, this.ballistics);
     this.nav = new NavGrid();
     this.combat.nav = this.squad.nav = this.nav;
-    this.decals = new DecalSystem(this.engine.worldGroup);
+    this.decals = this.ballistics.decals = new DecalSystem(this.engine.worldGroup);
     this.decals.setQuality(this.engine.quality);
     this.occluder = new OcclusionCuller();
     this._menuTarget = new THREE.Vector3();
@@ -95,6 +110,7 @@ export class ChapterManager {
     this.audio.setVolumes(this.progress.settings);
     this.settingsPanel = new SettingsPanel(hudRoot, this.progress.settings, (s) => {
       this.audio.setVolumes(s);
+      this.input.wantRaw = s.rawMouse;
       saveProgress(this.progress);
     });
     this.cutscene = new CutscenePlayer(this.engine.camera, this.hud, this.player, this.input);
@@ -109,11 +125,17 @@ export class ChapterManager {
     // Wire combat <-> physics <-> player <-> compass <-> decals <-> stats callbacks
     this.player.onShot = (origin, dir, muzzlePos, weapon) => {
       this.stats.shotsFired += 1;
+      this.hud.onShot(weapon);
       return this.combat.handlePlayerShot(origin, dir, muzzlePos, weapon);
     };
-    // Boots leave prints in snow and loose ground, not on rock, tarmac or planks
-    this.player.onFootstep = this.squad.onFootstep = (x, z, yaw, isLeft) => {
-      if (['snow', 'gravel'].includes(this.audio.surfaceAt?.(x, z))) this.decals.stampFootprint(x, z, yaw, isLeft);
+    // Boots leave prints in snow and loose ground, not on rock, tarmac or planks. pace: how fast he is going
+    this.player.onFootstep = this.squad.onFootstep = (x, z, yaw, isLeft, pace = 0) => {
+      const ground = this.audio.surfaceAt?.(x, z);
+      if (ground !== 'snow' && ground !== 'gravel') return;
+      this.decals.stampFootprint(x, z, yaw, isLeft);
+      if (pace < 6) return;
+      const snow = ground === 'snow';
+      this.engine.particles.scuff(x, z, Math.sin(yaw) * pace * 0.22, Math.cos(yaw) * pace * 0.22, snow ? 0xeef3f8 : 0x9c8a70, snow ? 0.34 : 0.2, 0.1, snow ? 0.7 : 0.9);
     };
     this.audio.isBlocked = (pos) => {
       const cam = this.engine.camera.position;
@@ -134,13 +156,14 @@ export class ChapterManager {
         this.combat.alertInRadius(origin, 26, this.player.position);
       } else {
         this.stats.smokeUsed += 1;
-        this.hud.showToast('Smoke deployed — breaks enemy line of sight!', 2.0);
+        this.hud.showToast('Smoke out. They cannot see through it', 2.0);
       }
     };
     this.combat.onHitStats = ({ isHead, killed }) => {
       this.stats.shotsHit += 1;
       if (isHead) this.stats.headshots += 1;
       if (killed) this.stats.kills += 1;
+      this.player.confirmHit(isHead, killed);
     };
     this.combat.onCrater = (x, z, scale = 1.0) => {
       this.decals.stampCrater(x, z, scale);
@@ -160,6 +183,8 @@ export class ChapterManager {
     this.player.onDeath = () => {
       this.cutscene.stop(false);
       this.mode = 'death';
+      const { rifle } = this.player.mesh.userData.parts || {};
+      if (rifle) this.physics.dropWeapon(this.player.getActiveWeapon().id, rifle.getWorldPosition(new THREE.Vector3()), rifle.getWorldQuaternion(new THREE.Quaternion()));
       this.input.setEnabled(false);
       this.input.exitPointerLock();
       this.hud.showScreen('death');
@@ -167,13 +192,13 @@ export class ChapterManager {
 
     this.combat.onReinforcementEvent = (type, info) => {
       if (type === 'calling') {
-        this.hud.showToast('Enemy Radio Caller requesting backup — stop him!', 3.2);
+        this.hud.showToast('Radio man calling for backup. Stop him', 3.2);
         this.hud.queueSubtitle('Havildar Thapa', 'Radio man! Drop him before the flare brings reinforcements!', 3.2);
       } else if (type === 'cancelled') {
         this.stats.reinforcementsCancelled += 1;
-        this.hud.showToast('Reinforcement call cancelled!', 2.4);
+        this.hud.showToast('Backup call stopped', 2.4);
       } else if (type === 'arrived') {
-        this.hud.showToast(`Enemy reinforcements arriving (${info.count})!`, 3.0);
+        this.hud.showToast(`Enemy backup arriving: ${info.count}`, 3.0);
         this.hud.queueSubtitle('Havildar Thapa', 'Backup on the ridge! Use cover and grenades!', 3.2);
       }
     };
@@ -188,22 +213,55 @@ export class ChapterManager {
     this.menuBackdrop = null;
     this.menuAngle = 0.25;
     this.lastTime = performance.now();
+    this._drawnAt = 0;
     this.loading = false;
 
-    this.modelsReady = false;
-    preloadRuntimeModels().then(() => {
-      this.modelsReady = true;
+    this.modelsReady = false; // Read by scripts/visual-check.mjs
+    this._models = preloadRuntimeModels().then(() => {
       this.player.rebuildMesh();
-      if (this.mode === 'menu') this._buildMenuBackdrop();
+      this.modelsReady = true;
     });
     this.openMenu();
-    this.engine.renderer.setAnimationLoop(() => this._tick());
+    this._frameErrors = new Set();
+    this.engine.renderer.setAnimationLoop((now) => {
+      try {
+        this._tick(now);
+      } catch (err) {
+        this._onFrameError(err);
+      }
+    });
+  }
+
+  /* three.js stops drawing for good after an error, so one bad frame would end the game.
+     Each error is reported once, not sixty times a second. */
+  _onFrameError(err) {
+    this.input.endFrame();
+    const what = String(err?.stack || err);
+    if (this._frameErrors.has(what)) return;
+    this._frameErrors.add(what);
+    console.error('Error in a frame:', err);
+  }
+
+  /* The scene behind the menu. It fades in once everything in it is ready to draw. */
+  async _openMenuBackdrop() {
+    const build = (this._menuBuild = {});
+    const current = () => this._menuBuild === build && this.mode === 'menu' && !this.loading;
+    this.hud.setBackdropReady(false);
+    this._clearAll();
+    this.player.setVisible(false);
+    await this._models;
+    await painted();
+    if (!current()) return;
+    const backdrop = this._buildMenuBackdrop();
+    await KargilGraphics.texturesReady();
+    if (!current()) return;
+    await this.engine.warmup(current);
+    if (!current()) return;
+    this.menuBackdrop = backdrop;
+    this.hud.setBackdropReady(true);
   }
 
   _buildMenuBackdrop() {
-    this._clearAll();
-    this.player.setVisible(false);
-
     const land = KargilGraphics.terrain(150, 28, 120, {
       snowLine: 13,
       usePbr: this.engine.quality !== 'low',
@@ -212,7 +270,7 @@ export class ChapterManager {
     const H = land.userData.heightAt;
     const Z = 16;
 
-    this.engine.atmosphere.apply('goldenHour', { heightAt: H, quality: this.engine.quality, fogBaseY: 0.0 });
+    this.engine.atmosphere.apply('goldenHour', { heightAt: H, quality: this.engine.quality, fogBaseY: 0 });
     this.audio.setWind(0.03, 280);
 
     const grassN = this.engine.quality === 'low' ? 400 : 1400;
@@ -233,7 +291,7 @@ export class ChapterManager {
       this.engine.worldGroup.add(s);
     });
 
-    this.menuBackdrop = { H, Z, flag };
+    return { H, Z, flag };
   }
 
   _clearAll() {
@@ -268,8 +326,10 @@ export class ChapterManager {
     setSoldierGround(null);
   }
 
+  /* Everything a chapter or feature may use. The same object every time, so frames leave no litter. */
   _createContext() {
-    return {
+    const { engine, progress } = this;
+    return (this._context ||= {
       engine: this.engine,
       scene: this.engine.scene,
       world: this.engine.worldGroup,
@@ -289,13 +349,13 @@ export class ChapterManager {
       checkpoints: this.checkpoints,
       hud: this.hud,
       featureHud: this.hud.getFeatureContainer(),
-      quality: this.engine.quality,
+      get quality() { return engine.quality; },
       completeChapter: (endingLine, historicalNote = '') => this.completeChapter(endingLine, historicalNote),
       markChapterCompleted: (id) => this.markChapterCompleted(id),
       openMenu: () => this.openMenu(),
       restartChapter: () => this.restartChapter(),
-      difficulty: this.progress.difficulty,
-    };
+      get difficulty() { return progress.difficulty; },
+    });
   }
 
   openMenu() {
@@ -305,17 +365,14 @@ export class ChapterManager {
     this.input.setEnabled(false);
     this.input.exitPointerLock();
     this.audio.setMenuMusic(true);
-    this._buildMenuBackdrop();
     this.hud.renderChapterGrid(CHAPTER_REGISTRY, this.progress);
     this.hud.showScreen('menu');
+    this._openMenuBackdrop().catch((err) => console.error('Menu scene:', err));
   }
 
   toggleFullscreen() {
-    if (document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {});
-    } else {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    }
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    else goFullscreen();
   }
 
   async startChapter(id) {
@@ -329,15 +386,18 @@ export class ChapterManager {
     this.audio.setMenuMusic(false);
     this.audio.play('uiClick');
     // Launch straight into fullscreen while still inside the user's click gesture!
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    }
+    if (!document.fullscreenElement) goFullscreen();
+
+    this.input.setEnabled(false);
+    this.hud.showLoading(meta);
 
     try {
-      await preloadRuntimeModels();
-      if (!this.player.mesh.userData.isRiggedGlb) this.player.rebuildMesh();
+      await painted();
+      await this._models;
       const mod = await meta.loader();
       const chapter = mod.default || mod.chapter;
+      this.hud.setLoading(0.6);
+      await painted(); // The next part keeps the page busy for a second or two
       this._clearAll();
       this.activeMeta = meta;
       this.activeChapter = chapter;
@@ -352,24 +412,12 @@ export class ChapterManager {
       const land = this.engine.worldGroup.children.find((c) => c.userData.surfaceAt);
       this.audio.surfaceAt = this.ballistics.surfaceAt = (x, z) =>
         chapter.surfaceAt?.(x, z) || land?.userData.surfaceAt(x, z) || 'gravel';
-      // Pull camera.far tightly to fog extinction ceiling (zero quality loss, saves vertex/depth work!)
-      const fogDensity = this.engine.scene.fog?.density ?? 0.0052;
-      this.engine.syncFarPlaneToFog(fogDensity);
-      const maxFogDist = Math.min(480, -Math.log(0.006) / Math.max(0.0005, fogDensity * 0.24));
-      this.occluder.configure(this.player.heightAt, maxFogDist);
-      // Register static world children (terrain chunks, boulders, bunkers, scree groups) for ridge occlusion
-      for (const child of this.engine.worldGroup.children) {
-        if (child.name === 'chunked-terrain' && child.userData?.chunks) {
-          for (const chunk of child.userData.chunks) {
-            this.occluder.registerObject(chunk, { marginTop: 2.2, isChunk: true, cullByFog: false });
-          }
-        } else if (child.isGroup && child.children.length > 0 && child.children[0].isInstancedMesh) {
-          // Scree / sandbag / prop groups (skip sky/horizon groups by radius guard inside culler)
-          if (child.children.length <= 12) this.occluder.registerObject(child, { marginTop: 1.0, cullByFog: true });
-        }
-      }
-      // Pre-compile all active scene shaders to avoid first-shot/explosion stutter!
-      this.engine.warmup();
+      this._registerOccluded();
+
+      this.hud.setLoading(0.85);
+      await KargilGraphics.texturesReady();
+      await this.engine.warmup();
+      this.hud.setLoading(1);
       this.hud.setPeacefulMode(!!chapter.isPeaceful);
 
       this.mode = 'playing';
@@ -384,9 +432,23 @@ export class ChapterManager {
     } catch (err) {
       console.error('Failed to start chapter:', err);
       this.hud.showToast('Failed to load chapter. Check console.', 4);
+      this.loading = false;
       this.openMenu();
     } finally {
       this.loading = false;
+      this.hud.hideLoading();
+    }
+  }
+
+  /* Terrain chunks and groups of scattered stones are skipped while a ridge hides them. */
+  _registerOccluded() {
+    this.occluder.configure(this.player.heightAt, 480);
+    for (const child of this.engine.worldGroup.children) {
+      if (child.name === 'chunked-terrain' && child.userData?.chunks) {
+        for (const chunk of child.userData.chunks) this.occluder.registerObject(chunk, { marginTop: 2.2, isChunk: true, cullByFog: false });
+      } else if (child.isGroup && child.children[0]?.isInstancedMesh && child.children.length <= 12) {
+        this.occluder.registerObject(child, { marginTop: 1.0, cullByFog: true });
+      }
     }
   }
 
@@ -493,14 +555,8 @@ export class ChapterManager {
     saveProgress(this.progress);
     this.hud.setQualityLabel(tier);
 
-    const heightAt = this.menuBackdrop ? this.menuBackdrop.H : this.player.heightAt || (() => 0);
-    const preset = this.activeChapter?.atmosphere || 'sunset';
-    this.engine.atmosphere.apply(preset, {
-      heightAt,
-      quality: tier,
-      fogDensityOverride: this.activeChapter?.fogDensityOverride ?? null,
-    });
-    this.hud.showToast(`Graphics: ${tier.toUpperCase()}`, 1.5);
+    this.engine.atmosphere.setQuality(tier);
+    this.hud.showToast(`Graphics: ${tier}`, 1.5);
   }
 
   toggleDifficulty() {
@@ -519,117 +575,134 @@ export class ChapterManager {
     this.hud.setMuteLabel(muted);
   }
 
-  _tick() {
-    const now = performance.now();
-    const dt = Math.min((now - this.lastTime) / 1000, 0.05);
+  /* now: the time the browser gives this frame. It is steadier than the clock, so motion is smoother. */
+  _tick(now = performance.now()) {
+    const dt = Math.min(Math.max(0, now - this.lastTime) / 1000, 0.05);
     this.lastTime = now;
+    if (this.loading) { // The loading screen covers everything
+      this.input.endFrame();
+      return;
+    }
 
+    const { input, player, engine, cutscene, hud, activeChapter: chapter } = this;
     // While aiming, Q leans left instead
-    if (!(this.mode === 'playing' && this.input.isAiming()) && this.input.consumeGlobalJustPressed('KeyQ')) this.cycleQuality();
-    if (this.input.consumeGlobalJustPressed('KeyM')) this.toggleMute();
-    if (this.input.consumeGlobalJustPressed('KeyF')) this.toggleFullscreen();
-    if (
-      this.input.consumeGlobalJustPressed('Escape') ||
-      this.input.consumeGlobalJustPressed('KeyP')
-    ) {
+    if (!(this.mode === 'playing' && input.isAiming()) && input.consumeGlobalJustPressed('KeyQ')) this.cycleQuality();
+    if (input.consumeGlobalJustPressed('KeyM')) this.toggleMute();
+    if (input.consumeGlobalJustPressed('KeyF')) this.toggleFullscreen();
+    if (input.consumeGlobalJustPressed('Escape') || input.consumeGlobalJustPressed('KeyP')) {
       if (this.settingsPanel.isOpen) this.settingsPanel.close();
       else if (this.honourOverlay?.isOpen) this.honourOverlay.close();
-      else if (this.activeChapter?.notebook?.honour?.isOpen) this.activeChapter.notebook.honour.close();
-      else if (this.mode === 'playing' && !this.activeChapter?.memorialDone) this.pause();
+      else if (chapter?.notebook?.honour?.isOpen) chapter.notebook.honour.close();
+      else if (this.mode === 'playing' && !chapter?.memorialDone) this.pause();
       else if (this.mode === 'pause') this.resume();
     }
 
-    if (this.mode === 'pause') {
-      // Freeze shadow-map redraws while paused (zero idle GPU waste on laptop iGPUs!)
-      this.engine.renderer.shadowMap.autoUpdate = false;
-    } else if (!this.engine.renderer.shadowMap.autoUpdate && this.engine.quality !== 'low') {
-      this.engine.renderer.shadowMap.autoUpdate = true;
+    // Nothing moves while paused, and before the menu scene is ready there is nothing to show
+    const still = this.mode === 'pause' || (this.mode === 'menu' && !this.menuBackdrop);
+    if (still && (this.mode === 'menu' || now - this._drawnAt < IDLE_REDRAW)) {
+      input.endFrame();
+      return;
+    }
+    this._drawnAt = now;
+
+    let playing = false;
+    if (this.mode === 'menu') this._updateMenuScene(dt, now);
+    else if (this.mode === 'playing' && chapter) {
+      playing = true;
+      this._updateChapter(dt, chapter);
+    } else if (this.mode !== 'pause' && chapter) {
+      const worldDt = this.mode === 'death' ? dt * player.fallSpeed : dt;
+      this.physics.step(worldDt);
+      this.combat.updateEffectsOnly(worldDt);
+      player.updateDown(dt);
+      hud.update(dt, player, false);
+    }
+    document.body.classList.toggle('aim-active', playing && !cutscene.active && !chapter.isPeaceful);
+
+    if (playing && !chapter.isPeaceful) this.occluder.update(engine.camera);
+    // What Arjun feels reaches the picture through the colour grade in post-fx.js
+    if (this.mode === 'death' || (playing && !cutscene.active && !chapter.isPeaceful)) {
+      engine.body.set(player.dizzyLevel * (0.8 + Math.sin(now * 0.0062) * 0.2), player.damageFlash, player.suppression, player.shock);
+    } else {
+      engine.body.multiplyScalar(Math.exp(-dt * 5));
+    }
+    engine.focus = cutscene.focus;
+    this.audio.setListener(engine.camera);
+    this.audio.updateGust(engine.atmosphere.currentGust);
+    const paused = this.mode === 'pause';
+    const pace = this.mode === 'death' ? player.fallSpeed : playing ? cutscene.worldSpeed : 1;
+    engine.render(paused ? 0 : dt, this.occluder.occludedCount, paused ? 0 : dt * pace);
+    input.endFrame();
+  }
+
+  _updateMenuScene(dt, now) {
+    this.menuAngle += dt * 0.08;
+    const { H, Z, flag } = this.menuBackdrop;
+    const { camera, atmosphere } = this.engine;
+    flag.userData.wave((now / 1000) * (0.9 + atmosphere.currentGust * 0.7));
+    const cy = H(0, Z) + 1.9;
+    const dist = 13.5;
+    const x = Math.sin(this.menuAngle) * dist;
+    const z = Z + Math.cos(this.menuAngle) * dist;
+    camera.position.set(x, Math.max(cy + 3.2, H(x, z) + 1.6), z);
+    camera.lookAt(0, cy + 0.5, Z);
+    atmosphere.followTarget(this._menuTarget.set(0, cy, Z));
+  }
+
+  _updateChapter(dt, chapter) {
+    const { player, engine, cutscene, hud, combat, compass } = this;
+    const { atmosphere, camera } = engine;
+    const peaceful = !!chapter.isPeaceful;
+    const ctx = this._createContext();
+    this.ballistics.windX = atmosphere.currentWindX * 0.14;
+    const worldDt = dt * cutscene.worldSpeed; // Slow-motion shots
+    if (!peaceful) this.physics.step(worldDt);
+    this.nav.update(dt);
+
+    if (cutscene.active) {
+      compass.setVisible(false);
+      cutscene.update(dt);
+      camera.updateMatrixWorld();
+      if (!peaceful) combat.updateEffectsOnly(worldDt);
+      hud.update(dt, player, false);
+      atmosphere.followTarget(camera.position, camera);
+      chapter.update(worldDt, ctx);
+      return;
+    }
+    if (peaceful) {
+      compass.setVisible(false);
+      hud.setCrosshairVisible(false);
+      player.canShoot = false;
+      if (!chapter.lockPlayer) player.update(dt);
+      atmosphere.followTarget(player.position, camera);
+      chapter.update(dt, ctx);
+      hud.update(dt, player, this.input.pointerLocked);
+      return;
     }
 
-    if (this.mode === 'menu' && this.menuBackdrop) {
-      document.body.classList.remove('aim-active');
-      this.menuAngle += dt * 0.08;
-      const { H, Z, flag } = this.menuBackdrop;
-      flag.userData.wave(now / 1000 * (0.9 + this.engine.atmosphere.currentGust * 0.7));
-      const cy = H(0, Z) + 1.9;
-      const dist = 13.5;
-      const camX = Math.sin(this.menuAngle) * dist;
-      const camZ = Z + Math.cos(this.menuAngle) * dist;
-      const camY = Math.max(cy + 3.2, H(camX, camZ) + 1.6);
-      this.engine.camera.position.set(camX, camY, camZ);
-      this.engine.camera.lookAt(0, cy + 0.5, Z);
-      this.engine.atmosphere.followTarget(this._menuTarget.set(0, cy, Z));
-    } else if (this.mode === 'playing' && this.activeChapter) {
-      const peaceful = !!this.activeChapter.isPeaceful;
-      document.body.classList.toggle('aim-active', !this.cutscene.active && !peaceful);
-      this.ballistics.windX = this.engine.atmosphere.currentWindX * 0.14;
-      if (!peaceful) this.physics.step(dt);
-      this.nav.update(dt);
-
-      if (this.cutscene.active) {
-        this.compass.setVisible(false);
-        this.cutscene.update(dt);
-        if (!peaceful) this.combat.updateEffectsOnly(dt);
-        this.hud.update(dt, this.player, this.engine.fps, false);
-        this.engine.atmosphere.followTarget(this.engine.camera.position);
-        this.activeChapter.update(dt, this._createContext());
-      } else if (peaceful) {
-        this.compass.setVisible(false);
-        this.hud.setCrosshairVisible(false);
-        this.player.canShoot = false;
-        if (!this.activeChapter.lockPlayer) this.player.update(dt);
-        this.engine.atmosphere.followTarget(this.player.position);
-        this.activeChapter.update(dt, this._createContext());
-        this.hud.update(dt, this.player, this.engine.fps, false);
-      } else {
-        this.compass.setVisible(!this.player.firstPersonEye);
-        this.stats.tick(dt);
-        this.player.update(dt);
-        this.engine.atmosphere.followTarget(this.player.position);
-        this.physics.updatePickups(this.player, (drop) => {
-          this.player.addAmmo(drop.ammo);
-          if (drop.grenade) this.player.grenades += drop.grenade;
-          if (drop.smoke) this.player.smokeGrenades += drop.smoke;
-          const extras = [
-            drop.grenade ? `+${drop.grenade} Frag` : '',
-            drop.smoke ? `+${drop.smoke} Smoke` : '',
-          ].filter(Boolean).join(' ');
-          this.hud.showToast(`Picked up +${drop.ammo} ammo ${extras}`, 1.9);
-        });
-        this.combat.update(dt, this.player, this.engine.camera, {
-          allowEnemyFire: this.activeChapter.allowEnemyFire !== false,
-        });
-        this.squad.update(dt, this.player, this.combat, this.hud, {
-          engaged: this.activeChapter.allowEnemyFire !== false,
-          physics: this.physics,
-        });
-        this.compass.update(dt, this.engine.camera, this.player, this.combat.enemies, this.squad.allies);
-        this.checkpoints.update(dt, this.player, this.combat, {
-          getChapterData: () =>
-            this.activeChapter.getCheckpointData ? this.activeChapter.getCheckpointData() : null,
-          onActivated: (cp) => {
-            this.hud.showToast(`Checkpoint saved: ${cp.label}`, 2.2);
-          },
-        });
-        this.activeChapter.update(dt, this._createContext());
-        this.hud.update(dt, this.player, this.engine.fps, this.input.pointerLocked);
-      }
-    } else if (
-      (this.mode === 'death' || this.mode === 'complete' || this.mode === 'pause') &&
-      this.activeChapter
-    ) {
-      document.body.classList.remove('aim-active');
-      this.physics.step(dt);
-      this.hud.update(dt, this.player, this.engine.fps, false);
-    }
-
-    if (this.mode === 'playing' && !this.activeChapter?.isPeaceful) {
-      this.occluder.update(this.engine.camera);
-    }
-    this.audio.setListener(this.engine.camera);
-    this.audio.updateGust(this.engine.atmosphere.currentGust);
-    this.engine.render(dt, this.occluder.occludedCount);
-    this.input.endFrame();
+    compass.setVisible(!player.firstPersonEye);
+    this.stats.tick(dt);
+    player.update(dt);
+    camera.updateMatrixWorld(); // Markers over the picture are placed with it below
+    atmosphere.followTarget(player.position, camera);
+    this.physics.updatePickups(player, (drop) => {
+      player.addAmmo(drop.ammo);
+      if (drop.grenade) player.grenades += drop.grenade;
+      if (drop.smoke) player.smokeGrenades += drop.smoke;
+      const extras = [drop.grenade && `${drop.grenade} grenade`, drop.smoke && `${drop.smoke} smoke`].filter(Boolean);
+      hud.showToast([`+${drop.ammo} rounds`, ...extras].join(', '), 1.9);
+    });
+    const engaged = chapter.allowEnemyFire !== false;
+    combat.update(dt, player, camera, { allowEnemyFire: engaged });
+    this.squad.update(dt, player, combat, hud, { engaged, physics: this.physics });
+    compass.update(dt, camera, player, combat.enemies, this.squad.allies);
+    this.checkpoints.update(dt, player, combat, {
+      getChapterData: () => (chapter.getCheckpointData ? chapter.getCheckpointData() : null),
+      onActivated: (cp) => hud.showToast(`Checkpoint: ${cp.label}`, 2.2),
+    });
+    chapter.update(dt, ctx);
+    hud.grenades = this.physics.getActiveGrenadeThreats();
+    hud.update(dt, player, this.input.pointerLocked);
   }
 
   dispose() {

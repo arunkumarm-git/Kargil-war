@@ -6,19 +6,40 @@ Run `python -m http.server` in this folder, then open:
 - http://localhost:8000/scene.html (mountain visual scene demo)
 
 ## Folders
-- `assets/textures/` CC0 Poly Haven 1K PBR maps (`rocky_terrain_02`, `snow_02`, `gravel`)
-- `assets/hdri/` CC0 Poly Haven sunset HDRI (`qwantani_sunset_1k.hdr`)
+- `assets/textures/` ground textures, two images per layer: `Diffuse_2k.ktx2` and `nor_gl_2k.ktx2`, with 1K `.webp` copies for browsers that can't read those. `rock`, `gravel` and `snow` are Poly Haven scans, graded by `scripts/build-terrain-textures.py`; `asphalt` is converted from the pack's earlier maps
+- `assets/audio/` nothing here is loaded at the moment, because every sound is generated; its README explains how to use a recording instead
 - `models/` GLB files by category (`manifest.json` active)
 - `src/` asset and graphics code (`kargil-assets.js`, `kargil-graphics.js`)
-- `src/core/` shared game engine, sky and lighting presets, sun rays (`sun-rays-pass.js`), built props (`scenery-props.js`), generated sounds (`sound-bank.js`), route finding (`nav.js`), physics (`cannon-es`), ballistics, tactical AI, cutscenes, characters, input, player, audio, atmosphere, checkpoints, HUD, chapter lifecycle
-- `src/features/` opt-in per-chapter mechanics (`spotting.js` binoculars, `interactive-scene.js` interactive movies: exploring, timed choices, quick-time events; `river-rescue.js` saving a drowning man from a river)
-- `src/chapters/` isolated chapter registry & modules (`ch01-shepherds-warning.js` through `epilogue-memorial.js`; `ch01-sheepfold.js` is Chapter 1's interactive movie)
+- `src/core/` shared game engine
+  - Picture: `engine.js`, `post-fx.js` (occlusion, bloom, sun shafts, film curve, colour grade), `frame-governor.js` (picks the size the scene is drawn at, to hold 60 frames a second)
+  - Land and light: `atmosphere.js` (a preset for each time of day), `sky.js` (sky, haze, skylight), `sunlight.js` (shadows), `ground.js` (rock, scree, snow, tarmac), `weather.js`
+  - Effects: `particles.js`, `flashes.js` (light from shots and blasts), `decals.js` (boot prints, bullet holes, craters), `camera-feel.js` (recoil and shake)
+  - Soldiers and combat: `player.js`, `soldier-rig.js`, `ragdoll.js`, `weapons.js`, `weapon-models.js`, `ballistics.js`, `combat.js`, `squad-ai.js`, `nav.js` (route finding), `physics.js` (`cannon-es`)
+  - Built props (`scenery-props.js`) and Indian helicopters (`aircraft.js`)
+  - Sound: `sound-bank.js` (generates the sounds), `audio.js`, `voice.js`
+  - Interface: `hud.js`, `compass.js`, `settings.js`, `screen-art.js`
+  - Flow: `chapter-manager.js`, `cutscene.js`, `checkpoints.js`, `input.js`
+- `src/features/` opt-in per-chapter mechanics (`spotting.js` binoculars, `interactive-scene.js` interactive movies: exploring, timed choices, quick-time events; `river-rescue.js` saving a drowning man from a river; `air-support.js` Cheetah, Chetak, Mi-17 and Mi-26 flights in cutscenes; `disguise.js` walking past enemies in their uniform; `mission-timer.js` countdowns; `heavy-gun.js` a machine gun to man; `vip-escort.js` keeping someone alive; `big-blast.js` cinematic explosions)
+- `src/chapters/` isolated chapter registry & modules (`ch01-shepherds-warning.js` through `epilogue-memorial.js`; `ch01-sheepfold.js` is Chapter 1's interactive movie). `extra1-borrowed-uniform.js` (its bunker is in `extra1-depot.js`) and `extra2-generals-cap.js` are extra missions between Chapters 4 and 5; an entry marked `extra: true` in `registry.js` never locks the chapter after it
 - `styles/` HUD, AI tag, cutscene, binoculars, and chapter-select UI styles
 
-## Controls
-`WASD` Move · `Shift` Sprint / Steady Aim · `C` Crouch · `Space` Jump / Vault Low Cover · `LMB` Fire · `RMB / Tab` Aim · `Aim + Q / E` Lean Left / Right · `J / Middle Mouse` Swap Shoulder · `G` Cook & Throw Frag Grenade · `V / X / N` Squad Follow / Hold / Flank (Ch 4–6) · `WASD` / `Shift` Swim, `Space` Keep Thapa's Head Up (Ch 1 river) · `B` Binoculars (Ch 1) · `R` Reload · `Q` Cycle Graphics (`Low`/`Med`/`High`) · `M` Mute Audio · `Esc` Pause
+The game no longer loads these older files: `assets/hdri/`, the `.jpg` and `armh_2k.ktx2` files in `assets/textures/`, the `.wav` files in `assets/audio/`, and `src/core/sun-rays-pass.js`.
 
-Mouse sensitivity, invert look and volumes are under **Settings** in the main menu and the pause screen.
+## Controls
+`WASD` Move · `Shift` Sprint / Steady Aim · `C` Crouch · `Space` Jump / Vault Low Cover · `LMB` Fire · `RMB / Tab` Aim · `Aim + Q / E` Lean Left / Right · `J / Middle Mouse` Swap Shoulder · `G` Cook & Throw Frag Grenade · `V / X / N` Squad Follow / Hold / Flank (Ch 4–6) · `WASD` / `Shift` Swim, `Space` Keep Thapa's Head Up (Ch 1 river) · `B` Binoculars (Ch 1) · `Hold E` Search, set charges, build the decoy (extra missions) · `E` Man / Leave the Heavy Machine Gun, `Y` Call the Bofors (Extra 2) · `R` Reload · `Q` Cycle Graphics (`Low`/`Med`/`High`) · `M` Mute Audio · `F` Full Screen · `F3` Frame Rate · `Esc` Pause
+
+The pause screen shows the controls too. In Chrome and Edge, `Esc` pauses without leaving full screen; hold it to leave.
+
+Mouse and aiming sensitivity, raw mouse input, invert look, field of view and volumes are under **Settings** in the main menu and the pause screen. Raw mouse input is on by default and ignores the pointer acceleration of Windows.
+
+## Graphics settings
+| Setting | Largest size of the 3D scene | What it draws |
+|---|---|---|
+| Low | 0.8 million pixels | The same light, haze and colours as the others; only mountains cast shadows; no clouds or reflections; fewer plants and stones |
+| Medium | 1.35 million pixels | Adds shadows of people and objects, clouds, reflections, and more plants and stones |
+| High | 2.4 million pixels | Adds shading in corners, sun shafts, blurred backgrounds in cutscenes, finer shadows and more detailed land |
+
+Land, plants and stones change the next time a chapter starts; the rest changes at once. When the graphics chip can't keep up, the 3D scene is drawn smaller for a while. Text and menus stay sharp.
 
 ## Visual & performance check
 `node scripts/visual-check.mjs` (Node 22+, Chrome or Edge) plays into every chapter headlessly, saves a screenshot of each and prints frame time, draw calls and any script errors. Results go to `.cache/visual-check/`, with the previous run's numbers shown for comparison. Limit it with e.g. `node scripts/visual-check.mjs ch02 ch06`.
@@ -30,7 +51,7 @@ To change the uniform, camouflage or gear, edit `scripts/build-soldier.py` and r
 
 ## Assets & Licenses
 - Soldier body and animations: **Quaternius** Universal Base Characters and Universal Animation Library (CC0 1.0).
-- Terrain PBR maps & HDRI: **Poly Haven** (CC0 1.0 Public Domain, no attribution required): `rocky_terrain_02`, `snow_02`, `gravel`, `qwantani_sunset`.
+- Terrain scans: **Poly Haven** (CC0 1.0 Public Domain, no attribution required): `rock_face_03`, `rocky_trail`, `snow_02`. The older files listed above as no longer loaded are also from there (`rocky_terrain_02`, `snow_02`, `gravel`, `qwantani_sunset`).
 - Physics runtime: `cannon-es@0.20.0` (MIT, loaded via jsDelivr ESM importmap).
 
 ## Audit: what is in the pack
@@ -41,7 +62,6 @@ Apart from the soldiers and weapons, which are stylised, these are low-poly plac
 | Truck | accurate body, interior | Indian Army Shaktiman or Ashok Leyland Stallion truck |
 | Artillery | nearly all detail | Bofors FH-77B howitzer |
 | Bunker, sandbags, tent | texture, normal maps, damage | military sandbag bunker, army tent |
-| Rocks, ground | photo textures, normal and AO maps | rock, gravel, snow, soil |
 
 ## Free sources (check the licence of every file)
 - Poly Haven and ambientCG: CC0 textures and models, good for rock and ground.
@@ -55,4 +75,4 @@ Apart from the soldiers and weapons, which are stylised, these are low-poly plac
 4. In the game, load it with `GLTFLoader`. `scene.html` still uses the code-built models until you do this.
 
 ## Not done
-Texture maps for vehicles and structures, and photorealistic characters.
+Photo textures for vehicles and structures (code draws theirs), and photorealistic characters.

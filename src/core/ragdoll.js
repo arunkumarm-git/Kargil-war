@@ -57,6 +57,12 @@ export class Ragdoll {
     }
   }
 
+  /* Adds to the speed of the whole body, in metres per second. */
+  shove(velocity) {
+    for (const p of this.prev) p.addScaledVector(velocity, -STEP);
+    this.still = 0;
+  }
+
   update(dt, heightAt) {
     this.age += dt;
     if (this.still > 0.6) return;
@@ -126,7 +132,9 @@ export class Ragdoll {
     this.wq[0].multiplyQuaternions(_root, rest[0].q);
 
     // Hip joints sit beside the pelvis bone, so its position comes straight from its particle
-    bones[BONE.pelvis].position.copy(this.mesh.worldToLocal(_a.copy(p[PELVIS]))).applyQuaternion(_q.copy(rest[0].q).invert());
+    this.mesh.worldToLocal(_a.copy(p[PELVIS]));
+    this.rig.body.boundingSphere.center.copy(_a); // Drawn wherever he has been thrown, not only near where he stood
+    bones[BONE.pelvis].position.copy(_a).applyQuaternion(_q.copy(rest[0].q).invert());
     const hips = this.frame(new THREE.Quaternion(), _a.subVectors(p[HI_L], p[HI_R]), _b.subVectors(p[NECK], p[PELVIS]));
     const chest = this.frame(new THREE.Quaternion(), _a.subVectors(p[SH_L], p[SH_R]), _b.subVectors(p[NECK], p[PELVIS]));
     const section = (i, k) => this.setBone(i, _q.slerpQuaternions(hips, chest, k).multiply(restWorld.q[i]));

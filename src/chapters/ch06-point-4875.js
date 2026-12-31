@@ -1,12 +1,13 @@
 /* Chapter 6: Point 4875 (July 1999)
    Exhausted final battle featuring:
    - Escalating 3-wave counterattack defence (src/features/wave-defense.js)
-   - Limited single-use supply crates (3 total — NO infinite respawns!)
+   - Limited single-use supply crates (3 total — NO infinite respawns!), flown in by a Mi-17
    - All learned systems together: cold meter (mild), squad orders [V/X/N], medic kit [H],
      optional flanking rope [E+W], and 2 final friendly Bofors artillery shells [Y].
    - Mid-chapter cutscene: Thapa stays behind on the saddle to hold the rear.
    - Final push up Point 4875 & ending cutscene where Thapa hands Arjun his notebook of names. */
 import { THREE } from '../core/three-global.js';
+import { say } from '../core/dom.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, placeOnTerrain } from '../core/model-loader.js';
 import { WaveDefenseFeature } from '../features/wave-defense.js';
@@ -16,6 +17,8 @@ import { RopeClimbFeature } from '../features/rope-climb.js';
 import { SquadOrdersFeature } from '../features/squad-orders.js';
 import { MedicKitFeature } from '../features/medic.js';
 import { BriefingMap } from '../features/briefing-map.js';
+import { AirSupport } from '../features/air-support.js';
+import { flicker } from '../core/flashes.js';
 
 function createPoint4875HeightFn() {
   return (x, z) => {
@@ -135,7 +138,7 @@ export default {
   allowEnemyFire: true,
   endingLine: 'Thapa hands Arjun his notebook of names and tells him to keep it going.',
   historicalNote:
-    'Historical Context: In early July 1999, Indian soldiers fought exhaustingly up Point 4875 (later renamed Batra Top) against heavy counterattacks, sealing victory in the Mushkoh Valley before the final ceasefire. The squad depicted here is fictional.',
+    'Historical Context: In early July 1999, Indian soldiers fought exhaustingly up Point 4875 (later renamed Batra Top) against heavy counterattacks, sealing victory in the Mushkoh Valley before the final ceasefire. Mi-17 helicopters, no longer flying as gunships, kept carrying supplies and troops to the front throughout the war. The squad depicted here is fictional.',
 
   init(ctx) {
     const { world, player, combat, squad, compass, physics, checkpoints, hud, atmosphere, quality, cutscene, featureHud, input, audio, decals } = ctx;
@@ -156,6 +159,9 @@ export default {
     world.add(KargilGraphics.horizonPeaks(320, 155));
     world.add(KargilGraphics.screeRocks(H, quality === 'low' ? 110 : 250, 165, (x, z) => Math.abs(x) < 12 && z > 14 && z < 46));
     world.add(KargilGraphics.crags(H, { inner: BOUNDS, area: 240, n: quality === 'low' ? 14 : 44, mat: KargilGraphics.rockMaterial(18.0, quality !== 'low') }));
+
+    this.air = new AirSupport(world, audio, combat, H);
+    this._mi17 = this.air.add('mi17');
 
     const obstacles = [];
     // Fortified Saddle horseshoe sandbag walls
@@ -260,7 +266,6 @@ export default {
     this.artyCooldown = 0;
     this.artyPill = document.createElement('div');
     this.artyPill.id = 'arty-call-hud';
-    this.artyPill.textContent = 'BOFORS [Y]: 2';
     featureHud.appendChild(this.artyPill);
 
     this.ropes = new RopeClimbFeature(world, player, input, hud, audio);
@@ -363,8 +368,22 @@ export default {
 
     // === ACT I: EXHAUSTED BRIEFING ===
     const sy = H(0, 35);
+    const hover = new THREE.Vector3(4, sy + 1.4, 61);
+    const valley = new THREE.Vector3(-34, sy + 20, 142);
     cutscene.play(
       [
+        {
+          duration: 6.0,
+          fov: 52,
+          fromPos: new THREE.Vector3(-5.5, sy + 2.0, 40.5),
+          toPos: new THREE.Vector3(-4.6, sy + 2.4, 39.8),
+          fromLook: new THREE.Vector3(3, sy + 3.6, 60),
+          toLook: new THREE.Vector3(-14, sy + 9, 100),
+          speaker: 'Mi-17 Pilot (Radio)',
+          text: '[STATIC] Three crates on the saddle, Point 4875. That is all this thin air will let me lift. Make them last!',
+          onStart: () => audio.play('radioCall'),
+          onUpdate: (_t, lt) => this._mi17.fly(hover, valley, Math.max(0, lt - 1.3), 6.4, 'leave'),
+        },
         {
           duration: 5.0,
           fov: 48,
@@ -541,9 +560,6 @@ export default {
     player.mesh.rotation.y = -Math.PI * 0.18;
     void ty;
 
-    const startBg = atmosphere.scene.background ? atmosphere.scene.background.clone() : new THREE.Color(0x3b4052);
-    const dawnBg = new THREE.Color(0xd2a988);
-
     cutscene.play(
       [
         {
@@ -555,10 +571,7 @@ export default {
           toLook: new THREE.Vector3(0, fy + 2.2, -34),
           speaker: 'Lt. Sameer Rao',
           text: 'Point 4875 is ours! Watch our backs on the descent!',
-          onUpdate: (_t, lt) => {
-            const u = Math.min(1, lt / 3.8);
-            if (atmosphere.scene.background?.isColor) atmosphere.scene.background.copy(startBg).lerp(dawnBg, u);
-          },
+          onUpdate: (_t, lt) => atmosphere.blendTo('dawn', THREE.MathUtils.smoothstep(lt, 0, 3.9)),
         },
         {
           duration: 6.2,
@@ -583,9 +596,10 @@ export default {
   update(dt, ctx) {
     const { player, hud, combat, cutscene, input, compass } = ctx;
     this.time += dt;
+    this.air.update(dt);
     if (this._flag?.visible && this._flag.userData.wave) this._flag.userData.wave(this.time);
     for (const br of this._braziers) {
-      const f = 0.86 + Math.sin(this.time * 12 + br.x) * 0.12;
+      const f = flicker(this.time, br.x);
       br.light.intensity = 9.0 * f;
       br.glow.scale.setScalar(1.6 + f * 0.3);
     }
@@ -607,12 +621,11 @@ export default {
     // Friendly Bofors Artillery [Y]
     this.artyCooldown = Math.max(0, this.artyCooldown - dt);
     if (this.artyPill) {
-      this.artyPill.textContent =
-        this.artyCallsLeft <= 0
-          ? 'BOFORS [Y]: EMPTY'
-          : this.artyCooldown > 0
-          ? `BOFORS: ${Math.ceil(this.artyCooldown)}s`
-          : `BOFORS [Y]: ${this.artyCallsLeft}`;
+      say(this.artyPill, this.artyCallsLeft <= 0
+        ? 'Bofors: no calls left'
+        : this.artyCooldown > 0
+        ? `Bofors ready in ${Math.ceil(this.artyCooldown)} s`
+        : `Bofors [Y] ${this.artyCallsLeft}`);
     }
     if (input.consumeJustPressed('KeyY')) {
       this._callFriendlyArtillery(ctx);
@@ -687,6 +700,7 @@ export default {
   dispose() {
     for (const tid of this._timers) clearTimeout(tid);
     this._timers = [];
+    if (this.air) { this.air.dispose(); this.air = null; }
     if (this.waveDefense) { this.waveDefense.dispose(); this.waveDefense = null; }
     if (this.cold) { this.cold.dispose(); this.cold = null; }
     if (this.artillery) { this.artillery.dispose(); this.artillery = null; }

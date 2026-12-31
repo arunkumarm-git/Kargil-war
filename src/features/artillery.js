@@ -1,9 +1,16 @@
 /* Reusable Whistling Artillery Warning & Overhead Cover Feature (Ch 2 Road to Dras & Ch 5 Tiger Hill).
    - Spawns single shells or rolling 3-round barrage brackets along a road/ridge.
-   - Displays shrinking red/amber impact reticles + descending glowing shell streak.
+   - Marks where each will land: a red ring, and an amber one that closes in on the spot as it falls.
    - Checks overhead shelters (concrete culverts / rock overhangs) & prone blast cover.
    - Stamping persistent blast craters, shockwave shake, and subtle CONVOY / COVER HUD widget. */
 import { THREE } from '../core/three-global.js';
+import { KargilGraphics } from '../kargil-graphics.js';
+
+const SHELL = [9, 6.4, 3.8]; // Light given off by a shell on its way down
+const PATH = new THREE.Vector3(9, 46, 6); // Where it comes from: metres off its target when it can first be seen
+const SEEN = 0.13; // Share of the warning during which it can
+const _head = new THREE.Vector3();
+const _tail = new THREE.Vector3();
 
 export class ArtillerySystem {
   constructor(mountEl, worldGroup, player, audio, decals = null) {
@@ -93,49 +100,18 @@ export class ArtillerySystem {
   }
 
   spawnShell({ x, z, fuse = 2.8, delay = 0, radius = 7.2, damage = 42, playWhistle = true }) {
-    const y = this.heightAt(x, z);
-    const outer = new THREE.Mesh(
-      new THREE.RingGeometry(radius - 0.35, radius, 32),
-      new THREE.MeshBasicMaterial({
-        color: 0xff4b33,
-        transparent: true,
-        opacity: 0,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    outer.rotation.x = -Math.PI / 2;
-    outer.position.set(x, y + 0.16, z);
-
-    const inner = new THREE.Mesh(
-      new THREE.RingGeometry(0.2, 0.55, 24),
-      new THREE.MeshBasicMaterial({
-        color: 0xffc04d,
-        transparent: true,
-        opacity: 0,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    inner.rotation.x = -Math.PI / 2;
-    inner.position.set(x, y + 0.18, z);
-
-    const streak = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.05, 11, 6),
-      new THREE.MeshBasicMaterial({
-        color: 0xffaa55,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    streak.position.set(x, y + 48, z);
-
-    this.worldGroup.add(outer, inner, streak);
+    const ring = (r, color, lift) => {
+      const mesh = new THREE.Mesh(
+        KargilGraphics.markerGeometry(r).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(), color, transparent: true, opacity: 0, depthWrite: false })
+      );
+      KargilGraphics.drapeMarker(mesh, x, z, this.heightAt, lift);
+      this.worldGroup.add(mesh);
+      return mesh;
+    };
     this.shells.push({
       x,
-      y,
+      y: this.heightAt(x, z),
       z,
       delay,
       age: 0,
@@ -143,10 +119,17 @@ export class ArtillerySystem {
       radius,
       damage,
       whistled: !playWhistle,
-      outer,
-      inner,
-      streak,
+      outer: ring(radius, 0xff4b33, 0.1),
+      inner: ring(radius * 0.9, 0xffc04d, 0.13),
     });
+  }
+
+  _removeRings(s) {
+    for (const mesh of [s.outer, s.inner]) {
+      this.worldGroup.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
   }
 
   spawnBracket({ centerX, centerZ, count = 3, spacing = 13, dirX = 0, dirZ = -1, stagger = 1.05, fuse = 2.6, radius = 7.2, damage = 40 }) {
@@ -165,14 +148,7 @@ export class ArtillerySystem {
   }
 
   _detonate(s) {
-    this.worldGroup.remove(s.outer, s.inner, s.streak);
-    s.outer.geometry.dispose();
-    s.outer.material.dispose();
-    s.inner.geometry.dispose();
-    s.inner.material.dispose();
-    s.streak.geometry.dispose();
-    s.streak.material.dispose();
-
+    this._removeRings(s);
     const pos = new THREE.Vector3(s.x, s.y, s.z);
     if (this.decals) this.decals.stampCrater(s.x, s.z, 1.35 + Math.random() * 0.5);
 
@@ -198,15 +174,7 @@ export class ArtillerySystem {
   }
 
   clearShells() {
-    for (const s of this.shells) {
-      this.worldGroup.remove(s.outer, s.inner, s.streak);
-      s.outer.geometry.dispose();
-      s.outer.material.dispose();
-      s.inner.geometry.dispose();
-      s.inner.material.dispose();
-      s.streak.geometry.dispose();
-      s.streak.material.dispose();
-    }
+    for (const s of this.shells) this._removeRings(s);
     this.shells = [];
   }
 
@@ -226,15 +194,15 @@ export class ArtillerySystem {
       }
       s.age += dt;
       const u = Math.min(1, s.age / Math.max(0.05, s.fuse));
-      s.outer.material.opacity = 0.28 + Math.sin(this._t * 14) * 0.14 + u * 0.38;
+      s.outer.material.opacity = 0.4 + u * 0.45;
       s.inner.material.opacity = 0.3 + u * 0.65;
-      const scale = Math.max(0.3, s.radius * 1.6 * (1 - u));
-      s.inner.scale.set(scale, scale, 1);
+      s.inner.scale.setScalar(Math.max(0.05, 1 - u));
 
-      if (u > 0.72) {
-        const drop = (u - 0.72) / 0.28;
-        s.streak.material.opacity = 0.92;
-        s.streak.position.y = s.y + 42 * (1 - drop);
+      if (u > 1 - SEEN) {
+        const left = (1 - u) / SEEN;
+        _head.set(s.x, s.y, s.z).addScaledVector(PATH, left);
+        _tail.copy(_head).addScaledVector(PATH, 0.16);
+        this.player.particles.streak(_tail, _head, 0.045, SHELL, 1);
       }
       if (s.age >= s.fuse) {
         this.shells.splice(i, 1);

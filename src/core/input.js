@@ -1,12 +1,17 @@
-/* Bulletproof 360° keyboard + mouse input manager:
-   - Skips only the first 2 Chromium Pointer Lock transition frames (where warp spikes occur)
-     instead of dropping fast flicks!
-   - Allows smooth fast turns (up to ±140 per event / ±220 per frame).
-   - Gentle controlled edge-look fallback ONLY in the outer 18px strip if unlocked,
-     so you are never stuck against your monitor edge! */
+/* Keyboard and mouse.
+   - The mouse is read raw where the browser allows it: no pointer acceleration, and nothing is cut off a fast turn.
+   - Otherwise the first 2 events after the pointer is locked are skipped, and single jumps are cut to ±140
+     (±220 a frame), because Chromium can report false ones.
+   - While the pointer is not locked, the outer 18px of the window turn the view, so the edge never stops him. */
+const RAW_EVENT = 1500; // More than a hand can do between two frames
+const RETRY = 1300; // Milliseconds before the browser allows a new lock after the player pressed Esc
+
 export class InputSystem {
   constructor(domElement) {
     this.dom = domElement;
+    this.wantRaw = true;
+    this.raw = false; // The current lock delivers raw movement
+    this.onLockLost = null; // The player or the browser released the pointer, not the game
     this.keys = new Set();
     this.justPressed = new Set();
     this.mouseDown = new Set();
@@ -22,6 +27,10 @@ export class InputSystem {
     this.edgeTurnX = 0;
     this.lockDenied = false;
     this._ignoreLockEvents = 0;
+    this._releasing = false;
+    this._asking = false;
+    this._wanted = false;
+    this._lostAt = -Infinity;
     this.onAnyGesture = null;
 
     this._bindEvents();
@@ -31,6 +40,7 @@ export class InputSystem {
     this._onKeyDown = (e) => {
       if (this.onAnyGesture) this.onAnyGesture();
       const code = e.code;
+      if (code === 'Escape' && performance.now() - this._lostAt < 200) return; // The press that released the pointer
       if (
         ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(code) &&
         this.enabled
@@ -46,7 +56,9 @@ export class InputSystem {
     };
 
     this._onPointerLockChange = () => {
+      const lost = this.pointerLocked && document.pointerLockElement !== this.dom && !this._releasing;
       this.pointerLocked = document.pointerLockElement === this.dom;
+      this._releasing = false;
       this.hasPointerPos = false;
       this.edgeTurnX = 0;
       this.lookDX = 0;
@@ -56,10 +68,10 @@ export class InputSystem {
       if (!this.pointerLocked) {
         this.mouseDown.delete(0);
       }
-    };
-
-    this._onPointerLockError = () => {
-      this.lockDenied = true;
+      if (lost) {
+        this._lostAt = performance.now();
+        this.onLockLost?.();
+      }
     };
 
     this._onMouseDown = (e) => {
@@ -94,6 +106,11 @@ export class InputSystem {
       if (this.pointerLocked) {
         const mx = e.movementX || 0;
         const my = e.movementY || 0;
+        if (this.raw) {
+          this.lookDX += Math.max(-RAW_EVENT, Math.min(RAW_EVENT, mx));
+          this.lookDY += Math.max(-RAW_EVENT, Math.min(RAW_EVENT, my));
+          return;
+        }
         // Clamp only extreme >400px driver glitches; keep real fast flicks silky smooth!
         if (Math.abs(mx) > 400 || Math.abs(my) > 400) return;
         this.lookDX += Math.max(-140, Math.min(140, mx));
@@ -130,7 +147,7 @@ export class InputSystem {
 
     this._onWheel = (e) => {
       if (!this.enabled) return;
-      this.wheelDelta += Math.sign(e.deltaY);
+      this.wheelDelta += Math.max(-1, Math.min(1, e.deltaY / 100)); // 1 for each notch; touchpads send many small steps
     };
 
     this._onContextMenu = (e) => {
@@ -144,7 +161,6 @@ export class InputSystem {
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
     document.addEventListener('pointerlockchange', this._onPointerLockChange);
-    document.addEventListener('pointerlockerror', this._onPointerLockError);
     this.dom.addEventListener('mousedown', this._onMouseDown);
     window.addEventListener('mouseup', this._onMouseUp);
     window.addEventListener('mousemove', this._onMouseMove);
@@ -154,29 +170,37 @@ export class InputSystem {
     window.addEventListener('blur', this._onBlur);
   }
 
-  requestPointerLock() {
-    if (document.pointerLockElement !== this.dom && this.dom.requestPointerLock) {
+  /* Takes the pointer for looking around, raw if possible. The browser may refuse for a moment after Esc,
+     so it asks once more. A click on the picture always asks again. */
+  async requestPointerLock(again = true) {
+    this._wanted = true;
+    if (document.pointerLockElement === this.dom || !this.dom.requestPointerLock || this._asking) return;
+    this._asking = true;
+    let locked = false;
+    for (const raw of this.wantRaw ? [true, false] : [false]) {
       try {
-        const result = this.dom.requestPointerLock();
-        if (result && typeof result.catch === 'function') {
-          result.catch(() => {
-            this.lockDenied = true;
-          });
-        }
-      } catch {
-        this.lockDenied = true;
+        const asked = this.dom.requestPointerLock(raw ? { unadjustedMovement: true } : undefined);
+        await asked;
+        this.raw = raw && !!asked; // Older browsers return nothing, and ignore the wish
+        locked = true;
+        break;
+      } catch (err) {
+        if (raw && err?.name === 'NotSupportedError') continue; // This system cannot read the mouse raw
+        break;
       }
+    }
+    this._asking = false;
+    this.lockDenied = !locked;
+    if (!locked && again) {
+      setTimeout(() => { if (this._wanted && this.enabled && !this.pointerLocked) this.requestPointerLock(false); }, RETRY);
     }
   }
 
   exitPointerLock() {
-    if (document.pointerLockElement === this.dom && document.exitPointerLock) {
-      try {
-        document.exitPointerLock();
-      } catch {
-        /* ignore */
-      }
-    }
+    this._wanted = false;
+    if (document.pointerLockElement !== this.dom) return;
+    this._releasing = true;
+    document.exitPointerLock();
   }
 
   setEnabled(flag) {
@@ -235,9 +259,10 @@ export class InputSystem {
 
   consumeLook() {
     const edge = this.pointerLocked ? 0 : this.edgeTurnX * 7.5;
+    const most = this.pointerLocked && this.raw ? RAW_EVENT * 2 : 220;
     const out = {
-      dx: Math.max(-220, Math.min(220, this.lookDX + edge)),
-      dy: Math.max(-220, Math.min(220, this.lookDY)),
+      dx: Math.max(-most, Math.min(most, this.lookDX + edge)),
+      dy: Math.max(-most, Math.min(most, this.lookDY)),
       wheel: this.wheelDelta,
     };
     this.lookDX = 0;
@@ -270,7 +295,6 @@ export class InputSystem {
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
     document.removeEventListener('pointerlockchange', this._onPointerLockChange);
-    document.removeEventListener('pointerlockerror', this._onPointerLockError);
     this.dom.removeEventListener('mousedown', this._onMouseDown);
     window.removeEventListener('mouseup', this._onMouseUp);
     window.removeEventListener('mousemove', this._onMouseMove);

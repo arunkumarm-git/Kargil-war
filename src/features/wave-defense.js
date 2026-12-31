@@ -72,7 +72,11 @@ export class WaveDefenseFeature {
     onWaveClear = null,
     onAllWavesClear = null,
     onCrateUsed = null,
+    heldLabel = 'SADDLE HELD',
+    perimeterHint = 'Hold the sandbag line on the saddle!',
   }) {
+    this.heldLabel = heldLabel;
+    this.perimeterHint = perimeterHint;
     this.waves = waves;
     this.crates = crates.map((c, idx) => ({ ...c, id: c.id || `crate-${idx}`, used: false }));
     this.heightAt = heightAt;
@@ -156,7 +160,7 @@ export class WaveDefenseFeature {
     if (this.waveIndex >= this.waves.length) {
       this.waveActive = false;
       this.allDone = true;
-      this.lblEl.textContent = 'SADDLE HELD';
+      this.lblEl.textContent = this.heldLabel;
       this.stateEl.textContent = 'PUSH';
       this.fillEl.style.width = '100%';
       this.remEl.textContent = 'HOSTILES: 0';
@@ -305,7 +309,7 @@ export class WaveDefenseFeature {
       const dist = Math.hypot(this.player.position.x - this.perimeter.x, this.player.position.z - this.perimeter.z);
       if (dist > this.perimeter.radius && this._warnCooldown <= 0) {
         this._warnCooldown = 4.5;
-        this.hud.showToast('Hold the sandbag line on the saddle!', 2.2);
+        this.hud.showToast(this.perimeterHint, 2.2);
       }
     }
 
@@ -327,7 +331,7 @@ export class WaveDefenseFeature {
         const clearedIdx = this.waveIndex;
         if (clearedIdx >= this.waves.length - 1) {
           this.allDone = true;
-          this.lblEl.textContent = 'SADDLE HELD';
+          this.lblEl.textContent = this.heldLabel;
           this.stateEl.textContent = 'CLEAR';
           this.fillEl.style.width = '100%';
           this.remEl.textContent = 'HOSTILES: 0';
@@ -375,7 +379,7 @@ export class WaveDefenseFeature {
     if (this.allDone) {
       this.breatherTimer = 0;
       this.waveIndex = this.waves.length;
-      this.lblEl.textContent = 'SADDLE HELD';
+      this.lblEl.textContent = this.heldLabel;
       this.stateEl.textContent = 'PUSH';
       this.fillEl.style.width = '100%';
     } else {

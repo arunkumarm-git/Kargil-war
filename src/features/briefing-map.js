@@ -167,7 +167,7 @@ export class BriefingMap {
     this.onClose = onClose;
     this._cooldown = 0.25;
     this.el.classList.remove('hidden');
-    if (document.pointerLockElement) document.exitPointerLock?.();
+    this.input.exitPointerLock();
     if (this.audio) this.audio.play('uiClick');
   }
 

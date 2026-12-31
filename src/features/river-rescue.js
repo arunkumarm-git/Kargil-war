@@ -211,8 +211,8 @@ export class RiverRescue {
       const x = p.x + flow.x * SHELL_WARNING + (Math.random() - 0.3) * 7;
       const z = THREE.MathUtils.clamp(p.z + (Math.random() - 0.5) * 6, water.centerZ(x) - water.half + 1, water.centerZ(x) + water.half - 1);
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.9, 3.4, 28).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({ color: 0xff4633, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false })
+        KargilGraphics.markerGeometry(3.4).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(), color: 0xff4633, transparent: true, opacity: 0.4, depthWrite: false })
       );
       ring.position.set(x, water.level + 0.06, z);
       ring.renderOrder = 3; // Over the water
@@ -224,7 +224,7 @@ export class RiverRescue {
     for (let i = this._shells.length - 1; i >= 0; i--) {
       const s = this._shells[i];
       s.age += dt;
-      s.ring.material.opacity = 0.25 + (s.age / SHELL_WARNING) * 0.45;
+      s.ring.material.opacity = 0.4 + (s.age / SHELL_WARNING) * 0.55;
       if (s.age < SHELL_WARNING) continue;
       const at = s.ring.position;
       this._shells.splice(i, 1);

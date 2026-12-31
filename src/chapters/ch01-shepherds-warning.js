@@ -10,7 +10,7 @@
    Act IV  — High Recon Spur: Long-range Binoculars [B] across 58m gorge to locate 4 hidden positions
    Act V   — Plunging Fire Ambush, the Sheepfold interactive movie (ch01-sheepfold.js), Shells
              bring down the Jubbar bridge, Thapa is swept away and pulled out of the river
-             (features/river-rescue.js), Friendly Covering Fire & Ending */
+             (features/river-rescue.js), Friendly Covering Fire & Ending with a Cheetah over the ridge */
 import { THREE } from '../core/three-global.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { KargilGraphics } from '../kargil-graphics.js';
@@ -24,6 +24,9 @@ import { AltitudeStamina } from '../features/altitude.js';
 import { CarryFeature } from '../features/carry.js';
 import { BriefingMap } from '../features/briefing-map.js';
 import { RiverRescue } from '../features/river-rescue.js';
+import { AirSupport } from '../features/air-support.js';
+import { flicker } from '../core/flashes.js';
+import { linear } from '../core/particles.js';
 import { buildSheepfold, foldMask, playSheepfoldScene } from './ch01-sheepfold.js';
 
 function trailCenterX(z) {
@@ -427,7 +430,7 @@ export default {
   allowEnemyFire: false,
   endingLine: 'Havildar Thapa: "Those bunkers were not built in a day."',
   historicalNote:
-    'Historical Context: Inspired by the 3 May 1999 sighting in the Batalik/Garkhon sector by local shepherd Tashi Namgyal — who alerted an Indian Army outpost after spotting armed men building stone positions with no tracks from the Indian side — and the early May reconnaissance patrols that uncovered the fortified intrusion ahead of Operation Vijay. The squad shown here (Arjun, Thapa, Rao, Imran) is fictional.',
+    'Historical Context: Inspired by the 3 May 1999 sighting in the Batalik/Garkhon sector by local shepherd Tashi Namgyal — who alerted an Indian Army outpost after spotting armed men building stone positions with no tracks from the Indian side — and the early May reconnaissance patrols that uncovered the fortified intrusion ahead of Operation Vijay. Light HAL Cheetah helicopters, able to work in the thin mountain air, flew reconnaissance, rescue and casualty evacuation sorties throughout the war. The squad shown here (Arjun, Thapa, Rao, Imran) is fictional.',
 
   surfaceAt(x, z) {
     const b = this._bridge;
@@ -457,6 +460,8 @@ export default {
     const H = makeWalkableHeight(rawH, bridgeSpec);
     this._bridge = bridgeSpec;
     this._H = H;
+    this.air = new AirSupport(world, audio, ctx.combat, rawH);
+    this._cheetah = this.air.add('cheetah');
 
     atmosphere.apply('dawn', {
       heightAt: rawH,
@@ -1041,19 +1046,8 @@ export default {
     // Track cinematic slow-mo bullet streak flying down from the distant heights!
     const shotFrom = new THREE.Vector3(0, this._H(0, -88) + 3.0, -88);
     const shotTo = new THREE.Vector3(bx + 0.1, by + 1.25, bz);
-    const movieBullet = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.055, 0.018, 9.5, 6).rotateX(Math.PI / 2),
-      new THREE.MeshBasicMaterial({
-        color: 0xff4632,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    world.add(movieBullet);
+    const tracer = { head: new THREE.Vector3(), tail: new THREE.Vector3() };
     let impactTriggered = false;
-    let flashSprite = null;
 
     // Arjun is still on the enemy side of the bridge when it goes
     const north = new THREE.Vector3(bx + 1.0, this._H(bx + 1.0, 181.5), 181.5);
@@ -1087,13 +1081,11 @@ export default {
           },
           onUpdate: (_total, localT) => {
             // Animate slow-motion red tracer beam descending visibly from ridge into Thapa!
-            if (localT > 0.95 && localT < 1.9) {
+            if (localT > 0.95 && localT < 1.85) {
               const u = (localT - 0.95) / 0.9;
-              movieBullet.material.opacity = 0.96;
-              movieBullet.position.lerpVectors(shotFrom, shotTo, u);
-              movieBullet.lookAt(shotTo);
-            } else {
-              movieBullet.material.opacity = 0;
+              tracer.head.lerpVectors(shotFrom, shotTo, u);
+              tracer.tail.lerpVectors(shotFrom, shotTo, Math.max(0, u - 0.035));
+              ballistics.particles.streak(tracer.tail, tracer.head, 0.03, linear(0xff4632), 9);
             }
             if (!impactTriggered && localT > 1.85) {
               impactTriggered = true;
@@ -1102,23 +1094,6 @@ export default {
               ballistics.spawnImpact(shotTo, 'flesh');
               this._thapa.userData.triggerFlinch(1.4);
               this._thapa.userData.setPose('wounded', 0, 0.25);
-
-              // Dramatic impact spark burst
-              flashSprite = new THREE.Sprite(
-                new THREE.SpriteMaterial({
-                  color: 0xff6b44,
-                  transparent: true,
-                  opacity: 0.9,
-                  blending: THREE.AdditiveBlending,
-                  depthWrite: false,
-                })
-              );
-              flashSprite.position.copy(shotTo);
-              flashSprite.scale.setScalar(1.3);
-              world.add(flashSprite);
-            }
-            if (flashSprite) {
-              flashSprite.material.opacity = Math.max(0, flashSprite.material.opacity - 0.06);
             }
             if (impactTriggered) {
               this._thapa.userData.setPose('wounded', localT, 0.04);
@@ -1231,13 +1206,6 @@ export default {
       ],
       {
         onComplete: () => {
-          world.remove(movieBullet);
-          movieBullet.geometry.dispose();
-          movieBullet.material.dispose();
-          if (flashSprite) {
-            world.remove(flashSprite);
-            flashSprite.material.dispose();
-          }
           arjun.userData.airborne = false;
           this._beginRiverRescue(ctx);
           checkpoints.captureSnapshot('cp-river', player, combat, this.getCheckpointData());
@@ -1404,6 +1372,8 @@ export default {
     this._thapa.position.set(1.6, this._H(1.6, 227.5), 227.5);
     this._thapa.rotation.set(0, Math.PI, 0);
     this._thapa.userData.setPose('wounded', 0, 0.1);
+    const reconFrom = new THREE.Vector3(12, ey + 12, 252);
+    const reconTo = new THREE.Vector3(-4, ey + 34, 152);
 
     cutscene.play(
       [
@@ -1457,6 +1427,22 @@ export default {
             this._thapa.userData.setPose('wounded', localT, 0.03);
           },
         },
+        {
+          // A Cheetah comes in over the outpost and heads for the ridge
+          duration: 7.0,
+          fov: 52,
+          fromPos: new THREE.Vector3(4.2, ey + 1.9, 235.0),
+          toPos: new THREE.Vector3(3.4, ey + 2.2, 233.6),
+          fromLook: new THREE.Vector3(5, ey + 13, 218),
+          toLook: new THREE.Vector3(-3, ey + 30, 158),
+          speaker: 'Cheetah Pilot (Radio)',
+          text: '[STATIC] Cheetah over the Jubbar ridge. I count bunkers on every crest, mile after mile. This is no raiding party. This is a whole front.',
+          onStart: () => ctx.audio.play('radioCall'),
+          onUpdate: (_t, localT) => {
+            this._cheetah.fly(reconFrom, reconTo, localT, 7);
+            this._thapa.userData.setPose('wounded', localT, 0.03);
+          },
+        },
       ],
       {
         onComplete: () => {
@@ -1471,6 +1457,7 @@ export default {
     this._lastCtx = ctx;
     const { player, hud, physics, combat, cutscene, input, audio } = ctx;
     this.time += dt;
+    this.air.update(dt);
 
     if (this._shepherd) {
       if (this.phase === 'prep' || (this.phase === 'climb' && player.position.z > 211)) {
@@ -1531,7 +1518,7 @@ export default {
     }
 
     if (this._fireLight) {
-      const f = 0.85 + Math.sin(this.time * 13) * 0.12 + Math.cos(this.time * 21) * 0.08;
+      const f = flicker(this.time);
       this._fireLight.intensity = 5.5 * f;
       if (this._ember) this._ember.scale.setScalar(1.15 + f * 0.3);
     }
@@ -1891,6 +1878,10 @@ export default {
     if (this.briefingMap) {
       this.briefingMap.dispose();
       this.briefingMap = null;
+    }
+    if (this.air) {
+      this.air.dispose();
+      this.air = null;
     }
     if (this._breath) {
       this._breath.dispose();

@@ -1,6 +1,6 @@
-/* cannon-es rigid-body physics synced to exact terrain heightAt(x,z).
-   Handles ragdolls, destructible crates, frag grenades, dropped helmets/rifles,
-   debris, and brass casings with per-quality-tier pooling caps. */
+/* Rigid bodies (cannon-es) on the terrain: crates that shatter, grenades, dropped weapons, debris and spent
+   cases. They move in fixed steps; what is drawn is blended between the last two, so motion stays even at
+   any frame rate. Fallen soldiers have their own simulation in ragdoll.js. */
 import * as CANNON from 'cannon-es';
 import { THREE } from './three-global.js';
 import { disposeObject } from './model-loader.js';
@@ -12,6 +12,11 @@ const TIER_LIMITS = {
   low: { ragdolls: 2, debris: 12, casings: 8 },
   medium: { ragdolls: 8, debris: 32, casings: 22 },
   high: { ragdolls: 14, debris: 64, casings: 42 },
+};
+const STEP = 1 / 60;
+const shared = (thing) => {
+  thing.userData.shared = true;
+  return thing;
 };
 
 export class PhysicsSystem {
@@ -28,18 +33,19 @@ export class PhysicsSystem {
     this.world.allowSleep = true;
     this.world.broadphase = new CANNON.SAPBroadphase(this.world);
     this.world.solver.iterations = 6;
+    this.particles = null; // Set by the chapter manager
 
-    // Shared pooled geometries/materials (zero mid-combat shader/geometry churn!)
-    this._plankGeo = new THREE.BoxGeometry(1, 1, 1);
+    // Shared shapes and materials, so nothing is built in the middle of a fight
+    this._plankGeo = shared(new THREE.BoxGeometry(1, 1, 1));
     this._plankMats = [
       new THREE.MeshStandardMaterial({ color: 0x6f5333, roughness: 0.92 }),
       new THREE.MeshStandardMaterial({ color: 0x563f24, roughness: 0.92 }),
     ];
     this._plankMats.forEach((m) => (m.userData.shared = true));
-    this._helmetGeo = new THREE.SphereGeometry(0.175, 10, 8);
+    this._helmetGeo = shared(new THREE.SphereGeometry(0.175, 14, 10));
     this._helmetGeo.scale(1, 0.7, 1);
     this._helmetMatCache = new Map();
-    this._pebbleGeo = new THREE.IcosahedronGeometry(1, 0);
+    this._pebbleGeo = shared(new THREE.IcosahedronGeometry(1, 0));
     this._pebbleMat = new THREE.MeshStandardMaterial({ color: 0x7b7166, roughness: 0.95 });
     this._pebbleMat.userData.shared = true;
     this._ragMats = {
@@ -49,9 +55,24 @@ export class PhysicsSystem {
     };
     Object.values(this._ragMats).forEach((m) => (m.userData.shared = true));
 
-    // 1-draw-call InstancedMesh brass shell casing pool
+    const olive = shared(new THREE.MeshStandardMaterial({ color: 0x3d4630, roughness: 0.6, metalness: 0.35 }));
+    const steel = shared(new THREE.MeshStandardMaterial({ color: 0x8b8f90, roughness: 0.4, metalness: 0.8 }));
+    this._grenadeParts = {
+      frag: [
+        [shared(new THREE.SphereGeometry(0.036, 12, 10).scale(1, 1.25, 1)), olive],
+        [shared(new THREE.CylinderGeometry(0.012, 0.014, 0.03, 8).translate(0, 0.055, 0)), steel],
+        [shared(new THREE.BoxGeometry(0.012, 0.075, 0.006).translate(0.026, 0.03, 0)), steel],
+      ],
+      smoke: [
+        [shared(new THREE.CylinderGeometry(0.031, 0.031, 0.13, 12)), shared(new THREE.MeshStandardMaterial({ color: 0x8c948f, roughness: 0.55, metalness: 0.45 }))],
+        [shared(new THREE.CylinderGeometry(0.012, 0.014, 0.03, 8).translate(0, 0.08, 0)), steel],
+        [shared(new THREE.BoxGeometry(0.012, 0.085, 0.006).translate(0.024, 0.045, 0)), steel],
+      ],
+    };
+
+    // Spent cases, all in one draw call
     this._maxCasings = TIER_LIMITS.high.casings;
-    this._casingGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.045, 5);
+    this._casingGeo = new THREE.CylinderGeometry(0.006, 0.0065, 0.042, 7);
     this._casingMat = new THREE.MeshStandardMaterial({ color: 0xd9b355, metalness: 0.85, roughness: 0.28 });
     this._casingMat.userData.shared = true;
     this._casingMesh = new THREE.InstancedMesh(this._casingGeo, this._casingMat, this._maxCasings);
@@ -63,8 +84,8 @@ export class PhysicsSystem {
     this.dynamicItems = []; // { body, mesh, radius, restitution, age, maxAge, bounceSfx }
     this.ragdolls = []; // { bodies, meshes, constraints, age, maxAge }
     this.crates = []; // { id, mesh, x, y, z, ry, hp, alive, maxHp }
-    this.grenades = []; // { body, mesh, ring, led, fuse, owner, age, lastBounce, kind:'frag'|'smoke' }
-    this.smokeClouds = []; // { pos:Vector3, radius, age, maxAge, sprites:[] }
+    this.grenades = []; // { body, mesh, ring, fuse, owner, age, lastBounce, kind:'frag'|'smoke' }
+    this.smokeClouds = []; // { pos:Vector3, radius, age, maxAge }
     this.pickups = []; // { body, mesh, ring, ammo, grenade, smoke, age, maxAge }
     this.casings = []; // lightweight non-cannon visual shells
     this.staticBodies = [];
@@ -72,6 +93,7 @@ export class PhysicsSystem {
     this._accum = 0;
     this._onExplosion = null;
     this._scratchNormal = new THREE.Vector3();
+    this._scratchQuat = new THREE.Quaternion();
   }
 
   setQuality(tier) {
@@ -217,6 +239,17 @@ export class PhysicsSystem {
     this.dynamicItems.push({ body, mesh, radius, restitution, age: 0, maxAge });
   }
 
+  /* A weapon let go of, falling from where it was held. */
+  dropWeapon(id, pos, quaternion) {
+    const gun = createWeapon(id === 'rl1' ? 'launcher' : id);
+    gun.quaternion.copy(quaternion);
+    this._spawnDebrisBody(gun, pos.x, pos.y, pos.z, { x: (Math.random() - 0.5) * 1.5, y: 1.2, z: (Math.random() - 0.5) * 1.5 }, 0.06, 0.2, 60);
+    const { body } = this.dynamicItems[this.dynamicItems.length - 1];
+    body.quaternion.set(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
+    body.previousQuaternion.copy(body.quaternion); // Drawn between the last step and this one
+    body.angularVelocity.scale(0.25, body.angularVelocity);
+  }
+
   spawnHelmetPop(pos, impulseDir, colorHex = 0x867e67) {
     if (!this._helmetMatCache.has(colorHex)) {
       const hm = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.65, metalness: 0.2 });
@@ -354,42 +387,26 @@ export class PhysicsSystem {
     }
   }
 
-  /* Frag or Smoke grenade with bouncing physics & warning ring */
+  /* Enemy ones have a faint red ring; the arrow that points to them is in hud.js. */
   spawnGrenade({ origin, velocity, fuse = 2.6, owner = 'player', kind = 'frag' }) {
     const mesh = new THREE.Group();
-    const isSmoke = kind === 'smoke';
-    const bodyMesh = new THREE.Mesh(
-      isSmoke ? new THREE.CylinderGeometry(0.08, 0.08, 0.24, 8) : new THREE.IcosahedronGeometry(0.11, 1),
-      new THREE.MeshStandardMaterial({
-        color: isSmoke ? 0xcfd6dc : 0x3a4a33,
-        roughness: 0.55,
-        metalness: 0.55,
-      })
-    );
-    bodyMesh.castShadow = true;
-    mesh.add(bodyMesh);
-
-    const led = new THREE.Mesh(
-      new THREE.SphereGeometry(0.045, 6, 6),
-      new THREE.MeshBasicMaterial({ color: isSmoke ? 0x6be0ff : 0xff3b2f })
-    );
-    led.position.y = 0.14;
-    mesh.add(led);
+    for (const [geo, mat] of this._grenadeParts[kind] || this._grenadeParts.frag) {
+      const part = new THREE.Mesh(geo, mat);
+      part.castShadow = true;
+      mesh.add(part);
+    }
+    mesh.scale.setScalar(1.5); // A little larger than life, so it can be seen in the snow
     mesh.position.copy(origin);
     this.worldGroup.add(mesh);
 
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.35, 0.52, 24),
-      new THREE.MeshBasicMaterial({
-        color: isSmoke ? 0xd9e8f5 : owner === 'player' ? 0xffb84d : 0xff3b2f,
-        transparent: true,
-        opacity: 0.72,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    this.worldGroup.add(ring);
+    let ring = null;
+    if (owner === 'enemy' && kind === 'frag') {
+      ring = new THREE.Mesh(
+        KargilGraphics.markerGeometry(0.7).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(), color: 0xff5a40, transparent: true, opacity: 0.6, depthWrite: false })
+      );
+      this.worldGroup.add(ring);
+    }
 
     const body = new CANNON.Body({
       mass: 0.45,
@@ -403,42 +420,20 @@ export class PhysicsSystem {
     this.world.addBody(body);
 
     if (owner === 'player') this.audio.play('grenadePin');
-    this.grenades.push({ body, mesh, ring, led, fuse, age: 0, owner, kind, lastBounce: 0 });
+    this.grenades.push({ body, mesh, ring, fuse, age: 0, owner, kind, lastBounce: 0 });
   }
 
   deploySmokeCloud(pos, radius = 6.5, maxAge = 11.0) {
     this.audio.play('smokeHiss', { pos });
-    const tex = KargilGraphics.softSmokeTexture();
-    const sprites = [];
-    for (let i = 0; i < 16; i++) {
-      const ang = (i / 16) * Math.PI * 2;
-      const dist = Math.random() * radius * 0.65;
-      const sp = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: tex,
-          color: 0xe6edf2,
-          transparent: true,
-          opacity: 0.0,
-          depthWrite: false,
-        })
-      );
-      sp.position.set(
-        pos.x + Math.cos(ang) * dist,
-        pos.y + 1.1 + Math.random() * 2.8,
-        pos.z + Math.sin(ang) * dist
-      );
-      sp.scale.setScalar(2.2);
-      this.worldGroup.add(sp);
-      sprites.push({ sp, baseX: sp.position.x, baseY: sp.position.y, baseZ: sp.position.z, phase: Math.random() * 6 });
-    }
-    this.smokeClouds.push({ pos: pos.clone(), radius, age: 0, maxAge, sprites });
+    this.particles?.screen(pos.x, pos.y, pos.z, radius, maxAge);
+    this.smokeClouds.push({ pos: pos.clone(), radius, age: 0, maxAge });
   }
 
   getActiveSmokeClouds() {
     return this.smokeClouds.map((s) => ({ x: s.pos.x, y: s.pos.y + 1.5, z: s.pos.z, radius: s.radius }));
   }
 
-  /* Spinning dropped weapon + ammo pouch on enemy death! */
+  /* The weapon and a pouch that a fallen enemy drops. */
   spawnAmmoDrop(pos, dir = new THREE.Vector3(0, 0, 1), weaponId = 'insas', bonusGrenade = false) {
     const group = new THREE.Group();
     const gun = createWeapon(weaponId);
@@ -454,13 +449,7 @@ export class PhysicsSystem {
 
     const ring = new THREE.Mesh(
       KargilGraphics.markerGeometry(0.48),
-      new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(),
-        color: bonusGrenade ? 0xffcf5c : 0xe09a4a,
-        transparent: true,
-        opacity: 0.45,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
+      new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(), color: bonusGrenade ? 0xffd98a : 0xe8dcc6, transparent: true, opacity: 0.4, depthWrite: false })
     );
     ring.rotation.x = -Math.PI / 2;
     this.worldGroup.add(ring);
@@ -538,6 +527,7 @@ export class PhysicsSystem {
       y: g.body.position.y,
       z: g.body.position.z,
       owner: g.owner,
+      kind: g.kind,
       timeLeft: Math.max(0, g.fuse - g.age),
     }));
   }
@@ -550,30 +540,44 @@ export class PhysicsSystem {
     }
   }
 
+  /* Where a body is right now, between its last two steps. */
+  _place(mesh, body) {
+    const t = this._accum / STEP;
+    const { previousPosition: a, position: b, previousQuaternion: q, quaternion: r } = body;
+    mesh.position.set(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+    mesh.quaternion.set(q.x, q.y, q.z, q.w).slerp(this._scratchQuat.set(r.x, r.y, r.z, r.w), t);
+  }
+
+  /* One fixed step of the whole world, then everything is kept above the ground. */
+  _advance() {
+    this.world.step(STEP);
+    for (const item of this.dynamicItems) {
+      if (item.body.sleepState !== CANNON.Body.SLEEPING) this._constrainToTerrain(item.body, item.radius, item.restitution, 0.8);
+    }
+    for (const rag of this.ragdolls) {
+      for (const p of rag.parts) if (p.body.sleepState !== CANNON.Body.SLEEPING) this._constrainToTerrain(p.body, p.radius, 0.14, 0.78);
+    }
+    for (const g of this.grenades) {
+      const impact = this._constrainToTerrain(g.body, 0.07, 0.42, 0.76);
+      if (impact > 1.8 && g.age - g.lastBounce > 0.15) {
+        g.lastBounce = g.age;
+        this.audio.play('grenadeBounce', { pos: g.body.position });
+      }
+    }
+    for (const p of this.pickups) this._constrainToTerrain(p.body, 0.1, 0.28, 0.72);
+  }
+
   step(dt) {
-    const fixed = 1 / 60;
     this._accum = Math.min(0.05, this._accum + dt);
-    let steps = 0;
-    while (this._accum >= fixed && steps < 3) {
-      this.world.step(fixed);
-      this._accum -= fixed;
-      steps++;
+    while (this._accum >= STEP) {
+      this._accum -= STEP;
+      this._advance();
     }
 
-    // Update debris
     for (let i = this.dynamicItems.length - 1; i >= 0; i--) {
       const item = this.dynamicItems[i];
       item.age += dt;
-      if (item.body.sleepState !== CANNON.Body.SLEEPING) {
-        this._constrainToTerrain(item.body, item.radius, item.restitution, 0.8);
-        item.mesh.position.set(item.body.position.x, item.body.position.y, item.body.position.z);
-        item.mesh.quaternion.set(
-          item.body.quaternion.x,
-          item.body.quaternion.y,
-          item.body.quaternion.z,
-          item.body.quaternion.w
-        );
-      }
+      if (item.body.sleepState !== CANNON.Body.SLEEPING) this._place(item.mesh, item.body);
       if (item.age >= item.maxAge) {
         this.world.removeBody(item.body);
         this.worldGroup.remove(item.mesh);
@@ -582,107 +586,54 @@ export class PhysicsSystem {
       }
     }
 
-    // Update ragdolls (skip transform sync when all 6 parts sleep!)
     for (let i = this.ragdolls.length - 1; i >= 0; i--) {
       const rag = this.ragdolls[i];
       rag.age += dt;
       rag.body?.update(dt, this.heightAt);
-      for (const p of rag.parts) {
-        if (p.body.sleepState === CANNON.Body.SLEEPING) continue;
-        this._constrainToTerrain(p.body, p.radius, 0.14, 0.78);
-        p.mesh.position.set(p.body.position.x, p.body.position.y, p.body.position.z);
-        p.mesh.quaternion.set(
-          p.body.quaternion.x,
-          p.body.quaternion.y,
-          p.body.quaternion.z,
-          p.body.quaternion.w
-        );
-      }
+      for (const p of rag.parts) if (p.body.sleepState !== CANNON.Body.SLEEPING) this._place(p.mesh, p.body);
       if (rag.age >= rag.maxAge) {
         this._removeRagdoll(rag);
         this.ragdolls.splice(i, 1);
       }
     }
 
-    // Update frag grenades
     for (let i = this.grenades.length - 1; i >= 0; i--) {
       const g = this.grenades[i];
       g.age += dt;
-      const impact = this._constrainToTerrain(g.body, 0.12, 0.42, 0.76);
-      if (impact > 1.8 && g.age - g.lastBounce > 0.15) {
-        g.lastBounce = g.age;
-        this.audio.play('grenadeBounce', { pos: g.body.position });
+      this._place(g.mesh, g.body);
+      if (g.ring) {
+        const { x, z } = g.body.position;
+        g.ring.position.set(x, this.heightAt(x, z) + 0.09, z);
+        g.ring.material.opacity = 0.4 + Math.sin(g.age * 20) * 0.2;
       }
-      g.mesh.position.set(g.body.position.x, g.body.position.y, g.body.position.z);
-      g.mesh.quaternion.set(
-        g.body.quaternion.x,
-        g.body.quaternion.y,
-        g.body.quaternion.z,
-        g.body.quaternion.w
-      );
-      const gy = this.heightAt(g.body.position.x, g.body.position.z);
-      g.ring.position.set(g.body.position.x, gy + 0.12, g.body.position.z);
-      const pulse = 1 + Math.sin(g.age * 20) * 0.18;
-      g.ring.scale.set(pulse, pulse, 1);
-      g.led.visible = Math.sin(g.age * 24) > 0;
 
       if (g.age >= g.fuse) {
         const pos = new THREE.Vector3(g.body.position.x, g.body.position.y, g.body.position.z);
-        const kind = g.kind;
-        const owner = g.owner;
-        this.world.removeBody(g.body);
-        this.worldGroup.remove(g.mesh);
-        this.worldGroup.remove(g.ring);
-        disposeObject(g.mesh);
-        disposeObject(g.ring);
+        this._dropGrenade(g);
         this.grenades.splice(i, 1);
-        if (kind === 'smoke') {
+        if (g.kind === 'smoke') {
           this.deploySmokeCloud(pos, 6.5, 11.0);
         } else {
           this.audio.play('grenadeBoom', { pos });
           this.applyRadialImpulse(pos, 9.5, 13.5);
-          if (this._onExplosion) this._onExplosion(pos, 8.0, 120, owner);
+          if (this._onExplosion) this._onExplosion(pos, 8.0, 120, g.owner);
         }
       }
     }
 
-    // Update smoke clouds (billowing opaque LOS screen drifting gently with wind!)
+    // What the clouds look like is in particles.js; here they only block sight for a while
     for (let i = this.smokeClouds.length - 1; i >= 0; i--) {
       const sc = this.smokeClouds[i];
       sc.age += dt;
-      const fadeIn = Math.min(1, sc.age / 1.4);
-      const fadeOut = sc.age > sc.maxAge - 2.6 ? Math.max(0, (sc.maxAge - sc.age) / 2.6) : 1;
-      const alpha = fadeIn * fadeOut;
-      for (const s of sc.sprites) {
-        s.sp.position.x = s.baseX + Math.sin(sc.age * 0.7 + s.phase) * 1.1 + sc.age * 0.25;
-        s.sp.position.y = s.baseY + Math.sin(sc.age * 0.9 + s.phase) * 0.45 + sc.age * 0.08;
-        s.sp.scale.setScalar(2.6 + fadeIn * 4.4);
-        s.sp.material.opacity = alpha * 0.84;
-      }
-      if (sc.age >= sc.maxAge) {
-        for (const s of sc.sprites) {
-          this.worldGroup.remove(s.sp);
-          s.sp.material.dispose();
-        }
-        this.smokeClouds.splice(i, 1);
-      }
+      if (sc.age >= sc.maxAge) this.smokeClouds.splice(i, 1);
     }
 
-    // Update weapon / ammo pickups
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const p = this.pickups[i];
       p.age += dt;
-      this._constrainToTerrain(p.body, 0.18, 0.28, 0.72);
-      p.mesh.position.set(p.body.position.x, p.body.position.y, p.body.position.z);
-      p.mesh.quaternion.set(
-        p.body.quaternion.x,
-        p.body.quaternion.y,
-        p.body.quaternion.z,
-        p.body.quaternion.w
-      );
-      const gy = this.heightAt(p.body.position.x, p.body.position.z);
-      p.ring.position.set(p.body.position.x, gy + 0.12, p.body.position.z);
-      p.ring.scale.setScalar(1 + Math.sin(p.age * 4) * 0.14);
+      this._place(p.mesh, p.body);
+      const { x, z } = p.mesh.position;
+      p.ring.position.set(x, this.heightAt(x, z) + 0.08, z);
       if (p.age >= p.maxAge) {
         this.world.removeBody(p.body);
         this.worldGroup.remove(p.mesh);
@@ -704,12 +655,15 @@ export class PhysicsSystem {
       c.z += c.vz * dt;
       c.rxA += c.rx * dt;
       c.rzA += c.rz * dt;
-      const gy = this.heightAt(c.x, c.z) + 0.025;
+      const gy = this.heightAt(c.x, c.z) + 0.008;
       if (c.y < gy) {
         c.y = gy;
-        c.vy = Math.abs(c.vy) * 0.35;
+        c.vy = c.vy < -0.8 ? -c.vy * 0.35 : 0;
         c.vx *= 0.5;
         c.vz *= 0.5;
+        c.rx *= 0.45;
+        c.rz *= 0.3;
+        c.rzA += (Math.PI / 2 - c.rzA) * 0.5; // Comes to rest on its side
         if (!c.bounced) {
           c.bounced = true;
           this.audio.play('shell', { pos: c });
@@ -732,6 +686,14 @@ export class PhysicsSystem {
     if (this.casings.length > 0) this._casingMesh.instanceMatrix.needsUpdate = true;
   }
 
+  _dropGrenade(g) {
+    this.world.removeBody(g.body);
+    this.worldGroup.remove(g.mesh);
+    if (!g.ring) return;
+    this.worldGroup.remove(g.ring);
+    disposeObject(g.ring);
+  }
+
   clearDynamic() {
     for (const item of this.dynamicItems) {
       this.world.removeBody(item.body);
@@ -741,20 +703,8 @@ export class PhysicsSystem {
     this.dynamicItems = [];
     for (const rag of this.ragdolls) this._removeRagdoll(rag);
     this.ragdolls = [];
-    for (const g of this.grenades) {
-      this.world.removeBody(g.body);
-      this.worldGroup.remove(g.mesh);
-      this.worldGroup.remove(g.ring);
-      disposeObject(g.mesh);
-      disposeObject(g.ring);
-    }
+    for (const g of this.grenades) this._dropGrenade(g);
     this.grenades = [];
-    for (const sc of this.smokeClouds) {
-      for (const s of sc.sprites) {
-        this.worldGroup.remove(s.sp);
-        s.sp.material.dispose();
-      }
-    }
     this.smokeClouds = [];
     for (const p of this.pickups) {
       this.world.removeBody(p.body);

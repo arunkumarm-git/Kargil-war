@@ -10,6 +10,7 @@ import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, createSoldier, disposeObject, placeOnTerrain } from '../core/model-loader.js';
 import { BONE } from '../core/soldier-rig.js';
 import { turnTo } from '../core/nav.js';
+import { linear } from '../core/particles.js';
 import { InteractiveScene } from '../features/interactive-scene.js';
 
 const { smoothstep } = THREE.MathUtils;
@@ -77,12 +78,13 @@ export function buildSheepfold({ world, H, rockMat, addObstacle }) {
 
 /* ------------------------------------------------------------------ actors and gunfire */
 
-class Actor {
+export class Actor {
   constructor(mesh, H, audio) {
     Object.assign(this, { mesh, H, audio });
     this.path = [];
     this.speed = 5.4;
     this.pose = 'crouch';
+    this.gait = 'sprint'; // Pose while following a path
     this.look = null; // Vector3 he faces and aims at
     this.t = Math.random() * 6;
     this.stepped = 0;
@@ -128,7 +130,7 @@ class Actor {
       }
       if (d - step < 0.05) this.path.shift();
       p.y = this.H(p.x, p.z);
-      pose = 'sprint';
+      pose = this.gait;
       this.stepped += step;
       if (this.stepped > 1.4) {
         this.stepped = 0;
@@ -146,43 +148,23 @@ class Actor {
 }
 
 /* Tracers and muzzle flashes. The game's own bullets stand still during cutscenes. */
-class Gunfire {
-  constructor({ world, audio, combat, ballistics }, H) {
-    Object.assign(this, { world, audio, combat, ballistics, H });
+export class Gunfire {
+  constructor({ audio, ballistics }, H) {
+    Object.assign(this, { audio, ballistics, H, particles: ballistics.particles });
     this.queue = []; // Shots still to come in a burst
-    this.shots = Array.from({ length: 10 }, () => {
-      const tracer = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.022, 0.008, 1, 5).rotateX(Math.PI / 2),
-        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })
-      );
-      const flash = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: KargilGraphics.muzzleFlashTexture(), color: 0xffc27a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
-      }));
-      tracer.visible = flash.visible = false;
-      tracer.frustumCulled = false;
-      world.add(tracer, flash);
-      return { tracer, flash, from: new THREE.Vector3(), to: new THREE.Vector3(), age: 9, time: 0.1, hit: null, busy: false };
-    });
+    this.shots = []; // Rounds in the air
   }
 
   fire(actor, to, { sound = 'shotInsas', hit = 'rock', friendly = true } = {}) {
     if (actor.dead) return;
-    const s = this.shots.find((x) => !x.busy);
-    if (!s) return;
-    actor.mesh.userData.muzzlePoint.getWorldPosition(s.from);
-    s.to.copy(to);
-    s.time = Math.max(0.05, s.from.distanceTo(to) / 210);
-    s.age = 0;
-    s.hit = hit;
-    s.busy = true;
-    s.tracer.material.color.setHex(friendly ? 0xffe885 : 0xff6a3c);
-    s.tracer.lookAt(to);
-    s.flash.position.copy(s.from);
-    s.flash.scale.setScalar(0.55 + Math.random() * 0.35);
-    s.flash.material.rotation = Math.random() * 6.28;
+    const from = actor.mesh.userData.muzzlePoint.getWorldPosition(new THREE.Vector3());
+    const dir = new THREE.Vector3().subVectors(to, from);
+    const length = dir.length();
+    dir.divideScalar(length || 1);
+    this.shots.push({ from, dir, length, gone: 0, to: to.clone(), hit, light: linear(friendly ? 0xffe885 : 0xff6a3c) });
+    this.particles.muzzle(from, dir);
     actor.mesh.userData.kick = 1;
-    this.combat._flashLight(s.from.x, s.from.y, s.from.z, 8, 12, 0.06);
-    this.audio.play(sound, { pos: s.from });
+    this.audio.play(sound, { pos: from });
   }
 
   /* A burst that kicks up the ground or stone around a point. */
@@ -201,31 +183,22 @@ class Gunfire {
       this.queue.splice(this.queue.indexOf(q), 1);
       this.fire(q.actor, q.to, q.opts);
     }
-    for (const s of this.shots) {
-      if (!s.busy) continue;
-      s.age += dt;
-      s.flash.visible = s.age < 0.05;
-      const u = s.age / s.time;
-      s.tracer.visible = u < 1;
-      if (u < 1) {
-        s.tracer.position.lerpVectors(s.from, s.to, u);
-        s.tracer.scale.z = Math.min(6, s.from.distanceTo(s.to) * 0.4);
-      } else if (s.hit) {
-        this.ballistics.spawnImpact(s.to, s.hit);
-        s.hit = null;
-      }
-      s.busy = u < 1 || s.flash.visible;
-    }
+    const head = new THREE.Vector3(), tail = new THREE.Vector3();
+    this.shots = this.shots.filter((s) => {
+      s.gone += 210 * dt;
+      const reached = Math.min(s.gone, s.length);
+      head.copy(s.from).addScaledVector(s.dir, reached);
+      tail.copy(s.from).addScaledVector(s.dir, Math.max(0, reached - 6));
+      this.particles.streak(tail, head, 0.011, s.light, 7);
+      if (s.gone < s.length) return true;
+      if (s.hit) this.ballistics.spawnImpact(s.to, s.hit);
+      return false;
+    });
   }
 
   dispose() {
     this.queue = [];
-    for (const { tracer, flash } of this.shots) {
-      this.world.remove(tracer, flash);
-      tracer.geometry.dispose();
-      tracer.material.dispose();
-      flash.material.dispose();
-    }
+    this.shots = [];
   }
 }
 

@@ -1,4 +1,5 @@
-/* Distinct 1999 Kargil War weapon definitions with effective range & damage falloff. */
+/* Distinct 1999 Kargil War weapon definitions with effective range & damage falloff.
+   aimTime: seconds to bring it up to aim. flash: size of the muzzle flash, 1 is a rifle. */
 export const WEAPON_LIST = [
   {
     id: 'insas',
@@ -19,6 +20,8 @@ export const WEAPON_LIST = [
     hipSpread: 0.016,
     adsSpread: 0.004,
     adsFov: 40,
+    aimTime: 0.2,
+    flash: 1,
     tracerColor: 0xffe296,
     sfx: 'shotInsas',
     icon: '<svg viewBox="0 0 64 20" width="54" height="16"><path fill="currentColor" d="M2 12h12l2-3h24l2-2h4v2h16v2H46v1h-8l-2 4h-4l1-4h-8l-2 6h-3l1-6H15l-4 3H2z"/></svg>',
@@ -42,6 +45,8 @@ export const WEAPON_LIST = [
     hipSpread: 0.022,
     adsSpread: 0.0018,
     adsFov: 28,
+    aimTime: 0.25,
+    flash: 1.35,
     tracerColor: 0xfff0b8,
     sfx: 'shotSlr',
     icon: '<svg viewBox="0 0 64 20" width="54" height="16"><path fill="currentColor" d="M1 12h14l2-2h26v-2h2v2h18v1.8H43v1.2h-9l-1 4h-3l1-4h-9l-1 5h-3l1-5h-5l-4 2H1z"/></svg>',
@@ -65,6 +70,8 @@ export const WEAPON_LIST = [
     hipSpread: 0.012,
     adsSpread: 0.007,
     adsFov: 46,
+    aimTime: 0.16,
+    flash: 0.7,
     tracerColor: 0xffc87a,
     sfx: 'shotSmg',
     icon: '<svg viewBox="0 0 64 20" width="54" height="16"><path fill="currentColor" d="M10 11h8l1-2h19v1.5h14v2H38v1h-5l-6 4h-2l4-4h-5v5h-3v-5h-4l-4 2h-3z"/></svg>',
@@ -90,6 +97,7 @@ export const WEAPON_LIST = [
     hipSpread: 0.008,
     adsSpread: 0.002,
     adsFov: 38,
+    aimTime: 0.32,
     tracerColor: 0xffaa44,
     sfx: 'rocketFire',
     icon: '<svg viewBox="0 0 64 20" width="54" height="16"><path fill="currentColor" d="M4 9h10l2-2h34l3-1v8l-3-1H16l-2-2H4zM26 13h4v4h-4zM36 4h6v3h-6z"/></svg>',

@@ -5,6 +5,7 @@
    - Vertical storm rope climbing (rope-climb.js), Squad Orders [V/X/N], Medic Kit [H]
    - Iconic Tiger Hill flag raise & heartbreaking Imran radio-silence ending (teasing Ch 6!). */
 import { THREE } from '../core/three-global.js';
+import { say } from '../core/dom.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, placeOnTerrain } from '../core/model-loader.js';
 import { ColdMeterFeature } from '../features/cold-meter.js';
@@ -13,6 +14,7 @@ import { RopeClimbFeature } from '../features/rope-climb.js';
 import { SquadOrdersFeature } from '../features/squad-orders.js';
 import { MedicKitFeature } from '../features/medic.js';
 import { BriefingMap } from '../features/briefing-map.js';
+import { flicker } from '../core/flashes.js';
 
 function createTigerHeightFn() {
   return (x, z) => {
@@ -250,7 +252,6 @@ export default {
     this.artyCooldown = 0;
     this.artyPill = document.createElement('div');
     this.artyPill.id = 'arty-call-hud';
-    this.artyPill.textContent = 'BOFORS [Y]: 3';
     featureHud.appendChild(this.artyPill);
 
     this.ropes = new RopeClimbFeature(world, player, input, hud, audio);
@@ -421,8 +422,6 @@ export default {
 
     const { cutscene, atmosphere, audio } = ctx;
     const fy = this._H(0, -56);
-    const startBg = atmosphere.scene.background ? atmosphere.scene.background.clone() : new THREE.Color(0x8e9fae);
-    const goldBg = new THREE.Color(0xcab69c);
 
     cutscene.play(
       [
@@ -436,8 +435,8 @@ export default {
           speaker: 'Lt. Sameer Rao',
           text: 'Summit is ours! Raise the flag — let the whole Dras valley see it!',
           onUpdate: (_t, lt) => {
-            const u = Math.min(1, lt / 4.0);
-            if (atmosphere.scene.background?.isColor) atmosphere.scene.background.copy(startBg).lerp(goldBg, u);
+            const u = THREE.MathUtils.smoothstep(lt, 0, 4.2);
+            atmosphere.blendTo('goldenHour', u * 0.85);
             if (atmosphere.clouds) atmosphere.clouds.material.uniforms.uOpacity.value = 1 - 0.7 * u;
           },
         },
@@ -505,7 +504,7 @@ export default {
     this.time += dt;
     if (this._flag?.visible && this._flag.userData.wave) this._flag.userData.wave(this.time);
     for (const br of this._braziers) {
-      const f = 0.85 + Math.sin(this.time * 13 + br.x) * 0.14;
+      const f = flicker(this.time, br.x);
       br.light.intensity = 11.0 * f;
       br.glow.scale.setScalar(1.9 + f * 0.35);
       br.ring.scale.setScalar(1 + Math.sin(this.time * 3.5 + br.z) * 0.04);
@@ -522,12 +521,11 @@ export default {
     // Friendly Bofors Artillery Call [Y]
     this.artyCooldown = Math.max(0, this.artyCooldown - dt);
     if (this.artyPill) {
-      this.artyPill.textContent =
-        this.artyCallsLeft <= 0
-          ? 'BOFORS [Y]: EMPTY'
-          : this.artyCooldown > 0
-          ? `BOFORS: ${Math.ceil(this.artyCooldown)}s`
-          : `BOFORS [Y]: ${this.artyCallsLeft}`;
+      say(this.artyPill, this.artyCallsLeft <= 0
+        ? 'Bofors: no calls left'
+        : this.artyCooldown > 0
+        ? `Bofors ready in ${Math.ceil(this.artyCooldown)} s`
+        : `Bofors [Y] ${this.artyCallsLeft}`);
     }
     if (input.consumeJustPressed('KeyY')) {
       this._callFriendlyArtillery(ctx);

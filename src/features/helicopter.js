@@ -1,181 +1,55 @@
-/* Enemy Attack Gunship Helicopter & Smoke-Trailing Rocket Launcher System (Chapter 2 Climax).
-   - Sculpted animated gunship orbiting the east Dras River gorge with banking turns,
-     fast-spinning main & tail rotors, blinking strobe, sweeping searchlight cone,
-     autocannon tracer bursts, distance-scaled rotor chop audio, and fiery spiral crash!
-   - Manages player-fired RL-1 rockets with soft anti-air lead assist & billowing smoke trails. */
+/* The enemy gunship over the Dras gorge (Chapter 2), and the rockets Arjun fires at it.
+   It circles east of the road with its nose towards him, fires bursts from the gun under its chin, smokes
+   once it is hit, and spins down into the gorge when it is finished. A rocket curves towards it if it was
+   aimed close enough. */
 import { THREE } from '../core/three-global.js';
-import { KargilGraphics } from '../kargil-graphics.js';
+import { createAircraft } from '../core/aircraft.js';
+import { Kit, along, box, rod } from '../core/scenery-props.js';
 
-function makeSmokeTex() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(32, 32, 3, 32, 32, 30);
-  g.addColorStop(0, 'rgba(240,240,235,0.88)');
-  g.addColorStop(0.5, 'rgba(170,170,165,0.45)');
-  g.addColorStop(1, 'rgba(120,120,118,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
+const HULL = 2; // Height of the middle of the hull above its skids
+const STROBE = [14, 1, 0.6]; // Light given off: red, green, blue
+const ROCKET_SMOKE = { colour: 0xd2cfc8, alpha: 0.46, size: 0.27, life: 1.9 };
+const HIT_SMOKE = { colour: 0x2b2724, alpha: 0.6, size: 0.6, life: 2.6 };
+const BURNING = { colour: 0x1e1a18, alpha: 0.8, size: 0.9, life: 3, heat: 1.1 };
 
-function buildGunshipMesh() {
-  const g = new THREE.Group();
-  const hullTex = KargilGraphics.paintedSteelTextures(0x3a403b);
-  const hullMat = new THREE.MeshStandardMaterial({ map: hullTex.map, normalMap: hullTex.normalMap, normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.58, metalness: 0.42, envMapIntensity: 1.05 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e2124, roughness: 0.45, metalness: 0.72, envMapIntensity: 1.1 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x263947, roughness: 0.08, metalness: 0.9, envMapIntensity: 1.5 });
-  const stripeMat = new THREE.MeshStandardMaterial({ color: 0x9b2f24, roughness: 0.62, metalness: 0.15 });
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _dir = new THREE.Vector3();
 
-  // Sculpted tapered fuselage
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.98, 4.4, 8, 16).rotateX(Math.PI / 2), hullMat);
-  body.scale.set(1.06, 0.94, 1.0);
-  body.castShadow = true;
-  g.add(body);
-
-  // Tapered armored nose + reflective curved cockpit canopy
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.92, 16, 12), hullMat);
-  nose.scale.set(0.92, 0.68, 1.55);
-  nose.position.set(0, -0.22, 3.6);
-  g.add(nose);
-  const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.84, 16, 12), glassMat);
-  canopy.scale.set(0.9, 0.62, 1.6);
-  canopy.position.set(0, 0.42, 2.75);
-  canopy.rotation.x = 0.28;
-  g.add(canopy);
-
-  // Nose autocannon turret
-  const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.6, 8).rotateX(Math.PI / 2), darkMat);
-  gun.position.set(0, -0.95, 4.8);
-  g.add(gun);
-
-  // Stub weapon wings + dual rocket pods
-  const wing = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.24, 1.45), hullMat);
-  wing.position.set(0, 0.15, 0.4);
-  g.add(wing);
-  [-3.1, 3.1].forEach((wx) => {
-    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 1.6, 10).rotateX(Math.PI / 2), darkMat);
-    pod.position.set(wx, -0.22, 0.65);
-    g.add(pod);
-  });
-
-  // Tail boom, red band & fins
-  const boom = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.85, 7.6), hullMat);
-  boom.position.set(0, 0.35, -6.5);
-  g.add(boom);
-  const band = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.92, 0.65), stripeMat);
-  band.position.set(0, 0.35, -7.8);
-  g.add(band);
-  const vFin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.4, 1.4), hullMat);
-  vFin.position.set(0, 1.35, -10.1);
-  vFin.rotation.x = -0.22;
-  g.add(vFin);
-  const hFin = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.16, 0.9), hullMat);
-  hFin.position.set(0, 0.35, -9.8);
-  g.add(hFin);
-
-  // Landing skids
-  [-1.25, 1.25].forEach((sx) => {
-    const skid = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 5.2, 8).rotateX(Math.PI / 2), darkMat);
-    skid.position.set(sx, -1.55, 0.6);
-    g.add(skid);
-    [-1.1, 1.8].forEach((sz) => {
-      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.85, 0.12), darkMat);
-      strut.position.set(sx, -1.15, sz);
-      g.add(strut);
-    });
-  });
-
-  // Spinning 4-blade main rotor
-  const mainRotor = new THREE.Group();
-  mainRotor.position.set(0, 1.38, 0.25);
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.6, 8), darkMat);
-  mainRotor.add(mast);
-  for (let i = 0; i < 4; i++) {
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.05, 6.2), darkMat);
-    blade.rotation.y = (i * Math.PI) / 2;
-    blade.position.set(Math.sin((i * Math.PI) / 2) * 3.1, 0.22, Math.cos((i * Math.PI) / 2) * 3.1);
-    mainRotor.add(blade);
+/* The 84 mm round in flight, nose along +Z. Built once and copied for each shot. */
+let round = null;
+function createRound() {
+  if (!round) {
+    const kit = new Kit();
+    kit.add('olive', rod(0.055, 0.5, 14), 0, 0, 0, along.z);
+    kit.add('dark', rod(0.055, 0.2, 14, 0.012), 0, 0, 0.35, along.z);
+    kit.add('dark', box(0.3, 0.006, 0.14), 0, 0, -0.2);
+    kit.add('dark', box(0.006, 0.3, 0.14), 0, 0, -0.2);
+    round = kit.build();
+    for (const m of round.children) m.geometry.userData.shared = true;
   }
-  g.add(mainRotor);
-
-  // Spinning tail rotor
-  const tailRotor = new THREE.Group();
-  tailRotor.position.set(0.42, 1.45, -10.35);
-  for (let i = 0; i < 2; i++) {
-    const tb = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 2.2), darkMat);
-    tb.rotation.x = (i * Math.PI) / 2;
-    tailRotor.add(tb);
-  }
-  g.add(tailRotor);
-
-  // Sweeping translucent searchlight cone
-  const coneGeo = new THREE.ConeGeometry(7.2, 34, 16, 1, true);
-  coneGeo.translate(0, -17, 0);
-  const coneMat = new THREE.MeshBasicMaterial({
-    color: 0xfff0c4,
-    transparent: true,
-    opacity: 0.1,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const searchCone = new THREE.Mesh(coneGeo, coneMat);
-  searchCone.position.set(0, -0.95, 3.6);
-  searchCone.rotation.x = 0.45;
-  g.add(searchCone);
-
-  // Red blinking tail strobe
-  const strobe = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: KargilGraphics.starFlareTexture(),
-      color: 0xff3b2f,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
-  strobe.position.set(0, 2.65, -10.2);
-  strobe.scale.setScalar(2.4);
-  g.add(strobe);
-
-  g.userData = { mainRotor, tailRotor, strobe, searchCone, gun };
-  return g;
+  return round.clone();
 }
 
 export class HelicopterFeature {
-  constructor(mountEl, worldGroup, player, audio, ballistics = null) {
+  constructor(mountEl, worldGroup, player, audio, ballistics) {
     this.mountEl = mountEl;
     this.worldGroup = worldGroup;
     this.player = player;
     this.audio = audio;
     this.ballistics = ballistics;
+    this.particles = ballistics.particles;
 
-    this.state = 'idle'; // idle | active | crashing | destroyed
+    this.state = 'idle'; // idle | active | crashing | wreck | destroyed
     this.hp = 200;
     this.maxHp = 200;
-    this.orbitAngle = 0;
-    this.centerZ = -48;
-    this.roadXFn = () => 0;
-    this.heightAt = () => 0;
-    this.chopTimer = 0;
-    this.fireTimer = 2.6;
-    this.smokeTimer = 0;
-    this.crashTimer = 0;
-    this.crashVel = new THREE.Vector3();
-    this.onDestroyed = null;
-    this.onFirstHit = null;
-    this.onRocketImpact = null; // (pos, radius, dmg) => void for Howitzers & ground splash!
-    this._hitOnce = false;
-    this._t = 0;
-
     this.mesh = null;
     this.rockets = [];
-    this.puffs = [];
-    this.smokeTex = makeSmokeTex();
+    this.roadXFn = () => 0;
+    this.heightAt = () => 0;
+    this.onDestroyed = null; // (where) => void, once the wreck has burned for a moment
+    this.onFirstHit = null;
+    this.onRocketImpact = null; // (pos, radius, dmg) => void for Howitzers & ground splash!
     this._buildDom();
   }
 
@@ -193,7 +67,7 @@ export class HelicopterFeature {
   }
 
   spawn({ roadXFn, heightAt, centerZ = -46, onFirstHit = null, onDestroyed = null }) {
-    if (this.mesh) this.worldGroup.remove(this.mesh);
+    this.stop();
     this.roadXFn = roadXFn || (() => 0);
     this.heightAt = heightAt || (() => 0);
     this.centerZ = centerZ;
@@ -202,16 +76,35 @@ export class HelicopterFeature {
     this.hp = this.maxHp;
     this.state = 'active';
     this.orbitAngle = -0.5;
+    this.fireTimer = 3;
+    this.burst = 0; // Rounds left in the burst
+    this.nextRound = 0;
+    this.chopTimer = 0;
+    this.smokeTimer = 0;
+    this.time = 0;
     this._hitOnce = false;
-    this.fireTimer = 3.0;
 
-    this.mesh = buildGunshipMesh();
+    const model = createAircraft('gunship');
+    model.position.y = -HULL; // So that it turns about the hull, not the skids
+    this.model = model.userData;
+    this.mesh = new THREE.Group();
+    this.mesh.rotation.order = 'YXZ';
+    this.mesh.add(model);
     const startX = this.roadXFn(centerZ) + 34;
     const startY = this.heightAt(this.roadXFn(centerZ), centerZ) + 21;
     this.mesh.position.set(startX, startY, centerZ - 42);
+    this.mesh.rotation.y = Math.atan2(this.player.position.x - startX, this.player.position.z - this.mesh.position.z);
     this.worldGroup.add(this.mesh);
     this.el.classList.remove('hidden');
     this._updateBar();
+  }
+
+  /* Takes the gunship away, as if it had never come. */
+  stop() {
+    if (this.mesh) this.worldGroup.remove(this.mesh);
+    this.mesh = null;
+    this.state = 'idle';
+    this.el.classList.add('hidden');
   }
 
   _updateBar() {
@@ -220,243 +113,211 @@ export class HelicopterFeature {
     this.hpTxt.textContent = pct > 55 ? 'ARMORED' : pct > 0 ? 'SMOKING' : 'DOWN';
   }
 
-  _spawnPuff(pos, color = 0x565452, scale = 1.1, life = 1.6) {
-    const mat = new THREE.SpriteMaterial({
-      map: this.smokeTex,
-      color,
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-    });
-    const sp = new THREE.Sprite(mat);
-    sp.position.copy(pos);
-    sp.scale.setScalar(scale);
-    this.worldGroup.add(sp);
-    this.puffs.push({ sp, age: 0, life, grow: 2.8, vy: 2.2 });
-  }
-
+  /* ------------------------------------------------------------------ rockets */
   spawnRocket(origin, dir, damage = 115) {
-    const mesh = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.11, 0.95, 8).rotateX(Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0x3b4432, roughness: 0.6, metalness: 0.4 })
-    );
-    const tip = new THREE.Mesh(
-      new THREE.ConeGeometry(0.11, 0.3, 8).rotateX(Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0xd85c30 })
-    );
-    tip.position.z = 0.62;
-    const flare = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: KargilGraphics.starFlareTexture(),
-        color: 0xffaa38,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    flare.position.z = -0.58;
-    flare.scale.setScalar(1.3);
-    mesh.add(body, tip, flare);
+    const mesh = createRound();
     mesh.position.copy(origin);
-    mesh.lookAt(origin.clone().add(dir));
+    mesh.lookAt(_a.copy(origin).add(dir));
     this.worldGroup.add(mesh);
-
-    this.rockets.push({
-      mesh,
-      vel: dir.clone().normalize().multiplyScalar(68),
-      age: 0,
-      life: 4.5,
-      damage,
-      smokeTick: 0,
-    });
+    this.rockets.push({ mesh, vel: dir.clone().normalize().multiplyScalar(68), age: 0, life: 4.5, damage, flown: 0 });
     this.player.screenShake = Math.min(0.8, (this.player.screenShake || 0) + 0.25);
   }
 
-  _damageHeli(dmg) {
+  _updateRockets(dt) {
+    const fx = this.particles;
+    for (let i = this.rockets.length - 1; i >= 0; i--) {
+      const r = this.rockets[i];
+      const p = r.mesh.position;
+      r.age += dt;
+      _dir.copy(r.vel).normalize();
+      if (this.state === 'active') {
+        const away = _b.subVectors(this.mesh.position, p).length();
+        _b.divideScalar(away);
+        if (_dir.dot(_b) > 0.72 || away < 16) r.vel.copy(_dir.lerp(_b, Math.min(1, dt * 4.2)).normalize()).multiplyScalar(74);
+        if (away < 6.8) {
+          this._dropRocket(i);
+          this._damageHeli(r.damage, _b);
+          continue;
+        }
+      }
+      _a.copy(p);
+      p.addScaledVector(r.vel, dt);
+      r.mesh.lookAt(_b.copy(p).add(r.vel));
+      r.flown = fx.wake(_a, p, r.flown, 1.2, ROCKET_SMOKE);
+      fx.motor(_a.copy(p).addScaledVector(_dir, -0.3), _dir);
+      fx.flashes.hold(r, p.x, p.y, p.z, { color: 0xffa050, power: 26, range: 24 });
+
+      if (p.y <= this.heightAt(p.x, p.z) || r.age >= r.life) {
+        this._dropRocket(i);
+        this.audio.play('grenadeBoom', { pos: p });
+        this.onRocketImpact?.(p.clone(), 10.5, r.damage);
+      }
+    }
+  }
+
+  _dropRocket(i) {
+    const [r] = this.rockets.splice(i, 1);
+    this.worldGroup.remove(r.mesh);
+    this.particles.flashes.release(r);
+  }
+
+  /* ------------------------------------------------------------------ gunship */
+  /* from: the way the rocket was flying */
+  _damageHeli(dmg, from) {
     if (this.state !== 'active') return;
+    const p = this.mesh.position;
     this.hp = Math.max(0, this.hp - dmg);
     this._updateBar();
     if (!this._hitOnce) {
       this._hitOnce = true;
-      if (this.onFirstHit) this.onFirstHit();
+      this.onFirstHit?.();
     }
-    if (this.audio) this.audio.play('grenadeBoom', { pos: this.mesh.position });
+    this.audio.play('grenadeBoom', { pos: p });
     this.player.screenShake = Math.max(this.player.screenShake || 0, 0.55);
-    this._spawnPuff(this.mesh.position, 0xffaa44, 5.5, 0.55);
-    this._spawnPuff(this.mesh.position, 0x3a3532, 4.2, 2.2);
+    this.ballistics.blast(p.x - from.x * 1.2, p.y - from.y * 1.2, p.z - from.z * 1.2, 1.7);
 
     if (this.hp <= 0) {
       this.state = 'crashing';
-      this.crashTimer = 2.6;
-      this.crashVel.set(9.5, -3.5, -4.0);
+      this.falling = 0; // Seconds since
+      this.flown = 0; // Metres since the last puff of smoke
+      this.crashVel = new THREE.Vector3(9.5, -1.5, -4);
       this.el.classList.add('hidden');
-      if (this.audio) this.audio.play('heliCrash', { pos: this.mesh.position });
+      this.particles.fireball(p.x, p.y, p.z, 1.3);
+      this.audio.play('heliCrash', { pos: p });
     }
   }
 
   update(dt, { isSheltered = false, inSmoke = false } = {}) {
-    this._t += dt;
+    if (dt <= 0) return;
+    this._updateRockets(dt);
+    if (this.state === 'wreck') {
+      this.wreckLeft -= dt;
+      if (this.wreckLeft > 0) return;
+      this.state = 'destroyed';
+      this.onDestroyed?.(this.wreckAt);
+      return;
+    }
+    if (!this.mesh) return;
 
-    // Update smoke-trailing player rockets
-    for (let i = this.rockets.length - 1; i >= 0; i--) {
-      const r = this.rockets[i];
-      r.age += dt;
-      // Soft anti-air homing curve when aimed reasonably near the gunship!
-      if (this.state === 'active' && this.mesh) {
-        const toH = this.mesh.position.clone().sub(r.mesh.position);
-        const dist = toH.length();
-        const fwd = r.vel.clone().normalize();
-        const dirToH = toH.normalize();
-        if (fwd.dot(dirToH) > 0.72 || dist < 16) {
-          const steered = fwd.lerp(dirToH, Math.min(1, dt * 4.2)).normalize();
-          r.vel.copy(steered.multiplyScalar(74));
-        }
-        if (dist < 6.8) {
-          this.worldGroup.remove(r.mesh);
-          this.rockets.splice(i, 1);
-          this._damageHeli(r.damage);
-          continue;
-        }
-      }
+    this.time += dt;
+    const { rotor, tailRotor } = this.model;
+    rotor.rotation.y -= dt * (this.state === 'crashing' ? 11 : 26);
+    tailRotor.rotation.y += dt * (this.state === 'crashing' ? 3 : 55);
+    if (this.state === 'active') this._fly(dt, !isSheltered && !inSmoke && !this.player.dead);
+    else this._crash(dt);
+  }
 
-      r.mesh.position.addScaledVector(r.vel, dt);
-      r.mesh.lookAt(r.mesh.position.clone().add(r.vel));
-      r.smokeTick -= dt;
-      if (r.smokeTick <= 0) {
-        r.smokeTick = 0.045;
-        this._spawnPuff(r.mesh.position, 0xc8c6be, 0.85, 1.35);
-      }
-      const gy = this.heightAt(r.mesh.position.x, r.mesh.position.z);
-      if (r.mesh.position.y <= gy || r.age >= r.life) {
-        this._spawnPuff(r.mesh.position, 0xffaa44, 5.2, 0.55);
-        this._spawnPuff(r.mesh.position, 0x45413d, 4.0, 2.2);
-        if (this.audio) this.audio.play('grenadeBoom', { pos: r.mesh.position });
-        if (this.onRocketImpact) this.onRocketImpact(r.mesh.position.clone(), 10.5, r.damage);
-        this.worldGroup.remove(r.mesh);
-        this.rockets.splice(i, 1);
-      }
+  _fly(dt, seesHim) {
+    const m = this.mesh;
+    const p = m.position;
+    const him = this.player.position;
+    this.orbitAngle += dt * 0.28;
+    const anchorZ = Math.max(-92, Math.min(-8, him.z - 22));
+    this.centerZ += (anchorZ - this.centerZ) * dt * 0.5;
+    const targetX = this.roadXFn(this.centerZ) + 27 + Math.sin(this.orbitAngle * 1.3) * 9;
+    const targetZ = this.centerZ + Math.sin(this.orbitAngle) * 28;
+    const targetY = this.heightAt(this.roadXFn(targetZ), targetZ) + 19.5 + Math.cos(this.orbitAngle * 2) * 2.5;
+    const was = _a.copy(p);
+    p.x += (targetX - p.x) * Math.min(1, dt * 1.6);
+    p.y += (targetY - p.y) * Math.min(1, dt * 1.4);
+    p.z += (targetZ - p.z) * Math.min(1, dt * 1.6);
+
+    // Nose towards him, leaning into the way it moves
+    const vx = (p.x - was.x) / dt, vz = (p.z - was.z) / dt;
+    const want = Math.atan2(him.x - p.x, him.z - p.z);
+    const turn = Math.atan2(Math.sin(want - m.rotation.y), Math.cos(want - m.rotation.y));
+    const ease = 1 - Math.exp(-dt * 2.6);
+    m.rotation.y += turn * ease;
+    const sin = Math.sin(m.rotation.y), cos = Math.cos(m.rotation.y);
+    const clamp = THREE.MathUtils.clamp;
+    m.rotation.x += (clamp(0.1 + (vx * sin + vz * cos) * 0.022, -0.12, 0.34) - m.rotation.x) * ease;
+    m.rotation.z += (clamp((vx * cos - vz * sin) * -0.034, -0.42, 0.42) - m.rotation.z) * ease;
+    m.updateMatrixWorld();
+
+    const fx = this.particles;
+    if (this.time % 1.1 < 0.09) {
+      _b.set(0, 4.7 - HULL, -9.9).applyMatrix4(m.matrixWorld);
+      fx.glow(_b.x, _b.y, _b.z, 1.1, STROBE, 1);
+    }
+    this.chopTimer -= dt;
+    if (this.chopTimer <= 0) {
+      this.chopTimer = 0.145;
+      this.audio.play('heliChop', { pos: p });
+    }
+    this.smokeTimer -= dt;
+    if (this.hp < this.maxHp && this.smokeTimer <= 0) {
+      this.smokeTimer = 0.07;
+      _b.set(0, 3 - HULL, -2.4).applyMatrix4(m.matrixWorld); // Out of the engine
+      fx.trail(_b.x, _b.y, _b.z, HIT_SMOKE);
     }
 
-    // Update smoke/explosion puffs
-    for (let i = this.puffs.length - 1; i >= 0; i--) {
-      const p = this.puffs[i];
-      p.age += dt;
-      if (p.age >= p.life) {
-        this.worldGroup.remove(p.sp);
-        p.sp.material.dispose();
-        this.puffs.splice(i, 1);
-        continue;
-      }
-      const u = p.age / p.life;
-      p.sp.position.y += p.vy * dt;
-      p.sp.scale.addScalar(p.grow * dt);
-      p.sp.material.opacity = 0.72 * (1 - u);
+    // A burst every few seconds, as long as it can see him. The first rounds fall short and walk up to him
+    this.fireTimer -= dt;
+    if (this.fireTimer <= 0 && seesHim) {
+      this.fireTimer = 3.2 + Math.random() * 1.6;
+      this.burst = 7;
+      this.nextRound = 0;
     }
-
-    if (!this.mesh || this.state === 'idle' || this.state === 'destroyed') return;
-
-    const { mainRotor, tailRotor, strobe } = this.mesh.userData;
-    mainRotor.rotation.y += dt * (this.state === 'crashing' ? 12 : 24);
-    tailRotor.rotation.x += dt * 34;
-    strobe.material.opacity = Math.sin(this._t * 9) > 0 ? 0.95 : 0.1;
-
-    if (this.state === 'active') {
-      this.orbitAngle += dt * 0.28;
-      const anchorZ = Math.max(-92, Math.min(-8, this.player.position.z - 22));
-      this.centerZ += (anchorZ - this.centerZ) * dt * 0.5;
-      const targetX = this.roadXFn(this.centerZ) + 27 + Math.sin(this.orbitAngle * 1.3) * 9;
-      const targetZ = this.centerZ + Math.sin(this.orbitAngle) * 28;
-      const targetY = this.heightAt(this.roadXFn(targetZ), targetZ) + 19.5 + Math.cos(this.orbitAngle * 2) * 2.5;
-
-      this.mesh.position.x += (targetX - this.mesh.position.x) * Math.min(1, dt * 1.6);
-      this.mesh.position.z += (targetZ - this.mesh.position.z) * Math.min(1, dt * 1.6);
-      this.mesh.position.y += (targetY - this.mesh.position.y) * Math.min(1, dt * 1.4);
-
-      this.mesh.lookAt(this.player.position.x, this.player.position.y + 1.5, this.player.position.z);
-      this.mesh.rotateZ(Math.sin(this.orbitAngle) * 0.22); // Realistic banking tilt!
-
-      // Rotor chop sound scaled by proximity
-      this.chopTimer -= dt;
-      if (this.chopTimer <= 0) {
-        this.chopTimer = 0.145;
-        if (this.audio) this.audio.play('heliChop', { pos: this.mesh.position });
-      }
-
-      // Damaged dark smoke trail
-      if (this.hp < this.maxHp) {
-        this.smokeTimer -= dt;
-        if (this.smokeTimer <= 0) {
-          this.smokeTimer = 0.08;
-          this._spawnPuff(this.mesh.position.clone().add(new THREE.Vector3(0, 0.8, 0)), 0x2e2a28, 2.2, 2.0);
-        }
-      }
-
-      // Occasional autocannon burst (blocked by smoke or culvert shelter!)
-      this.fireTimer -= dt;
-      if (this.fireTimer <= 0 && !isSheltered && !inSmoke && !this.player.dead) {
-        this.fireTimer = 3.2 + Math.random() * 1.6;
-        if (this.ballistics && this.mesh.userData.gun) {
-          const from = new THREE.Vector3();
-          this.mesh.userData.gun.getWorldPosition(from);
-          const aim = this.player.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3.2, 0.8, (Math.random() - 0.5) * 3.2));
-          const dir = aim.clone().sub(from).normalize();
-          this.ballistics.fire({
-            origin: from,
-            visualOrigin: from,
-            direction: dir,
-            speed: 145,
-            damage: 8,
-            gravityScale: 0.12,
-            owner: 'enemy',
-            color: 0xff4632,
-            effectiveRange: 120,
-            maxDist: 160,
-          });
-          if (this.audio) this.audio.play('shotSlr', { pos: from });
-        }
-      }
-    } else if (this.state === 'crashing') {
-      this.crashTimer -= dt;
-      this.crashVel.y -= 9.2 * dt;
-      this.mesh.position.addScaledVector(this.crashVel, dt);
-      this.mesh.rotation.y += dt * 4.5;
-      this.mesh.rotation.z += dt * 1.6;
-      this.smokeTimer -= dt;
-      if (this.smokeTimer <= 0) {
-        this.smokeTimer = 0.06;
-        this._spawnPuff(this.mesh.position, Math.random() > 0.4 ? 0x282422 : 0xff8828, 3.8, 2.5);
-      }
-      if (this.crashTimer <= 0) {
-        this.state = 'destroyed';
-        this._spawnPuff(this.mesh.position, 0xffaa33, 12.0, 0.85);
-        this._spawnPuff(this.mesh.position, 0x332e2c, 9.5, 4.0);
-        this.player.screenShake = Math.max(this.player.screenShake || 0, 0.9);
-        this.worldGroup.remove(this.mesh);
-        this.mesh = null;
-        if (this.onDestroyed) this.onDestroyed();
-      }
+    const { turret } = this.model;
+    turret.lookAt(him.x, him.y + 0.8, him.z);
+    this.nextRound -= dt;
+    if (this.burst > 0 && this.nextRound <= 0) {
+      this.nextRound = 0.075;
+      this.burst -= 1;
+      turret.updateWorldMatrix(true, false);
+      const from = turret.localToWorld(new THREE.Vector3(0, 0, 1.25));
+      const back = Math.max(0, this.burst - 2) * 1.2;
+      const flat = Math.hypot(from.x - him.x, from.z - him.z) || 1;
+      const aim = _b.set(
+        him.x + ((from.x - him.x) / flat) * back + (Math.random() - 0.5) * 1.8,
+        him.y + (back ? 0 : 0.8),
+        him.z + ((from.z - him.z) / flat) * back + (Math.random() - 0.5) * 1.8
+      );
+      this.ballistics.fire({
+        origin: from,
+        direction: _dir.subVectors(aim, from).normalize(),
+        speed: 145,
+        damage: 3,
+        gravityScale: 0.12,
+        owner: 'enemy',
+        color: 0xff4632,
+        effectiveRange: 120,
+        maxDist: 160,
+        flash: 1.8,
+      });
+      this.audio.play('shotSlr', { pos: from, rate: 0.82 });
     }
   }
 
+  /* Spins out of control until it meets the ground. */
+  _crash(dt) {
+    const m = this.mesh;
+    const p = m.position;
+    this.falling += dt;
+    this.crashVel.y -= 6.5 * dt;
+    _a.copy(p);
+    p.addScaledVector(this.crashVel, dt);
+    m.rotation.y += Math.min(5.5, 1 + this.falling * 2.6) * dt;
+    m.rotation.z = Math.min(0.7, m.rotation.z + dt * 0.4);
+    m.rotation.x = Math.min(0.5, m.rotation.x + dt * 0.25);
+    this.flown = this.particles.wake(_a, p, this.flown, 0.8, BURNING);
+    if (p.y > this.heightAt(p.x, p.z) + 1 && this.falling < 6) return;
+
+    this.ballistics.blast(p.x, p.y, p.z, 3);
+    this.particles.fireball(p.x, p.y, p.z, 3.4);
+    this.ballistics.decals?.stampCrater(p.x, p.z, 2.6);
+    this.audio.play('explosion', { pos: p, vol: 1.2 });
+    this.player.addShake(0.5);
+    this.worldGroup.remove(m);
+    this.mesh = null;
+    this.wreckAt = p.clone();
+    this.wreckLeft = 2;
+    this.state = 'wreck';
+  }
+
   dispose() {
-    this.el.classList.add('hidden');
-    for (const r of this.rockets) this.worldGroup.remove(r.mesh);
-    this.rockets = [];
-    for (const p of this.puffs) {
-      this.worldGroup.remove(p.sp);
-      p.sp.material.dispose();
-    }
-    this.puffs = [];
-    if (this.mesh) {
-      this.worldGroup.remove(this.mesh);
-      this.mesh = null;
-    }
-    if (this.smokeTex) {
-      this.smokeTex.dispose();
-      this.smokeTex = null;
-    }
-    if (this.el && this.el.parentNode) this.el.parentNode.removeChild(this.el);
+    this.stop();
+    while (this.rockets.length) this._dropRocket(0);
+    this.el.remove();
   }
 }

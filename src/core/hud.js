@@ -1,425 +1,476 @@
-/* Shared HUD, Chapter Select, Pause, Subtitles, Suppression, AI World Tags,
-   Cutscene Letterbox Bars, Death & Complete overlays. */
+/* Everything on top of the picture: the combat display, subtitles, letterbox, loading screen and menus.
+   The combat display is refreshed every frame, so values go through dom.js, which writes only what has
+   changed. What can be seen follows from one place, _refresh(): the screen, and whether a cutscene plays. */
+import { escapeHtml, say, withKeys, writer } from './dom.js';
+import { drawContours, drawFrost } from './screen-art.js';
+import { weaponIcon } from './weapon-models.js';
+
 /* Feature panels stacked away from each screen corner, in order. Only visible ones take up space. */
 const PANEL_STACKS = [
-  { anchor: 'hud-top-left', edge: 'top', panels: ['artillery-hud', 'stealth-hud', 'cold-hud', 'river-hud', 'wave-hud'] },
+  { anchor: 'hud-top-left', edge: 'top', panels: ['mission-timer', 'artillery-hud', 'stealth-hud', 'disguise-hud', 'vip-hud', 'cold-hud', 'river-hud', 'wave-hud'] },
   { anchor: 'hud-bottom-left', edge: 'bottom', panels: ['altitude-hud', 'medic-hud', 'squad-orders-hud'] },
-  { anchor: 'hud-bottom-right', edge: 'bottom', panels: ['nvg-hud', 'arty-call-hud'] },
+  { anchor: 'hud-bottom-right', edge: 'bottom', panels: ['nvg-hud', 'gun-hud', 'arty-call-hud'] },
 ];
-const PANEL_GAP = 6;
+const PANEL_GAP = 14;
+
+/* data-do on a button: the callback it runs */
+const ACTIONS = {
+  settings: 'onOpenSettings',
+  credits: 'onOpenCredits',
+  difficulty: 'onToggleDifficulty',
+  quality: 'onCycleQuality',
+  mute: 'onToggleMute',
+  fullscreen: 'onToggleFullscreen',
+  resume: 'onResume',
+  checkpoint: 'onRestartCheckpoint',
+  restart: 'onRestartChapter',
+  next: 'onNextChapter',
+  menu: 'onOpenMenu',
+};
+
+const CONTROLS = [
+  ['Move', 'W|A|S|D'], ['Sprint', 'Shift'], ['Jump or vault', 'Space'], ['Crouch', 'C'], ['Lie down', 'Z'],
+  ['Fire', 'Left mouse'], ['Aim', 'Right mouse'], ['Lean while aiming', 'Q|E'], ['Swap shoulder', 'J'], ['Camera distance', 'Wheel'],
+  ['Reload', 'R'], ['Change weapon', '1|2|3|4'], ['Grenade, hold to cook', 'G'], ['Smoke', 'T'], ['Use or pick up', 'E'],
+  ['Binoculars', 'B'], ['Night vision', 'N'], ['Medic kit', 'H'], ['Squad: follow, hold, flank', 'V|X|N'], ['Artillery', 'Y'],
+  ['Graphics quality', 'Q'], ['Sound', 'M'], ['Full screen', 'F'], ['Frame rate', 'F3'],
+];
+
+const TIPS = [
+  'Hold the right mouse button to aim. Shots from the hip go wide, more so on the move.',
+  'Crouch [C] or lie down [Z] to hold the rifle steadier.',
+  'While aiming, lean around cover with [Q] and [E].',
+  'Smoke [T] hides you. They cannot see through it.',
+  'Hold [G] to cook a grenade, then let go to throw it.',
+  'Fire in short bursts. Long ones climb off the target.',
+  'Stop the radio man before he finishes his call.',
+  'Move the camera to your other shoulder with [J].',
+];
+
+const STANCES = {
+  stand: '<svg viewBox="0 0 24 24"><circle cx="12" cy="3.7" r="2.3"/><path d="M8.7 7h6.6l1 7.2h-1.9l-.7 8.3h-3.4l-.7-8.3H7.7z"/></svg>',
+  crouch: '<svg viewBox="0 0 24 24"><circle cx="12.6" cy="7.6" r="2.3"/><path d="M8.6 11h6.8l1.5 5h3.3v6.5h-2.7v-4h-4.4l-2.3 4H5.4l3-5.4z"/></svg>',
+  prone: '<svg viewBox="0 0 24 24"><circle cx="19.4" cy="14.2" r="2.2"/><path d="M1.8 19.6l.6-2.5 7.4-1.3 4.2-2.4 2.8 3.2h5.4v3z"/></svg>',
+};
+
+const FRAG = '<svg viewBox="0 0 24 24"><path d="M9 3h5l5 5-1.6 1.4L14 6.6V8.6a7 7 0 1 1-5 0z"/></svg>';
+const SMOKE = '<svg viewBox="0 0 24 24"><path d="M9.5 2.5h5l3.6 4.2-1.5 1.3L14 5.4V7.6h2.6v14H7.4v-14H10V5h-.5z"/></svg>';
+
+const IDS = [
+  'frost-vignette', 'ai-tags-layer', 'feature-hud', 'cutscene-bars', 'cs-skip-hint', 'gameplay-hud',
+  'hud-top-left', 'hud-chapter-tag', 'hud-objective', 'hud-counter',
+  'crosshair', 'ch-t', 'ch-b', 'ch-l', 'ch-r', 'hit-marker', 'hit-arcs', 'grenade-marks', 'reload-bar', 'reload-fill', 'ammo-note',
+  'hud-prompt', 'lock-hint', 'hud-bottom-left', 'stance', 'status-words', 'hp-fill', 'hp-loss',
+  'hud-bottom-right', 'weapon-slots', 'weapon-icon', 'weapon-name', 'ammo-mag', 'ammo-res', 'frags', 'frag-count', 'smokes', 'smoke-count',
+  'hud-toast', 'hud-subtitles', 'sub-speaker', 'sub-text', 'intro-card', 'intro-label', 'intro-title', 'intro-date',
+  'menu-overlay', 'chapter-grid', 'chapter-about', 'pause-overlay', 'pause-title', 'pause-goal', 'death-overlay',
+  'complete-overlay', 'complete-title', 'complete-line', 'complete-stats', 'complete-note', 'btn-next-chapter',
+  'loading-screen', 'loading-lines', 'loading-tag', 'loading-title', 'loading-text', 'loading-tip', 'loading-fill',
+];
+
+const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
+const properLabel = (label) => label.replace(/^CH /, 'Chapter ').replace(/^EXTRA/, 'Extra').replace(/^EPILOGUE/, 'Epilogue');
 
 export class HudSystem {
   constructor(root, callbacks = {}) {
     this.root = root;
     this.cb = callbacks;
+    this.screen = 'menu';
+    this.inCutscene = false;
+    this.grenades = []; // Live grenades, from physics: { x, z, kind, timeLeft }
     this.subtitleQueue = [];
     this.activeSubtitle = null;
     this.subtitleTimer = 0;
-    this.toastTimer = 0;
-    this.introTimer = 0;
+
+    this._icons = {};
     this._layoutTimer = 0;
-    this.hitArcList = []; // { angleDeg, age, life }
+    this._goalAge = 0;
+    this._health = this._loss = 1;
+    this._lossHold = 0;
+    this._slotsLeft = 0;
+    this._gap = 12;
+    this._hits = 0;
+    this._heading = 0; // Where the player looks, clockwise from north, in radians
 
     this._buildDom();
+    this._measure = () => { this._height = window.innerHeight; };
+    this._measure();
+    window.addEventListener('resize', this._measure);
+    this._refresh();
   }
 
   _buildDom() {
     this.root.innerHTML = `
-      <div id="damage-vignette"></div>
-      <div id="suppression-vignette"></div>
-      <div id="dizzy-vignette"></div>
-      <div id="frost-vignette"></div>
+      <canvas id="frost-vignette" class="hidden" width="1280" height="720"></canvas>
       <div id="ai-tags-layer"></div>
       <div id="feature-hud"></div>
 
-      <!-- Cutscene Letterbox Bars -->
-      <div id="cutscene-bars" class="hidden">
+      <div id="cutscene-bars">
         <div class="cs-bar cs-top"></div>
         <div class="cs-bar cs-bottom"></div>
-        <div id="cs-skip-hint">Press <kbd>Space</kbd> or <kbd>E</kbd> to skip</div>
+        <div id="cs-skip-hint"></div>
       </div>
 
-      <!-- Gameplay HUD -->
-      <div id="gameplay-hud" class="hidden">
+      <div id="gameplay-hud">
         <div id="hud-top-left">
           <div id="hud-chapter-tag"></div>
           <div id="hud-objective"></div>
           <div id="hud-counter"></div>
         </div>
 
-        <div id="hud-top-right">
-          <button id="btn-quality" class="pill-btn" title="Cycle Graphics (Q)">GFX: HIG</button>
-          <button id="btn-mute" class="pill-btn" title="Mute Audio (M)">SFX: ON</button>
-          <button id="btn-fullscreen" class="pill-btn" title="Fullscreen (F)">FS</button>
-          <button id="btn-pause" class="pill-btn" title="Pause (Esc)">PAUSE</button>
-          <div id="hud-fps">-- FPS</div>
-        </div>
-
-        <div id="crosshair">
-          <span class="ch-line ch-t"></span>
-          <span class="ch-line ch-b"></span>
-          <span class="ch-line ch-l"></span>
-          <span class="ch-line ch-r"></span>
-          <span class="ch-dot"></span>
-          <span id="hit-marker"></span>
+        <div id="aim-point">
+          <div id="crosshair"><i id="ch-t"></i><i id="ch-b"></i><i id="ch-l"></i><i id="ch-r"></i><i class="ch-dot"></i></div>
+          <svg id="hit-marker" viewBox="-20 -20 40 40"><path d="M-14-14l7.5 7.5M14-14l-7.5 7.5M-14 14l7.5-7.5M14 14l-7.5-7.5"/></svg>
           <div id="hit-arcs"></div>
+          <div id="grenade-marks"></div>
+          <div id="reload-bar"><i id="reload-fill"></i></div>
+          <div id="ammo-note"></div>
         </div>
 
-        <div id="hud-prompt" class="hidden"></div>
-        <div id="hud-toast" class="hidden"></div>
+        <div id="hud-prompt"></div>
+        <div id="lock-hint" class="hidden">Click to take control</div>
 
         <div id="hud-bottom-left">
-          <div class="stat-label">HEALTH</div>
-          <div class="bar-track"><div id="hp-fill"></div></div>
-          <div id="stance-badges">
-            <span id="badge-lowhp" class="hidden">WOUNDED</span>
-            <span id="badge-carry" class="hidden">CARRYING</span>
-            <span id="badge-prone" class="hidden">PRONE</span>
-            <span id="badge-crouch" class="hidden">CROUCH</span>
-            <span id="badge-reload" class="hidden">RELOADING</span>
-            <span id="badge-supp" class="hidden">SUPPRESSED</span>
-            <span id="badge-smoke" class="hidden">IN SMOKE</span>
+          <div id="stance"></div>
+          <div>
+            <div id="status-words"></div>
+            <div class="hp-track"><i id="hp-loss"></i><i id="hp-fill"></i></div>
           </div>
         </div>
 
         <div id="hud-bottom-right">
-          <div id="weapon-card-top">
-            <span id="weapon-icon"></span>
-            <div>
-              <div id="weapon-name" class="weapon-name">INSAS 5.56</div>
-              <div id="weapon-meta" class="weapon-meta">ASSAULT · EFF 100m</div>
-            </div>
-          </div>
           <div id="weapon-slots"></div>
-          <div class="ammo-row">
-            <div id="ammo-display"><span id="ammo-mag">20</span><span class="ammo-sep">/</span><span id="ammo-res">80</span></div>
-            <div id="grenade-count">G: 3</div>
-            <div id="smoke-count">T: 2</div>
+          <div id="weapon-icon"></div>
+          <div class="ammo-row"><span id="ammo-mag"></span><span id="ammo-res"></span></div>
+          <div class="kit-row">
+            <span id="weapon-name"></span>
+            <span id="frags" title="Grenades">${FRAG}<b id="frag-count"></b></span>
+            <span id="smokes" title="Smoke">${SMOKE}<b id="smoke-count"></b></span>
           </div>
-          <div id="lock-hint">Move mouse to aim · LMB fire · RMB aim · Esc pause</div>
         </div>
       </div>
 
-      <!-- Subtitles (visible in both gameplay and cutscenes) -->
-      <div id="hud-subtitles" class="hidden">
-        <span id="sub-speaker"></span>
-        <span id="sub-text"></span>
-      </div>
+      <div id="hud-subtitles"><span id="sub-speaker"></span><span id="sub-text"></span></div>
+      <div id="intro-card"><div id="intro-label"></div><div id="intro-title"></div><div id="intro-date"></div></div>
 
-      <!-- Chapter Intro Card -->
-      <div id="intro-card" class="hidden">
-        <div id="intro-date"></div>
-        <div id="intro-title"></div>
-      </div>
-
-      <!-- Main Menu / Chapter Select -->
       <div id="menu-overlay">
-        <div class="menu-backdrop">
+        <div class="menu-shade"></div>
+        <div class="menu-cover"></div>
+        <div class="menu-side">
           <header class="menu-header">
-            <div class="kicker">MAY – JULY 1999 · HIGH-ALTITUDE THIRD-PERSON</div>
-            <h1>KARGIL: RIDGE &amp; RESOLVE</h1>
-            <p class="disclaimer">
-              A fictional squad's story inspired by the 1999 Kargil conflict. CC0 Poly Haven PBR terrain/HDRI active; character meshes use articulated procedural rigs until GLB swaps.
-            </p>
+            <div class="kicker">May – July 1999</div>
+            <h1>Kargil <span>Ridge &amp; Resolve</span></h1>
           </header>
-
-          <div class="menu-toolbar">
-            <div class="toolbar-right">
-              <button id="menu-diff-btn" class="pill-btn">Difficulty: Kargil Hard</button>
-              <button id="menu-gfx-btn" class="pill-btn">Graphics: High</button>
-              <button id="menu-mute-btn" class="pill-btn">Audio: On</button>
-              <button id="menu-settings-btn" class="pill-btn">Settings</button>
-              <button id="menu-honour-btn" class="pill-btn">Roll of Honour (674)</button>
-              <a class="pill-btn link-btn" href="scene.html">Visual Scene</a>
-            </div>
-          </div>
-
           <div id="chapter-grid"></div>
-
-          <footer class="controls-strip">
-            <span><kbd>WASD</kbd> Move</span>
-            <span><kbd>Shift</kbd> Sprint</span>
-            <span><kbd>C</kbd> Crouch</span>
-            <span><kbd>Z</kbd> Prone</span>
-            <span><kbd>Space</kbd> Jump/Vault</span>
-            <span><kbd>RMB</kbd>+<kbd>Q</kbd>/<kbd>E</kbd> Lean</span>
-            <span><kbd>J</kbd> Swap Shoulder</span>
-            <span><kbd>1-3</kbd> Guns</span>
-            <span><kbd>G</kbd> Frag</span>
-            <span><kbd>T</kbd> Smoke</span>
-            <span><kbd>B</kbd> Binos</span>
+          <footer class="menu-foot">
+            <button data-do="settings">Settings</button>
+            <button data-do="difficulty" data-label="difficulty"></button>
+            <button data-do="quality" data-label="quality"></button>
+            <button data-do="mute" data-label="sound"></button>
+            <button data-do="fullscreen">Full screen</button>
+            <button data-do="credits">Roll of Honour (674)</button>
+            <a href="scene.html">Visual scene</a>
           </footer>
         </div>
-      </div>
-
-      <!-- Pause Overlay -->
-      <div id="pause-overlay" class="overlay-card hidden">
-        <div class="card-panel">
-          <div class="kicker">PAUSED</div>
-          <h2 id="pause-title"></h2>
-          <div class="card-actions">
-            <button id="btn-resume" class="primary-btn">Resume</button>
-            <button id="btn-restart-cp" class="ghost-btn">Restart Checkpoint</button>
-            <button id="btn-restart-ch" class="ghost-btn">Restart Chapter</button>
-            <button id="btn-pause-settings" class="ghost-btn">Settings</button>
-            <button id="btn-pause-menu" class="ghost-btn">Chapter Select</button>
-          </div>
-          <div class="pause-controls">
-            <kbd>WASD</kbd> Move · <kbd>Shift</kbd> Sprint · <kbd>C</kbd> Crouch · <kbd>Space</kbd> Jump/Vault ·
-            <kbd>LMB</kbd> Fire · <kbd>RMB/Tab</kbd> Aim · Aim + <kbd>Q</kbd>/<kbd>E</kbd> Lean · <kbd>J</kbd> Swap Shoulder · <kbd>G</kbd> Grenade · <kbd>B</kbd> Binoculars · <kbd>R</kbd> Reload · <kbd>Q</kbd> Graphics
-          </div>
+        <div class="menu-main">
+          <div id="chapter-about"></div>
+          <p class="disclaimer">A fictional squad’s story inspired by the 1999 Kargil conflict.</p>
         </div>
       </div>
 
-      <!-- Death Overlay -->
-      <div id="death-overlay" class="overlay-card hidden">
-        <div class="card-panel death-panel">
-          <div class="kicker">DOWN</div>
-          <h2>HOLD FAST, SEPOY</h2>
+      <div id="pause-overlay" class="overlay-card">
+        <div class="card-panel">
+          <div class="kicker">Paused</div>
+          <h2 id="pause-title"></h2>
+          <p id="pause-goal"></p>
+          <div class="card-actions">
+            <button class="primary-btn" data-do="resume">Resume</button>
+            <button class="ghost-btn" data-do="checkpoint">Restart checkpoint</button>
+            <button class="ghost-btn" data-do="restart">Restart chapter</button>
+            <button class="ghost-btn" data-do="settings">Settings</button>
+            <button class="ghost-btn" data-do="quality" data-label="quality"></button>
+            <button class="ghost-btn" data-do="mute" data-label="sound"></button>
+            <button class="ghost-btn" data-do="fullscreen">Full screen</button>
+            <button class="ghost-btn" data-do="menu">Chapter select</button>
+          </div>
+        </div>
+        <dl class="key-list">${CONTROLS.map(([what, keys]) => `<div><dt>${what}</dt><dd>${keys.split('|').map((k) => `<kbd>${k}</kbd>`).join('')}</dd></div>`).join('')}</dl>
+      </div>
+
+      <div id="death-overlay" class="overlay-card">
+        <div class="card-panel">
+          <div class="kicker">You are down</div>
+          <h2>Hold fast, sepoy</h2>
           <p>Returning to the last checkpoint.</p>
           <div class="card-actions">
-            <button id="btn-respawn" class="primary-btn">Respawn at Checkpoint</button>
-            <button id="btn-death-menu" class="ghost-btn">Chapter Select</button>
+            <button class="primary-btn" data-do="checkpoint">Respawn at checkpoint</button>
+            <button class="ghost-btn" data-do="menu">Chapter select</button>
           </div>
         </div>
       </div>
 
-      <!-- Chapter Complete Overlay -->
-      <div id="complete-overlay" class="overlay-card hidden">
-        <div class="card-panel">
-          <div class="kicker">CHAPTER COMPLETE</div>
+      <div id="complete-overlay" class="overlay-card">
+        <div class="card-panel is-wide">
+          <div class="kicker">Chapter complete</div>
           <h2 id="complete-title"></h2>
           <p id="complete-line"></p>
-          <div id="complete-stats" class="debrief-grid hidden"></div>
-          <div id="complete-note" class="historical-note hidden"></div>
-          <div class="card-actions">
-            <button id="btn-next-chapter" class="primary-btn">Next Chapter</button>
-            <button id="btn-replay-chapter" class="ghost-btn">Replay</button>
-            <button id="btn-complete-menu" class="ghost-btn">Chapter Select</button>
+          <div id="complete-stats" class="debrief-grid"></div>
+          <div id="complete-note" class="historical-note"></div>
+          <div class="card-actions is-row">
+            <button id="btn-next-chapter" class="primary-btn" data-do="next">Next chapter</button>
+            <button class="ghost-btn" data-do="restart">Replay</button>
+            <button class="ghost-btn" data-do="menu">Chapter select</button>
           </div>
+        </div>
+      </div>
+
+      <div id="hud-toast" role="status"></div>
+
+      <div id="loading-screen" class="hidden">
+        <canvas id="loading-lines" width="1280" height="720"></canvas>
+        <div class="loading-text">
+          <div id="loading-tag" class="kicker"></div>
+          <h2 id="loading-title"></h2>
+          <p id="loading-text"></p>
+        </div>
+        <div class="loading-foot">
+          <div id="loading-tip"></div>
+          <div class="loading-track"><i id="loading-fill"></i></div>
         </div>
       </div>
     `;
+    this.dom = writer(this.root, IDS);
+    this.els = this.dom.els;
 
-    const q = (id) => this.root.querySelector(`#${id}`);
-    this.els = {
-      damageVignette: q('damage-vignette'),
-      suppressionVignette: q('suppression-vignette'),
-      aiTagsLayer: q('ai-tags-layer'),
-      featureHud: q('feature-hud'),
-      cutsceneBars: q('cutscene-bars'),
-      skipHint: q('cs-skip-hint'),
-      gameplayHud: q('gameplay-hud'),
-      chapterTag: q('hud-chapter-tag'),
-      objective: q('hud-objective'),
-      counter: q('hud-counter'),
-      btnQuality: q('btn-quality'),
-      btnMute: q('btn-mute'),
-      btnPause: q('btn-pause'),
-      fps: q('hud-fps'),
-      crosshair: q('crosshair'),
-      hitMarker: q('hit-marker'),
-      hitArcs: q('hit-arcs'),
-      prompt: q('hud-prompt'),
-      toast: q('hud-toast'),
-      subWrap: q('hud-subtitles'),
-      subSpeaker: q('sub-speaker'),
-      subText: q('sub-text'),
-      hpFill: q('hp-fill'),
-      dizzyVignette: q('dizzy-vignette'),
-      frostVignette: q('frost-vignette'),
-      badgeLowHp: q('badge-lowhp'),
-      badgeCarry: q('badge-carry'),
-      badgeProne: q('badge-prone'),
-      badgeCrouch: q('badge-crouch'),
-      badgeReload: q('badge-reload'),
-      badgeSupp: q('badge-supp'),
-      badgeSmoke: q('badge-smoke'),
-      grenadeCount: q('grenade-count'),
-      smokeCount: q('smoke-count'),
-      weaponIcon: q('weapon-icon'),
-      weaponName: q('weapon-name'),
-      weaponMeta: q('weapon-meta'),
-      weaponSlots: q('weapon-slots'),
-      ammoMag: q('ammo-mag'),
-      ammoRes: q('ammo-res'),
-      lockHint: q('lock-hint'),
-      introCard: q('intro-card'),
-      introDate: q('intro-date'),
-      introTitle: q('intro-title'),
-      menuOverlay: q('menu-overlay'),
-      chapterGrid: q('chapter-grid'),
-      menuGfxBtn: q('menu-gfx-btn'),
-      menuMuteBtn: q('menu-mute-btn'),
-      menuDiffBtn: q('menu-diff-btn'),
-      pauseOverlay: q('pause-overlay'),
-      pauseTitle: q('pause-title'),
-      deathOverlay: q('death-overlay'),
-      completeOverlay: q('complete-overlay'),
-      completeTitle: q('complete-title'),
-      completeLine: q('complete-line'),
-      completeStats: q('complete-stats'),
-      completeNote: q('complete-note'),
-      btnNextChapter: q('btn-next-chapter'),
-    };
+    const pool = (box, count, html) => Array.from({ length: count }, () => {
+      box.insertAdjacentHTML('beforeend', html);
+      return { el: box.lastElementChild, left: 0, bearing: 0 };
+    });
+    this._arcs = pool(this.els['hit-arcs'], 4, '<svg class="hit-arc" viewBox="-60 -60 120 120"><path d="M-32-45A55 55 0 0 1 32-45A74 74 0 0 0-32-45Z"/></svg>');
+    this._nades = pool(this.els['grenade-marks'], 3, `<div class="nade-mark"><i></i><span>${FRAG}</span></div>`);
 
-    q('menu-diff-btn').onclick = () => this.cb.onToggleDifficulty && this.cb.onToggleDifficulty();
-    q('menu-settings-btn').onclick = () => this.cb.onOpenSettings && this.cb.onOpenSettings();
-    q('btn-pause-settings').onclick = () => this.cb.onOpenSettings && this.cb.onOpenSettings();
-    q('menu-honour-btn').onclick = () => this.cb.onOpenCredits && this.cb.onOpenCredits();
-
-    q('btn-quality').onclick = () => this.cb.onCycleQuality && this.cb.onCycleQuality();
-    q('menu-gfx-btn').onclick = () => this.cb.onCycleQuality && this.cb.onCycleQuality();
-    q('btn-mute').onclick = () => this.cb.onToggleMute && this.cb.onToggleMute();
-    q('menu-mute-btn').onclick = () => this.cb.onToggleMute && this.cb.onToggleMute();
-    q('btn-fullscreen').onclick = () => this.cb.onToggleFullscreen && this.cb.onToggleFullscreen();
-    q('btn-pause').onclick = () => this.cb.onPause && this.cb.onPause();
-    q('btn-resume').onclick = () => this.cb.onResume && this.cb.onResume();
-    q('btn-restart-cp').onclick = () => this.cb.onRestartCheckpoint && this.cb.onRestartCheckpoint();
-    q('btn-restart-ch').onclick = () => this.cb.onRestartChapter && this.cb.onRestartChapter();
-    q('btn-pause-menu').onclick = () => this.cb.onOpenMenu && this.cb.onOpenMenu();
-    q('btn-respawn').onclick = () => this.cb.onRestartCheckpoint && this.cb.onRestartCheckpoint();
-    q('btn-death-menu').onclick = () => this.cb.onOpenMenu && this.cb.onOpenMenu();
-    q('btn-next-chapter').onclick = () => this.cb.onNextChapter && this.cb.onNextChapter();
-    q('btn-replay-chapter').onclick = () => this.cb.onRestartChapter && this.cb.onRestartChapter();
-    q('btn-complete-menu').onclick = () => this.cb.onOpenMenu && this.cb.onOpenMenu();
-  }
-
-  getFeatureContainer() {
-    return this.els.featureHud;
-  }
-
-  getAiTagsContainer() {
-    return this.els.aiTagsLayer;
-  }
-
-  clearFeatureContainer() {
-    this.els.featureHud.innerHTML = '';
-    this.els.aiTagsLayer.innerHTML = '';
-    this.setSmokeConcealed(false);
-  }
-
-  setCutsceneMode(active, skipHint = null) {
-    if (skipHint) this.els.skipHint.innerHTML = skipHint;
-    this.els.cutsceneBars.classList.toggle('hidden', !active);
-    this.els.gameplayHud.classList.toggle('hidden', active);
-    if (active) this.els.aiTagsLayer.innerHTML = '';
-  }
-
-  setPeacefulMode(flag) {
-    this.els.gameplayHud.classList.toggle('is-peaceful', !!flag);
-    if (flag) {
-      this.els.aiTagsLayer.innerHTML = '';
-      this.els.crosshair.classList.add('hidden');
-    } else {
-      this.els.crosshair.classList.remove('hidden');
-    }
-  }
-
-  setCrosshairVisible(visible) {
-    this.els.crosshair.classList.toggle('hidden', !visible);
-  }
-
-  setQualityLabel(tier) {
-    const up = tier.toUpperCase();
-    const cap = tier.charAt(0).toUpperCase() + tier.slice(1);
-    this.els.btnQuality.textContent = `GFX: ${up.slice(0, 3)}`;
-    this.els.menuGfxBtn.textContent = `Graphics: ${cap}`;
-  }
-
-  setMuteLabel(muted) {
-    this.els.btnMute.textContent = muted ? 'SFX: OFF' : 'SFX: ON';
-    this.els.menuMuteBtn.textContent = muted ? 'Audio: Off' : 'Audio: On';
-  }
-
-  setDifficultyLabel(mode) {
-    this.els.menuDiffBtn.textContent =
-      mode === 'standard' ? 'Difficulty: Standard' : 'Difficulty: Kargil Hard';
-  }
-
-  renderChapterGrid(chapters, progress) {
-    this.els.chapterGrid.innerHTML = '';
-
-    chapters.forEach((ch, idx) => {
-      const prev = idx === 0 ? null : chapters[idx - 1];
-      const completed = progress.completed.includes(ch.id);
-      const seqUnlocked = !prev || progress.completed.includes(prev.id);
-      const playable = !!ch.playable;
-      const unlocked = playable && seqUnlocked;
-
-      const card = document.createElement('button');
-      card.className = `chapter-card ${playable ? 'is-playable' : 'is-planned'} ${completed ? 'is-done' : ''}`;
-      card.disabled = !unlocked;
-
-      const statusLabel = !playable ? 'NEXT UP' : completed ? 'COMPLETED' : unlocked ? 'PLAYABLE' : 'LOCKED';
-
-      card.innerHTML = `
-        <div class="ch-meta">
-          <span class="ch-num">${ch.label}</span>
-          <span class="ch-status">${statusLabel}</span>
-        </div>
-        <div class="ch-title">${ch.title}</div>
-        <div class="ch-date">${ch.date}</div>
-        <div class="ch-desc">${ch.synopsis}</div>
-        ${ch.feature ? `<div class="ch-feature">Feature: ${ch.feature}</div>` : ''}
-      `;
-      if (unlocked) card.onclick = () => this.cb.onSelectChapter && this.cb.onSelectChapter(ch.id);
-      this.els.chapterGrid.appendChild(card);
+    this.root.addEventListener('click', (e) => {
+      const action = ACTIONS[e.target.closest('[data-do]')?.dataset.do];
+      if (action) this.cb[action]?.();
     });
   }
 
+  /* ---------------- what can be seen */
+
+  /* mode: 'menu', 'playing', 'pause', 'death' or 'complete' */
   showScreen(mode) {
-    this.els.menuOverlay.classList.toggle('hidden', mode !== 'menu');
-    this.els.gameplayHud.classList.toggle('hidden', mode === 'menu');
-    this.els.pauseOverlay.classList.toggle('hidden', mode !== 'pause');
-    this.els.deathOverlay.classList.toggle('hidden', mode !== 'death');
-    this.els.completeOverlay.classList.toggle('hidden', mode !== 'complete');
-    if (mode === 'menu') {
-      this.els.cutsceneBars.classList.add('hidden');
-      this.els.aiTagsLayer.innerHTML = '';
+    this.screen = mode;
+    if (mode === 'menu') this.inCutscene = false;
+    this._refresh();
+    clearTimeout(this._focusLater);
+    const card = this.els[`${mode}-overlay`];
+    if (!card || mode === 'menu') return;
+    // Space and Enter then work the main button. After a fall, not before he has hit the ground
+    const focus = () => card.querySelector('.primary-btn:not(.hidden)')?.focus({ preventScroll: true });
+    this._focusLater = setTimeout(focus, mode === 'death' ? 1500 : 0);
+  }
+
+  /* skipHint: HTML saying how to skip. Left out, the last one stays. */
+  setCutsceneMode(active, skipHint = null) {
+    this.inCutscene = !!active;
+    if (skipHint) this.dom.html('cs-skip-hint', skipHint);
+    if (active) this.dom.toggle('intro-card', 'is-on', false);
+    this._refresh();
+  }
+
+  /* No weapon, no wounds: only prompts, subtitles and the objective. */
+  setPeacefulMode(flag) {
+    this.root.classList.toggle('is-peaceful', !!flag);
+  }
+
+  setCrosshairVisible(visible) {
+    this.dom.show('crosshair', visible);
+  }
+
+  _refresh() {
+    const { dom, screen, inCutscene } = this;
+    const fighting = screen === 'playing' && !inCutscene;
+    for (const name of ['menu', 'pause', 'death', 'complete']) dom.show(`${name}-overlay`, screen === name);
+    dom.show('gameplay-hud', fighting);
+    dom.show('ai-tags-layer', fighting);
+    dom.show('hud-toast', fighting || screen === 'menu');
+    dom.toggle('cutscene-bars', 'is-on', inCutscene && screen !== 'menu');
+    this.root.classList.toggle('show-panels', fighting);
+  }
+
+  getFeatureContainer() {
+    return this.els['feature-hud'];
+  }
+
+  getAiTagsContainer() {
+    return this.els['ai-tags-layer'];
+  }
+
+  clearFeatureContainer() {
+    this.els['feature-hud'].innerHTML = '';
+    this.grenades = [];
+    for (const arc of this._arcs) this._place(arc, 0, 0);
+    this.setSmokeConcealed(false);
+    this.setFrostLevel(0);
+    this._health = this._loss = 1;
+  }
+
+  /* ---------------- menus */
+
+  _label(name, text) {
+    for (const el of this.root.querySelectorAll(`[data-label="${name}"]`)) el.textContent = text;
+  }
+
+  setQualityLabel(tier) {
+    this._label('quality', `Graphics: ${tier.charAt(0).toUpperCase()}${tier.slice(1)}`);
+  }
+
+  setMuteLabel(muted) {
+    this._label('sound', muted ? 'Sound: Off' : 'Sound: On');
+  }
+
+  setDifficultyLabel(mode) {
+    this._label('difficulty', mode === 'standard' ? 'Difficulty: Standard' : 'Difficulty: Kargil Hard');
+  }
+
+  /* While the scene behind the menu is being prepared, a plain background stands in for it. */
+  setBackdropReady(ready) {
+    this.dom.toggle('menu-overlay', 'is-bare', !ready);
+  }
+
+  renderChapterGrid(chapters, progress) {
+    const done = new Set(progress.completed);
+    const rows = chapters.map((ch, i) => {
+      // Extra chapters never lock the main story: everything waits only for the main chapter before it
+      const before = chapters.slice(0, i).reverse().find((c) => !c.extra);
+      return { ch, before, done: done.has(ch.id), open: !!ch.playable && (!before || done.has(before.id)) };
+    });
+    const next = rows.find((r) => r.open && !r.done) || rows[0];
+    this.els['chapter-grid'].replaceChildren(...rows.map((row) => {
+      const el = document.createElement('button');
+      el.className = `chapter-row${row.open ? '' : ' is-locked'}${row.done ? ' is-done' : ''}${row === next ? ' is-next' : ''}`;
+      if (!row.open) el.setAttribute('aria-disabled', 'true');
+      el.innerHTML = `
+        <span class="ch-num">${properLabel(row.ch.label)}</span>
+        <span class="ch-title">${escapeHtml(row.ch.title)}</span>
+        <span class="ch-state">${row.done ? 'Done' : row.open ? '' : 'Locked'}</span>`;
+      el.onpointerenter = el.onfocus = () => this._describe(row);
+      if (row.open) el.onclick = () => this.cb.onSelectChapter?.(row.ch.id);
+      return el;
+    }));
+    this._describe(next);
+  }
+
+  _describe({ ch, before, done, open }) {
+    const about = this.els['chapter-about'];
+    about.innerHTML = `
+      <div class="kicker">${properLabel(ch.label)} · ${escapeHtml(ch.date)}</div>
+      <h2>${escapeHtml(ch.title)}</h2>
+      <p>${withKeys(ch.synopsis)}</p>
+      ${ch.feature ? `<p class="about-feature">${escapeHtml(ch.feature)}</p>` : ''}
+      ${open ? `<button class="primary-btn">${done ? 'Play again' : 'Start'}</button>` : `<p class="about-locked">Finish ${before ? properLabel(before.label) : 'the chapter before'} first.</p>`}`;
+    const start = about.querySelector('button');
+    if (start) start.onclick = () => this.cb.onSelectChapter?.(ch.id);
+  }
+
+  showPause(title) {
+    this.dom.text('pause-title', properLabel(title));
+    this.els['pause-goal'].innerHTML = this.inCutscene ? '' : this.els['hud-objective'].innerHTML;
+    this.showScreen('pause');
+  }
+
+  showComplete(title, endingLine, hasNextPlayable, historicalNote = '', stats = null) {
+    const { dom } = this;
+    dom.text('complete-title', properLabel(title));
+    dom.text('complete-line', endingLine || '');
+    dom.html('complete-stats', !stats ? '' : [
+      ['Accuracy', stats.accuracy, `${stats.shots} hit`],
+      ['Hostiles down', stats.kills],
+      ['Headshots', stats.headshots],
+      ['Time', stats.time],
+      ['Positions marked', stats.spotted],
+      ['Backup calls stopped', stats.backupsStopped],
+      ['Grenades', stats.fragsUsed],
+      ['Smoke', stats.smokeUsed],
+    ].map(([name, value, extra]) => `<div><strong>${value}</strong><span>${name}${extra ? ` · ${extra}` : ''}</span></div>`).join(''));
+    dom.show('complete-stats', !!stats);
+    dom.text('complete-note', historicalNote);
+    dom.show('complete-note', !!historicalNote);
+    dom.show('btn-next-chapter', hasNextPlayable);
+    this.showScreen('complete');
+  }
+
+  /* ---------------- loading. The bar moves by itself for seconds at a time, because the page is busy. */
+
+  showLoading({ label, title, date, synopsis }) {
+    const { dom, els } = this;
+    clearTimeout(this._loadingOff);
+    if (!this._linesDrawn) {
+      this._linesDrawn = true;
+      drawContours(els['loading-lines']);
     }
+    dom.text('loading-tag', `${properLabel(label)} · ${date}`);
+    dom.text('loading-title', title);
+    this._say('loading-text', synopsis);
+    this._say('loading-tip', TIPS[Math.floor(Math.random() * TIPS.length)]);
+    els['loading-screen'].classList.remove('hidden', 'is-leaving');
+    els['loading-fill'].style.transition = 'none';
+    this.setLoading(0.02);
+    void els['loading-fill'].offsetWidth; // Starts the bar from the left
+    els['loading-fill'].style.transition = '';
+    this.setLoading(0.35);
+  }
+
+  /* share: 0 to 1 */
+  setLoading(share) {
+    this.els['loading-fill'].style.transform = `scaleX(${share})`;
+  }
+
+  hideLoading() {
+    const screen = this.els['loading-screen'];
+    if (screen.classList.contains('hidden')) return;
+    screen.classList.add('is-leaving');
+    clearTimeout(this._loadingOff);
+    this._loadingOff = setTimeout(() => screen.classList.add('hidden'), 700);
+  }
+
+  /* ---------------- words on screen */
+
+  _say(id, text) {
+    return say(this.els[id], text);
   }
 
   showIntro(label, title, date) {
-    this.els.introDate.textContent = `${label} · ${date}`;
-    this.els.introTitle.textContent = title;
-    this.els.introCard.classList.remove('hidden', 'fade-out');
-    this.introTimer = 3.2;
+    this.dom.text('intro-label', properLabel(label));
+    this.dom.text('intro-title', title);
+    this.dom.text('intro-date', date);
+    this.dom.toggle('intro-card', 'is-on', false);
+    void this.els['intro-card'].offsetWidth; // Runs its animation again
+    this.dom.toggle('intro-card', 'is-on', true);
   }
 
   setChapterMeta(tag, objective = '', counter = '') {
-    this.els.chapterTag.textContent = tag;
-    this.els.objective.textContent = objective;
-    this.els.counter.textContent = counter;
+    this.dom.text('hud-chapter-tag', tag);
+    this.setObjective(objective, counter);
   }
 
   setObjective(objective, counter = '') {
-    this.els.objective.textContent = objective;
-    this.els.counter.textContent = counter;
-  }
-
-  setSmokeConcealed(flag) {
-    if (this.els.badgeSmoke) this.els.badgeSmoke.classList.toggle('hidden', !flag);
-  }
-
-  setFrostLevel(level = 0) {
-    if (this.els.frostVignette) {
-      this.els.frostVignette.style.opacity = Math.max(0, Math.min(0.85, level)).toFixed(2);
-    }
+    this._say('hud-counter', counter);
+    if (!this._say('hud-objective', objective)) return;
+    this._goalAge = 0;
+    this.els['hud-objective'].animate([{ opacity: 0, transform: 'translateX(-0.8rem)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' });
   }
 
   setPrompt(text = '') {
-    if (!text) this.els.prompt.classList.add('hidden');
-    else {
-      this.els.prompt.textContent = text;
-      this.els.prompt.classList.remove('hidden');
-    }
+    if (text) this._say('hud-prompt', text);
+    this.dom.toggle('hud-prompt', 'is-on', !!text);
   }
 
-  showToast(text, duration = 2.4) {
-    this.els.toast.textContent = text;
-    this.els.toast.classList.remove('hidden');
-    this.toastTimer = duration;
+  showToast(text, seconds = 2.4) {
+    this._say('hud-toast', text);
+    this.dom.toggle('hud-toast', 'is-on', true);
+    clearTimeout(this._toastOff);
+    this._toastOff = setTimeout(() => this.dom.toggle('hud-toast', 'is-on', false), seconds * 1000);
   }
 
   queueSubtitle(speaker, text, duration = 4.0) {
@@ -429,168 +480,205 @@ export class HudSystem {
   setImmediateSubtitle(speaker, text, duration = 4.0) {
     this.activeSubtitle = { speaker, text, duration };
     this.subtitleTimer = duration;
-    this.els.subSpeaker.textContent = speaker;
-    this.els.subText.textContent = text;
-    this.els.subWrap.classList.remove('hidden');
-    if (this.cb.onSpeak) this.cb.onSpeak(speaker, text);
+    this.dom.text('sub-speaker', speaker);
+    this.dom.text('sub-text', text);
+    this.dom.toggle('hud-subtitles', 'is-on', true);
+    this.cb.onSpeak?.(speaker, text);
   }
 
   clearSubtitles() {
     this.subtitleQueue = [];
-    this.activeSubtitle = null;
+    this._endSubtitle();
     this.subtitleTimer = 0;
-    this.els.subWrap.classList.add('hidden');
-    if (this.cb.onStopVoice) this.cb.onStopVoice();
+    this.cb.onStopVoice?.();
   }
 
-  showPause(title) {
-    this.els.pauseTitle.textContent = title;
-    this.showScreen('pause');
+  _endSubtitle() {
+    this.activeSubtitle = null;
+    this.dom.toggle('hud-subtitles', 'is-on', false);
   }
 
-  showComplete(title, endingLine, hasNextPlayable, historicalNote = '', stats = null) {
-    this.els.completeTitle.textContent = title;
-    this.els.completeLine.textContent = endingLine || '';
-    if (stats) {
-      this.els.completeStats.innerHTML = `
-        <div><span>ACCURACY</span><strong>${stats.accuracy} (${stats.shots})</strong></div>
-        <div><span>HEADSHOTS</span><strong>${stats.headshots}</strong></div>
-        <div><span>HOSTILES DOWN</span><strong>${stats.kills}</strong></div>
-        <div><span>POSITIONS MARKED</span><strong>${stats.spotted}</strong></div>
-        <div><span>SMOKE / FRAGS</span><strong>${stats.smokeUsed} / ${stats.fragsUsed}</strong></div>
-        <div><span>BACKUPS STOPPED</span><strong>${stats.backupsStopped}</strong></div>
-        <div><span>TIME TAKEN</span><strong>${stats.time}</strong></div>
-      `;
-      this.els.completeStats.classList.remove('hidden');
-    } else {
-      this.els.completeStats.classList.add('hidden');
+  /* ---------------- in the fight */
+
+  setSmokeConcealed(flag) {
+    this._inSmoke = !!flag;
+  }
+
+  /* Ice at the edges of the screen, 0 to 1. */
+  setFrostLevel(level = 0) {
+    const shown = level > 0.01;
+    if (shown && !this._frostDrawn) {
+      this._frostDrawn = true;
+      drawFrost(this.els['frost-vignette']);
     }
-    if (historicalNote) {
-      this.els.completeNote.textContent = historicalNote;
-      this.els.completeNote.classList.remove('hidden');
-    } else {
-      this.els.completeNote.classList.add('hidden');
-    }
-    this.els.btnNextChapter.classList.toggle('hidden', !hasNextPlayable);
-    this.showScreen('complete');
+    this.dom.show('frost-vignette', shown);
+    if (shown) this.dom.style('frost-vignette', 'opacity', clamp(level * 1.25, 0, 1).toFixed(2));
   }
 
-  triggerHitArc(angleDeg = 0) {
-    this.hitArcList.push({ angleDeg, age: 0, life: 1.15 });
-    if (this.hitArcList.length > 4) this.hitArcList.shift();
+  onShot() {
+    this.els['ammo-mag'].animate([{ transform: 'translateY(-0.14rem)', opacity: 0.6 }, { transform: 'none', opacity: 1 }], { duration: 110 });
   }
 
-  _layoutPanels() {
-    if (this.els.gameplayHud.classList.contains('hidden')) return;
-    for (const { anchor, edge, panels } of PANEL_STACKS) {
-      const box = this.root.querySelector(`#${anchor}`).getBoundingClientRect();
-      if (!box.height) continue;
-      let offset = (edge === 'top' ? box.bottom : window.innerHeight - box.top) + PANEL_GAP;
-      for (const id of panels) {
-        const el = this.els.featureHud.querySelector(`#${id}`);
-        if (!el || !el.offsetHeight) continue;
-        el.style[edge] = `${Math.round(offset)}px`;
-        offset += el.offsetHeight + PANEL_GAP;
-      }
-    }
+  /* A round from this side, in degrees clockwise from where he looks. */
+  triggerHitArc(degrees = 0) {
+    const arc = this._arcs.reduce((a, b) => (b.left < a.left ? b : a));
+    arc.bearing = this._heading + (degrees * Math.PI) / 180;
+    arc.left = 1.3;
   }
 
-  update(dt, player, fps, pointerLocked) {
+  _place(mark, turn, opacity) {
+    mark.el.style.transform = `rotate(${turn.toFixed(3)}rad)`;
+    mark.el.style.opacity = opacity.toFixed(2);
+  }
+
+  update(dt, player, pointerLocked) {
     this._layoutTimer -= dt;
     if (this._layoutTimer <= 0) {
       this._layoutTimer = 0.2;
       this._layoutPanels();
     }
-    const pct = Math.max(0, Math.min(100, (player.health / player.maxHealth) * 100));
-    this.els.hpFill.style.width = `${pct}%`;
-    this.els.hpFill.style.background = pct > 50 ? '#7fc97f' : pct > 25 ? '#e6a84c' : '#e2563a';
+    this._updateSubtitles(dt);
+    if (this.screen !== 'playing' || this.inCutscene) return;
+    this._goalAge += dt;
+    this.dom.toggle('hud-top-left', 'is-calm', this._goalAge > 10);
+    this.dom.show('lock-hint', !pointerLocked);
+    this._updateSoldier(dt, player);
+    this._updateAim(dt, player);
+  }
 
-    this.els.ammoMag.textContent = String(player.ammo);
-    this.els.ammoRes.textContent = String(player.reserve);
-    this.els.grenadeCount.textContent = `G: ${player.grenades}`;
-    if (this.els.smokeCount) this.els.smokeCount.textContent = `T: ${player.smokeGrenades ?? 0}`;
-    if (this.els.badgeProne) this.els.badgeProne.classList.toggle('hidden', !player.prone);
-    if (this.els.badgeCarry) this.els.badgeCarry.classList.toggle('hidden', !player.carrying);
-    if (this.els.badgeLowHp) this.els.badgeLowHp.classList.toggle('hidden', (player.dizzyLevel || 0) < 0.2);
-    if (this.els.dizzyVignette) {
-      const dz = player.dizzyLevel || 0;
-      const pulse = dz > 0.02 ? dz * (0.58 + 0.34 * Math.sin(performance.now() * 0.0062)) : 0;
-      this.els.dizzyVignette.style.opacity = pulse.toFixed(2);
-    }
-
-    // Update curved directional red hit arcs around crosshair
-    if (this.els.hitArcs) {
-      let arcHtml = '';
-      for (let i = this.hitArcList.length - 1; i >= 0; i--) {
-        const a = this.hitArcList[i];
-        a.age += dt;
-        if (a.age >= a.life) {
-          this.hitArcList.splice(i, 1);
-          continue;
-        }
-        const op = Math.max(0, 1 - a.age / a.life).toFixed(2);
-        arcHtml += `<svg class="hit-arc" viewBox="0 0 120 120" style="transform:translate(-50%,-50%) rotate(${a.angleDeg.toFixed(1)}deg);opacity:${op}">
-          <path d="M 38 16 A 48 48 0 0 1 82 16" fill="none" stroke="#ff3d2e" stroke-width="5" stroke-linecap="round"/>
-        </svg>`;
-      }
-      this.els.hitArcs.innerHTML = arcHtml;
-    }
-    const activeWep = player.getActiveWeapon ? player.getActiveWeapon() : null;
-    if (activeWep) {
-      this.els.weaponName.textContent = activeWep.name;
-      this.els.weaponMeta.textContent = `${activeWep.role} · EFF ${activeWep.effectiveRange}m`;
-      this.els.weaponIcon.innerHTML = activeWep.icon;
-      if (player.weapons) {
-        this.els.weaponSlots.innerHTML = player.weapons
-          .filter((slot) => slot.unlocked !== false)
-          .map(
-            (slot) =>
-              `<span class="wep-slot ${slot.def.id === activeWep.id ? 'is-active' : ''}">${slot.def.slot} ${slot.def.name.split(' ')[0]}</span>`
-          )
-          .join('');
-      }
-    }
-    this.els.badgeCrouch.classList.toggle('hidden', !player.crouching);
-    this.els.badgeReload.classList.toggle('hidden', !player.reloading);
-    this.els.badgeSupp.classList.toggle('hidden', player.suppression < 0.35);
-    this.els.fps.textContent = `${fps} FPS`;
-
-    this.els.crosshair.style.scale = String(1 + player.bloom * 0.7); // Opens up in long bursts
-    this.els.crosshair.classList.toggle('aiming', player.aiming);
-    this.els.crosshair.classList.toggle('moving', player.sprinting);
-    this.els.hitMarker.style.opacity = String(player.hitMarker);
-    this.els.hitMarker.style.borderColor = player.hitMarkerHead ? '#ffcf48' : '#ff6b4a';
-    this.els.damageVignette.style.opacity = String(player.damageFlash * 0.72);
-    this.els.suppressionVignette.style.opacity = String(player.suppression * 0.62);
-
-    this.els.lockHint.textContent = pointerLocked
-      ? '360° look locked · LMB fire · RMB aim · Esc pause'
-      : 'Click canvas to lock 360° mouse look · Esc pause';
-
-    if (this.toastTimer > 0) {
-      this.toastTimer -= dt;
-      if (this.toastTimer <= 0) this.els.toast.classList.add('hidden');
-    }
-    if (this.introTimer > 0) {
-      this.introTimer -= dt;
-      if (this.introTimer < 0.8) this.els.introCard.classList.add('fade-out');
-      if (this.introTimer <= 0) this.els.introCard.classList.add('hidden');
-    }
+  _updateSubtitles(dt) {
     if (this.activeSubtitle) {
       this.subtitleTimer -= dt;
-      const voiceBusy = this.cb.isSpeaking && this.cb.isSpeaking() && this.subtitleTimer > -12;
-      if (this.subtitleTimer <= 0 && !voiceBusy) {
-        this.activeSubtitle = null;
-        this.els.subWrap.classList.add('hidden');
-      }
+      const voiceBusy = this.cb.isSpeaking?.() && this.subtitleTimer > -12;
+      if (this.subtitleTimer <= 0 && !voiceBusy) this._endSubtitle();
     }
     if (!this.activeSubtitle && this.subtitleQueue.length > 0) {
-      this.activeSubtitle = this.subtitleQueue.shift();
-      this.subtitleTimer = this.activeSubtitle.duration;
-      this.els.subSpeaker.textContent = this.activeSubtitle.speaker;
-      this.els.subText.textContent = this.activeSubtitle.text;
-      this.els.subWrap.classList.remove('hidden');
-      if (this.cb.onSpeak) this.cb.onSpeak(this.activeSubtitle.speaker, this.activeSubtitle.text);
+      const { speaker, text, duration } = this.subtitleQueue.shift();
+      this.setImmediateSubtitle(speaker, text, duration);
+    }
+  }
+
+  /* Health, stance, weapon and what he carries. */
+  _updateSoldier(dt, player) {
+    const { dom } = this;
+    const health = clamp(player.health / player.maxHealth, 0, 1);
+    // What he has just lost stays red for a moment, then drains away
+    if (health < this._health) this._lossHold = 0.45;
+    this._lossHold -= dt;
+    this._loss = this._lossHold > 0 && health < this._loss ? this._loss : Math.max(health, this._loss - dt * 0.9);
+    this._health = health;
+    dom.style('hp-fill', 'transform', `scaleX(${health.toFixed(3)})`);
+    dom.style('hp-loss', 'transform', `scaleX(${this._loss.toFixed(3)})`);
+    dom.html('stance', STANCES[player.prone ? 'prone' : player.crouching ? 'crouch' : 'stand']);
+    const words = [];
+    if (player.carrying) words.push('Carrying');
+    if (player.dizzyLevel > 0.2) words.push('Wounded');
+    if (player.suppression > 0.35) words.push('Suppressed');
+    if (this._inSmoke) words.push('In smoke');
+    dom.text('status-words', words.join(' · '));
+    dom.toggle('hud-bottom-left', 'is-low', health < 0.3);
+    dom.toggle('hud-bottom-left', 'is-calm', health > 0.99 && !words.length);
+
+    const weapon = player.getActiveWeapon();
+    let carried = 0;
+    for (const slot of player.weapons) if (slot.unlocked !== false) carried += 1;
+    if (weapon.id !== this._weaponId || carried !== this._carried) {
+      this._slotsLeft = this._weaponId ? 2.6 : 0;
+      this._weaponId = weapon.id;
+      this._carried = carried;
+      dom.text('weapon-name', weapon.name);
+      const icon = (this._icons[weapon.id] ||= weaponIcon(weapon.id));
+      icon.style.width = `${icon.width / 36}rem`; // One scale for all, so the carbine looks as short as it is
+      this.els['weapon-icon'].replaceChildren(icon);
+      dom.html('weapon-slots', player.weapons.filter((slot) => slot.unlocked !== false)
+        .map(({ def }) => `<span class="${def === weapon ? 'is-active' : ''}">${def.name}<kbd>${def.slot}</kbd></span>`).join(''));
+    }
+    this._slotsLeft -= dt;
+    dom.toggle('weapon-slots', 'is-on', this._slotsLeft > 0);
+
+    dom.text('ammo-mag', String(player.ammo));
+    dom.text('ammo-res', String(player.reserve));
+    const low = player.ammo <= weapon.magSize * 0.25;
+    dom.toggle('hud-bottom-right', 'is-low', low);
+    dom.text('frag-count', String(player.grenades));
+    dom.toggle('frags', 'is-empty', player.grenades <= 0);
+    dom.text('smoke-count', String(player.smokeGrenades ?? 0));
+    dom.toggle('smokes', 'is-empty', !player.smokeGrenades);
+
+    dom.toggle('reload-bar', 'is-on', player.reloading);
+    if (player.reloading) dom.style('reload-fill', 'transform', `scaleX(${clamp(1 - player.reloadTimer / weapon.reloadTime, 0, 1).toFixed(3)})`);
+    this._say('ammo-note', player.reloading || !low ? '' : player.reserve > 0 ? 'Reload [R]' : player.ammo > 0 ? 'Last rounds' : 'No ammunition');
+  }
+
+  /* Around the crosshair: how wide he shoots, what he hit, who hit him, and grenades at his feet. */
+  _updateAim(dt, player) {
+    const { dom } = this;
+    const spread = Math.tan(player.spread) / Math.tan((player.camera.fov * Math.PI) / 360);
+    const gap = clamp((spread * this._height) / 2, 1, 90) + 3;
+    this._gap += (gap - this._gap) * Math.min(1, dt * (gap > this._gap ? 45 : 14));
+    const g = this._gap.toFixed(1);
+    dom.style('ch-t', 'transform', `translateY(-${g}px)`);
+    dom.style('ch-b', 'transform', `translateY(${g}px)`);
+    dom.style('ch-l', 'transform', `translateX(-${g}px)`);
+    dom.style('ch-r', 'transform', `translateX(${g}px)`);
+    dom.toggle('crosshair', 'is-away', player.sprinting || player.carrying || player.swimming);
+
+    const { hits } = player;
+    if (hits.count !== this._hits) {
+      const fresh = hits.count > this._hits;
+      this._hits = hits.count;
+      if (fresh) this._showHit(hits);
+    }
+
+    this._heading = -player.yaw;
+    for (const arc of this._arcs) {
+      if (arc.left <= 0) continue;
+      arc.left = Math.max(0, arc.left - dt);
+      this._place(arc, arc.bearing - this._heading, Math.min(1, arc.left / 0.8));
+    }
+
+    let shown = 0;
+    for (const { x, z, kind } of this.grenades) {
+      const dx = x - player.position.x;
+      const dz = z - player.position.z;
+      const metres = Math.hypot(dx, dz);
+      if (kind === 'smoke' || metres > 9 || shown >= this._nades.length) continue;
+      const mark = this._nades[shown++];
+      const turn = Math.atan2(dx, -dz) - this._heading;
+      this._place(mark, turn, clamp(1.35 - metres / 9, 0, 1));
+      mark.el.lastElementChild.style.transform = `rotate(${(-turn).toFixed(3)}rad)`; // Keeps the picture upright
+      mark.left = 1;
+    }
+    for (let i = shown; i < this._nades.length; i++) {
+      if (this._nades[i].left) this._place(this._nades[i], 0, (this._nades[i].left = 0));
+    }
+  }
+
+  _showHit({ head, killed }) {
+    const el = this.els['hit-marker'];
+    this.dom.toggle('hit-marker', 'is-kill', killed);
+    this.dom.toggle('hit-marker', 'is-head', head && !killed);
+    this._hitShow?.cancel();
+    this._hitShow = el.animate([
+      { opacity: 1, transform: `scale(${killed ? 1.55 : 1.3})` },
+      { opacity: 1, transform: 'scale(1)', offset: 0.35 },
+      { opacity: 0, transform: 'scale(1)' },
+    ], { duration: killed ? 480 : 280, easing: 'ease-out' });
+  }
+
+  _layoutPanels() {
+    if (this.els['gameplay-hud'].classList.contains('hidden')) return;
+    for (const { anchor, edge, panels } of PANEL_STACKS) {
+      const box = this.els[anchor].getBoundingClientRect();
+      if (!box.height) continue;
+      let offset = (edge === 'top' ? box.bottom : this._height - box.top) + PANEL_GAP;
+      for (const id of panels) {
+        const el = this.els['feature-hud'].querySelector(`#${id}`);
+        if (!el || !el.offsetHeight) continue;
+        const at = `${Math.round(offset)}px`;
+        if (el.style[edge] !== at) el.style[edge] = at;
+        offset += el.offsetHeight + PANEL_GAP;
+      }
     }
   }
 }

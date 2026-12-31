@@ -11,10 +11,16 @@ import { createSoldier, disposeObject } from './model-loader.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { turnTo } from './nav.js';
 import { hitCover } from './hitbox.js';
+import { writer } from './dom.js';
 
 const EYE_HEIGHT = 1.45;
 
 const ENEMY_SHOT = { gunner: 'shotSlr', flanker: 'shotSmg' };
+
+/* Light given off: red, green, blue */
+const GLINT = [9, 9, 8.4];
+const EMBER = [9, 3.2, 0.7];
+const FLARE = [22, 3.6, 1.7];
 
 export class CombatSystem {
   constructor(worldGroup, audio, physics, ballistics) {
@@ -22,15 +28,16 @@ export class CombatSystem {
     this.audio = audio;
     this.physics = physics;
     this.ballistics = ballistics;
+    this.particles = ballistics.particles;
+    this.flashes = ballistics.particles.flashes;
     this.nav = null; // NavGrid, set by the chapter manager
     this._threat = { x: 0, z: 0, dx: 0, dz: -1 }; // Where the player is and looks
 
     this.enemies = [];
     this.coverNodes = []; // { id, x, z, y, normalX, normalZ, type:'low'|'high', occupant }
     this.reinforcementSpawns = []; // [{ x, z, role }]
-    this.explosions = [];
     this.flares = []; // Rising red signal flares
-    this.smokeWisps = []; // Distant camp smoke puffs
+    this.smokeWisps = []; // Camp fires and burning wrecks
     this.glintPoints = []; // Periodic binocular glint flashes
     this.mortars = []; // Incoming plunging shell warnings
     this.difficulty = 'kargil'; // standard | kargil
@@ -59,26 +66,9 @@ export class CombatSystem {
     this._unseen = 0; // Seconds since any enemy saw the player
     this._v = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
+    this._eye = new THREE.Vector3();
     this._proj = new THREE.Vector3();
     this.tagsContainer = null;
-
-    // One light, always in the scene, serves enemy muzzle flashes and explosions.
-    // Adding lights during play would make every material recompile.
-    this.enemyMuzzleLight = new THREE.PointLight(0xff9c48, 0, 12);
-    this.worldGroup.add(this.enemyMuzzleLight);
-    this._lightTime = 0;
-    this._lightLife = 1;
-    this._lightPower = 0;
-  }
-
-  /* A blast keeps the light until it fades; muzzle flashes don't take it over. */
-  _flashLight(x, y, z, power, range, life) {
-    if (this._lightTime > 0 && this._lightPower > power) return;
-    this.enemyMuzzleLight.position.set(x, y, z);
-    this.enemyMuzzleLight.distance = range;
-    this.enemyMuzzleLight.intensity = power;
-    this._lightPower = power;
-    this._lightTime = this._lightLife = life;
   }
 
   attachTagsContainer(el) {
@@ -103,11 +93,6 @@ export class CombatSystem {
     maxReinforcementWaves = 2,
     windX = 0,
   }) {
-    if (!this.enemyMuzzleLight.parent) {
-      this.worldGroup.add(this.enemyMuzzleLight);
-    }
-    this.enemyMuzzleLight.intensity = 0;
-    this._lightTime = 0;
     this._unseen = 0;
     this.heightAt = heightAt || (() => 0);
     this.obstacles = obstacles;
@@ -187,18 +172,6 @@ export class CombatSystem {
     mesh.rotation.y = ry;
     this.worldGroup.add(mesh);
 
-    const muzzle = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: KargilGraphics.muzzleFlashTexture(),
-        color: 0xffc27a,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    mesh.userData.muzzlePoint.add(muzzle);
-
     const roleHp = hp ?? (role === 'gunner' ? 105 : role === 'caller' ? 75 : role === 'flanker' ? 58 : 65);
     const roleDmg = damage ?? (role === 'gunner' ? 8 : 10);
     const roleAcc = accuracy ?? (role === 'gunner' ? 0.25 : 0.42);
@@ -208,7 +181,6 @@ export class CombatSystem {
       role,
       isReinforcement,
       mesh,
-      muzzle,
       hp: roleHp,
       maxHp: roleHp,
       alive: true,
@@ -238,6 +210,9 @@ export class CombatSystem {
       barkTimer: 0,
       spotted: false,
       awareness: alerted ? 1 : 0,
+      losTimer: Math.random() * 0.1,
+      canSee: false,
+      hurtTimer: 0,
     };
 
     this.enemies.push(enemy);
@@ -341,102 +316,21 @@ export class CombatSystem {
 
   spawnExplosion(x, y, z, size = 1) {
     this.ballistics.blast(x, y, z, size);
-    this._flashLight(x, y + 1.6, z, 60 * size, 30 * size, 0.35);
-
-    const group = new THREE.Group();
-    group.position.set(x, y + 0.5, z);
-    const flash = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: KargilGraphics.muzzleFlashTexture(),
-        color: 0xffd9a0,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        rotation: Math.random() * Math.PI * 2,
-      })
-    );
-    group.add(flash);
-
-    // Shock wave racing over the ground
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.4, 1.0, 28),
-      new THREE.MeshBasicMaterial({
-        color: 0xd9cbb8,
-        transparent: true,
-        opacity: 0.4,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = -0.35;
-    group.add(ring);
-
-    let age = 0;
-    const update = (dt) => {
-      age += dt;
-      flash.scale.setScalar((6 + age * 30) * size);
-      flash.material.opacity = Math.max(0, 1 - age * 9);
-      ring.scale.setScalar((1 + age * 26) * size);
-      ring.material.opacity = Math.max(0, 0.4 * (1 - age * 2.6));
-      group.userData.done = age >= 0.4;
-    };
-    group.userData.update = update;
-    update(0);
-
-    this.worldGroup.add(group);
-    this.explosions.push(group);
   }
 
   spawnFlare(pos) {
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.18, 8, 8),
-      new THREE.MeshBasicMaterial({ color: 0xff3b2f })
-    );
-    mesh.position.set(pos.x, pos.y + 1.8, pos.z);
-    this.worldGroup.add(mesh);
-    const light = new THREE.PointLight(0xff4422, 4, 24);
-    mesh.add(light);
-    this.flares.push({ mesh, age: 0, vy: 13.5, maxAge: 5.5 });
-    this.audio.play('flare', { pos: mesh.position });
+    const at = new THREE.Vector3(pos.x, pos.y + 1.8, pos.z);
+    this.flares.push({ pos: at, age: 0, vy: 13.5, maxAge: 5.5, puff: 0 });
+    this.audio.play('flare', { pos: at });
   }
 
-  addSmokeWisp(pos) {
-    const tex = KargilGraphics.softSmokeTexture();
-    const puffs = [];
-    for (let i = 0; i < 10; i++) {
-      const m = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: tex,
-          color: 0xd0d4da,
-          transparent: true,
-          opacity: 0.38,
-          depthWrite: false,
-        })
-      );
-      m.position.set(pos.x + (Math.random() - 0.5) * 0.9, pos.y + i * 1.15, pos.z + (Math.random() - 0.5) * 0.9);
-      m.scale.setScalar(2.4);
-      this.worldGroup.add(m);
-      puffs.push({ mesh: m, age: i * 0.45, origin: pos.clone() });
-    }
-    this.smokeWisps.push(...puffs);
+  /* Smoke that keeps rising from a place. burning: a wreck, with flames and black smoke. */
+  addSmokeWisp(pos, { burning = false } = {}) {
+    this.smokeWisps.push({ x: pos.x, y: pos.y, z: pos.z, burning, smoke: 0, flame: 0 });
   }
 
   addGlintPoint(pos, period = 4.2, phase = 0) {
-    const sprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: KargilGraphics.starFlareTexture(),
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    sprite.position.copy(pos);
-    sprite.scale.setScalar(2.2);
-    this.worldGroup.add(sprite);
-    this.glintPoints.push({ mesh: sprite, period, phase, time: phase });
+    this.glintPoints.push({ pos: pos.clone(), period, time: phase });
   }
 
   spawnFriendlyTracer(from, to) {
@@ -457,17 +351,10 @@ export class CombatSystem {
   spawnIncomingMortar(targetPos, warningSec = 2.1, player = null) {
     const gy = this.heightAt(targetPos.x, targetPos.z);
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(1.1, 4.6, 28),
-      new THREE.MeshBasicMaterial({
-        color: 0xff4633,
-        transparent: true,
-        opacity: 0.42,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
+      KargilGraphics.markerGeometry(4.6).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(), color: 0xff5a40, transparent: true, opacity: 0.4, depthWrite: false })
     );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(targetPos.x, gy + 0.14, targetPos.z);
+    KargilGraphics.drapeMarker(ring, targetPos.x, targetPos.z, this.heightAt);
     this.worldGroup.add(ring);
     this.audio.play('mortarWhistle', { pos: ring.position });
     this.mortars.push({
@@ -511,8 +398,9 @@ export class CombatSystem {
     this._say(enemy, 'CUT THEM OFF!', 2.2);
   }
 
-  applyExplosionDamage(center, radius, maxDamage, player) {
-    this.spawnExplosion(center.x, center.y, center.z);
+  /* size: how big it looks, 1 for a grenade. Shells reach further, and look it. */
+  applyExplosionDamage(center, radius, maxDamage, player, size = Math.max(1, radius / 8) ** 1.4) {
+    this.spawnExplosion(center.x, center.y, center.z, size);
     if (this.onCrater) this.onCrater(center.x, center.z, Math.max(0.75, radius / 7.2));
 
     // Damage enemies + launch physics ragdolls!
@@ -563,6 +451,7 @@ export class CombatSystem {
     enemy.alerted = true;
     enemy.awareness = 1;
     enemy.suppression = Math.min(1, enemy.suppression + 0.45);
+    enemy.hurtTimer = 2.4;
     enemy.mesh.userData.triggerFlinch(zone === 'head' ? 1.2 : 0.7);
     this.blackboard.squadAlerted = true;
 
@@ -570,7 +459,6 @@ export class CombatSystem {
       const wasCalling = enemy.state === 'callingBackup';
       enemy.alive = false;
       enemy.state = 'dead';
-      enemy.muzzle.material.opacity = 0;
       this._releaseCover(enemy);
 
       if (wasCalling) {
@@ -627,6 +515,7 @@ export class CombatSystem {
       color: weapon?.tracerColor ?? 0xffe296,
       effectiveRange: weapon?.effectiveRange ?? 100,
       maxDist: weapon?.maxRange ?? 145,
+      flash: weapon?.flash ?? 1,
     });
     this.alertInRadius(origin, 38, origin);
     return { fired: true };
@@ -786,8 +675,6 @@ export class CombatSystem {
     const spreadMult = this.blackboard.exposedDeadlyFire ? 0.52 : 1.0;
     e.ammo -= 1;
     e.muzzleTimer = 0.055;
-    e.muzzle.scale.setScalar((e.role === 'gunner' ? 0.95 : 0.7) * (0.8 + Math.random() * 0.45));
-    e.muzzle.material.rotation = Math.random() * Math.PI * 2;
     e.mesh.userData.muzzlePoint.getWorldPosition(this._v2);
     const spread = (e.role === 'gunner' ? 0.082 : 0.062) * diff.spread * spreadMult;
     // The round leaves from his eye, not the muzzle, which can poke through his own cover
@@ -809,8 +696,8 @@ export class CombatSystem {
       owner: 'enemy',
       color: this.blackboard.exposedDeadlyFire ? 0xff4c38 : 0xff8552,
       maxDist: 165,
+      flash: e.role === 'gunner' ? 1.35 : 1.1,
     });
-    this._flashLight(this._v2.x, this._v2.y, this._v2.z, 8, 12, 0.06);
     if (this.onEnemyShot) this.onEnemyShot(e.mesh.position);
     this.audio.play(ENEMY_SHOT[e.role] || 'shotInsas', { pos: this._v2 });
   }
@@ -828,7 +715,6 @@ export class CombatSystem {
         enemies: this.enemies,
         onEnemyHit: (enemy, dmg, zone, hitPoint, shotDir) => {
           const killed = this.damageEnemy(enemy, dmg, zone, hitPoint, shotDir, false);
-          player.triggerHitMarker(zone === 'head');
           if (this.onHitStats) this.onHitStats({ isHead: zone === 'head', killed });
         },
         onPlayerHit: (dmg, _dir, attackerPos) => {
@@ -860,19 +746,21 @@ export class CombatSystem {
       const e = this.enemies[i];
       if (!e.alive) continue;
 
-      if (e.muzzleTimer > 0) {
-        e.muzzleTimer -= dt;
-        e.muzzle.material.opacity = e.muzzleTimer > 0 ? 0.95 : 0;
-      }
+      if (e.muzzleTimer > 0) e.muzzleTimer -= dt;
       if (e.barkTimer > 0) e.barkTimer -= dt;
+      if (e.hurtTimer > 0) e.hurtTimer -= dt;
       e.suppression = Math.max(0, e.suppression - dt * 0.28);
 
       const ex = e.mesh.position.x;
       const ez = e.mesh.position.z;
-      const ey = e.mesh.position.y + EYE_HEIGHT;
       const distToPlayer = Math.hypot(pPos.x - ex, pPos.z - ez);
-      const eEye = new THREE.Vector3(ex, ey, ez);
-      const los = !player.dead && distToPlayer <= e.range && this.hasLineOfSight(eEye, pPos);
+      // Each looks about ten times a second, in turn
+      e.losTimer -= dt;
+      if (e.losTimer <= 0) {
+        e.losTimer = 0.08 + Math.random() * 0.04;
+        e.canSee = distToPlayer <= e.range && this.hasLineOfSight(this._eye.set(ex, e.mesh.position.y + EYE_HEIGHT, ez), pPos);
+      }
+      const los = !player.dead && e.canSee && distToPlayer <= e.range;
 
       if (los) {
         this._unseen = 0;
@@ -1118,9 +1006,9 @@ export class CombatSystem {
       }
 
       e.crouchFactor += (targetCrouch - e.crouchFactor) * Math.min(1, dt * 8);
-      // Distance-based animation tick LOD (60Hz < 28m, 20Hz 28-60m, 10Hz > 60m)
+      // Far away, fewer poses a second are enough
       e._poseAccum = (e._poseAccum || 0) + dt;
-      const poseInterval = distToPlayer < 28 ? 0 : distToPlayer < 60 ? 0.05 : 0.1;
+      const poseInterval = distToPlayer < 36 ? 0 : distToPlayer < 70 ? 0.03 : 0.06;
       if (e._poseAccum >= poseInterval || pose === 'dead') {
         e.mesh.userData.kick = e.muzzleTimer > 0 ? 1 : 0;
         e.mesh.userData.aimPitch = Math.atan2(pPos.y - e.mesh.position.y, Math.max(3, distToPlayer));
@@ -1135,26 +1023,13 @@ export class CombatSystem {
   }
 
   _updateAmbientTells(dt, player) {
-    // Rising wood-smoke wisps over enemy sangars
-    for (const puff of this.smokeWisps) {
-      puff.age += dt;
-      const cycle = (puff.age % 4.0) / 4.0;
-      puff.mesh.position.set(
-        puff.origin.x + Math.sin(puff.age * 1.3) * 0.9 + cycle * 2.2,
-        puff.origin.y + cycle * 10.5,
-        puff.origin.z + Math.cos(puff.age * 0.9) * 0.5
-      );
-      puff.mesh.scale.setScalar(1.8 + cycle * 6.2);
-      puff.mesh.material.opacity = Math.sin(cycle * Math.PI) * 0.34;
-    }
+    for (const s of this.smokeWisps) this._smoulder(s, dt);
 
-    // Periodic white glint sparkle from distant enemy scope/binoculars
+    // The sun catching a scope or binoculars far off
     for (const gl of this.glintPoints) {
       gl.time += dt;
-      const mod = gl.time % gl.period;
-      const flash = mod < 0.28 ? Math.sin((mod / 0.28) * Math.PI) : 0;
-      gl.mesh.material.opacity = flash;
-      gl.mesh.scale.setScalar(1.1 + flash * 3.8);
+      const at = gl.time % gl.period;
+      if (at < 0.3) this.particles.glow(gl.pos.x, gl.pos.y, gl.pos.z, 1.6, GLINT, Math.sin((at / 0.3) * Math.PI));
     }
 
     // Incoming mortar shell warnings
@@ -1162,9 +1037,7 @@ export class CombatSystem {
       const m = this.mortars[i];
       m.age += dt;
       const u = Math.min(1, m.age / m.warningSec);
-      const pulse = 0.72 + (1 - u) * 0.35 + Math.sin(m.age * 18) * 0.08;
-      m.ring.scale.set(pulse, pulse, 1);
-      m.ring.material.opacity = 0.28 + u * 0.52;
+      m.ring.material.opacity = (0.3 + u * 0.5) * (0.8 + Math.sin(m.age * 18) * 0.2);
       if (m.age >= m.warningSec) {
         this.worldGroup.remove(m.ring);
         m.ring.geometry.dispose();
@@ -1177,76 +1050,93 @@ export class CombatSystem {
     }
   }
 
+  /* One fire or wreck. Far ones need fewer, larger puffs. */
+  _smoulder(s, dt) {
+    const p = this.particles;
+    const away = p.distanceTo(s.x, s.y, s.z);
+    if (away > 320) return;
+    const far = away > 90;
+    const near = (spread) => (Math.random() - 0.5) * spread;
+    s.smoke -= dt;
+    if (s.smoke <= 0) {
+      s.smoke = (s.burning ? 0.2 : 0.3) * (far ? 2 : 1);
+      if (s.burning) p.emit('smoke', s.x + near(0.6), s.y + 0.5, s.z + near(0.6), near(0.8), 2.6 + Math.random(), near(0.8), 0x24211f, 0.62, far ? 1.1 : 0.7, 4.5 + Math.random() * 2);
+      else p.emit('smoke', s.x + near(0.2), s.y, s.z + near(0.2), near(0.3), 1.5 + Math.random() * 0.6, near(0.3), 0xa7a59f, 0.2, far ? 0.55 : 0.24, 4 + Math.random() * 1.6);
+    }
+    if (far) return;
+    s.flame -= dt;
+    if (s.flame > 0) return;
+    s.flame = 0.06;
+    const size = s.burning ? 0.42 : 0.15;
+    p.emit('fire', s.x + near(size * 2), s.y - (s.burning ? 0.2 : 0.3), s.z + near(size * 2), near(0.5), s.burning ? 2.6 : 1.5, near(0.5), 0x2a2523, 0.75, size, 0.55 + Math.random() * 0.35, { heat: 0.95 });
+    if (Math.random() < 0.12) p.emit('spark', s.x, s.y, s.z, near(1.4), 2 + Math.random() * 2.5, near(1.4), EMBER, 0.7, 0.005, 0.6 + Math.random() * 0.7);
+  }
+
   /* During cutscenes nobody thinks or shoots, but smoke and fire carry on. */
   updateEffectsOnly(dt) {
     this._updateAmbientTells(dt, { position: new THREE.Vector3(0, -999, 0), dead: true, damage() {}, addShake() {}, applyKnockback() {} });
     this._updateEffects(dt);
-    this.ballistics.updateParticles(dt);
   }
 
   _updateEffects(dt) {
-    if (this._lightTime > 0) {
-      this._lightTime = Math.max(0, this._lightTime - dt);
-      this.enemyMuzzleLight.intensity = this._lightPower * (this._lightTime / this._lightLife) ** 2;
-    }
-    for (let i = this.explosions.length - 1; i >= 0; i--) {
-      const exp = this.explosions[i];
-      exp.userData.update(dt);
-      if (exp.userData.done) {
-        this.worldGroup.remove(exp);
-        disposeObject(exp);
-        this.explosions.splice(i, 1);
-      }
-    }
     for (let i = this.flares.length - 1; i >= 0; i--) {
       const fl = this.flares[i];
+      const { x, y, z } = fl.pos;
       fl.age += dt;
-      fl.vy -= 3.2 * dt;
-      fl.mesh.position.y += Math.max(-2.5, fl.vy) * dt;
-      fl.mesh.scale.setScalar(0.9 + Math.sin(fl.age * 22) * 0.25);
       if (fl.age >= fl.maxAge) {
-        this.worldGroup.remove(fl.mesh);
-        disposeObject(fl.mesh);
+        this.flashes.release(fl);
         this.flares.splice(i, 1);
+        continue;
+      }
+      fl.vy -= 3.2 * dt;
+      fl.pos.y += Math.max(-2.5, fl.vy) * dt;
+      const burn = (0.85 + Math.sin(fl.age * 43) * 0.08 + Math.random() * 0.07) * Math.min(1, (fl.maxAge - fl.age) * 1.5);
+      this.particles.glow(x, y, z, 1.8, FLARE, burn);
+      this.flashes.hold(fl, x, y, z, { color: 0xff4a30, power: 110 * burn, range: 80 });
+      fl.puff -= dt;
+      if (fl.puff <= 0) {
+        fl.puff = 0.05;
+        this.particles.trail(x, y, z, { colour: 0xb9a8a2, alpha: 0.3, size: 0.12, life: 2 });
       }
     }
   }
 
+  /* Above enemies' heads: what they shout, their health just after a hit, and the radio man's countdown. */
   _renderWorldTags(camera) {
     if (!this.tagsContainer || !camera) return;
-    let html = '';
     const w = window.innerWidth;
     const h = window.innerHeight;
-
     for (const e of this.enemies) {
-      if (!e.alive) continue;
-      const showRadio = e.state === 'callingBackup';
-      const showBark = e.barkTimer > 0 && e.barkText;
-      const showHp = e.hp < e.maxHp;
-      const showCallerIcon = e.role === 'caller' && e.alerted;
-      if (!showRadio && !showBark && !showHp && !showCallerIcon) continue;
-
-      this._proj.set(e.mesh.position.x, e.mesh.position.y + 2.25 - e.crouchFactor * 0.35, e.mesh.position.z);
-      this._proj.project(camera);
-      if (this._proj.z > 1 || this._proj.z < -1) continue;
-      const sx = (this._proj.x * 0.5 + 0.5) * w;
-      const sy = (-this._proj.y * 0.5 + 0.5) * h;
-      if (sx < -60 || sx > w + 60 || sy < -40 || sy > h + 40) continue;
-
-      const hpPct = Math.max(0, Math.min(100, (e.hp / e.maxHp) * 100));
-      html += `<div class="ai-tag" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px">`;
-      if (showRadio) {
-        const leftSec = Math.max(0, e.radioTimer).toFixed(1);
-        const pct = Math.max(0, Math.min(100, (1 - e.radioTimer / e.radioDuration) * 100));
-        html += `<div class="ai-radio-badge">RADIO BACKUP ${leftSec}s<div class="ai-radio-bar"><span style="width:${pct}%"></span></div></div>`;
-      } else if (showCallerIcon) {
-        html += `<div class="ai-caller-icon">RADIO</div>`;
+      const radio = e.state === 'callingBackup';
+      const shout = e.barkTimer > 0 ? e.barkText : '';
+      const hurt = e.hurtTimer > 0 && e.hp < e.maxHp;
+      let shown = e.alive && (radio || shout || hurt || (e.role === 'caller' && e.alerted));
+      if (shown) {
+        this._proj.set(e.mesh.position.x, e.mesh.position.y + 2.15 - e.crouchFactor * 0.4, e.mesh.position.z).project(camera);
+        shown = Math.abs(this._proj.z) < 1 && Math.abs(this._proj.x) < 1.05 && Math.abs(this._proj.y) < 1.05;
       }
-      if (showBark) html += `<div class="ai-bark">${e.barkText}</div>`;
-      if (showHp) html += `<div class="ai-hp"><span style="width:${hpPct}%"></span></div>`;
-      html += `</div>`;
+      if (!shown) {
+        if (e.tag) e.tag.show('tag', false);
+        continue;
+      }
+      if (!e.tag) {
+        const root = document.createElement('div');
+        root.id = 'tag';
+        root.className = 'ai-tag';
+        root.innerHTML = '<div id="shout" class="ai-shout"></div><div id="radio" class="ai-radio"><b>Radio</b><i><s id="call"></s></i></div><div id="hp" class="ai-hp"><s id="left"></s></div>';
+        this.tagsContainer.appendChild(root);
+        e.tag = writer(root, ['tag', 'shout', 'radio', 'call', 'hp', 'left']);
+      }
+      const { tag } = e;
+      tag.show('tag', true);
+      tag.style('tag', 'transform', `translate(${((this._proj.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((0.5 - this._proj.y * 0.5) * h).toFixed(1)}px)`);
+      tag.text('shout', shout);
+      tag.show('radio', e.role === 'caller');
+      tag.toggle('radio', 'is-calling', radio);
+      if (radio) tag.style('call', 'transform', `scaleX(${(1 - e.radioTimer / e.radioDuration).toFixed(3)})`);
+      tag.show('hp', hurt);
+      if (hurt) tag.style('left', 'transform', `scaleX(${Math.max(0, e.hp / e.maxHp).toFixed(3)})`);
     }
-    this.tagsContainer.innerHTML = html;
   }
 
   getSnapshot() {
@@ -1284,6 +1174,7 @@ export class CombatSystem {
         this._releaseCover(e);
         this.worldGroup.remove(e.mesh);
         disposeObject(e.mesh);
+        e.tag?.els.tag.remove();
         this.enemies.splice(i, 1);
       }
     }
@@ -1303,10 +1194,10 @@ export class CombatSystem {
       }
       e.mesh.position.set(s.x, s.y, s.z);
       e.mesh.rotation.set(0, s.ry, 0);
-      e.muzzle.material.opacity = 0;
       e.radioTimer = 0;
       e.suppression = 0;
       e.barkTimer = 0;
+      e.hurtTimer = 0;
     }
 
     if (snap.blackboard) {
@@ -1331,25 +1222,9 @@ export class CombatSystem {
     this.enemies = [];
     this.coverNodes = [];
     this.reinforcementSpawns = [];
-    for (const exp of this.explosions) {
-      this.worldGroup.remove(exp);
-      disposeObject(exp);
-    }
-    this.explosions = [];
-    for (const fl of this.flares) {
-      this.worldGroup.remove(fl.mesh);
-      disposeObject(fl.mesh);
-    }
+    for (const fl of this.flares) this.flashes.release(fl);
     this.flares = [];
-    for (const puff of this.smokeWisps) {
-      this.worldGroup.remove(puff.mesh);
-      puff.mesh.material.dispose();
-    }
     this.smokeWisps = [];
-    for (const gl of this.glintPoints) {
-      this.worldGroup.remove(gl.mesh);
-      gl.mesh.material.dispose();
-    }
     this.glintPoints = [];
     for (const m of this.mortars) {
       this.worldGroup.remove(m.ring);

@@ -2,6 +2,8 @@
    - Press [H] anytime to patch Arjun (+55 HP, clears low-HP dizziness!).
    - Hold [E] (1.8s) beside a wounded comrade to stabilize & revive him back into combat!
    - Reused across Ch 4, Ch 5, and Ch 6. */
+import { say } from '../core/dom.js';
+
 export class MedicKitFeature {
   constructor(mountEl, player, input, hud, audio, { charges = 3 } = {}) {
     this.mountEl = mountEl;
@@ -22,9 +24,10 @@ export class MedicKitFeature {
   _buildDom() {
     this.el = document.createElement('div');
     this.el.id = 'medic-hud';
-    this.el.innerHTML = `<span class="med-cross">+</span><span id="med-count">MEDKIT [H]: 3</span>`;
+    this.el.innerHTML = `<span class="med-cross">+</span><span id="med-count"></span>`;
     this.mountEl.appendChild(this.el);
     this.countEl = this.el.querySelector('#med-count');
+    say(this.countEl, `Medic kit [H] ${this.charges}`);
   }
 
   setEnabled(flag) {
@@ -34,7 +37,7 @@ export class MedicKitFeature {
 
   setCharges(n) {
     this.charges = Math.max(0, n);
-    this.countEl.textContent = `MEDKIT [H]: ${this.charges}`;
+    say(this.countEl, `Medic kit [H] ${this.charges}`);
   }
 
   setWoundedAlly(target) {
@@ -44,7 +47,7 @@ export class MedicKitFeature {
 
   update(dt) {
     if (!this.enabled || this.player.dead) return '';
-    this.countEl.textContent = `MEDKIT [H]: ${this.charges}`;
+    say(this.countEl, `Medic kit [H] ${this.charges}`);
 
     // Self-heal with [H]
     if (this.input.consumeJustPressed('KeyH')) {
@@ -59,7 +62,7 @@ export class MedicKitFeature {
         this.player.suppression = 0;
         this.audio?.play('healKit');
         this.hud.showToast(`Bandaged (+55 HP · ${this.charges} charges left)`, 2.2);
-        this.countEl.textContent = `MEDKIT [H]: ${this.charges}`;
+        say(this.countEl, `Medic kit [H] ${this.charges}`);
       }
     }
 

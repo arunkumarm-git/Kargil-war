@@ -11,6 +11,17 @@ const SPEAKER_PROFILES = {
   'sepoy arjun singh': { pitch: 0.94, rate: 1.0, preferMale: true, lang: 'en-US' },
   'naik joseph': { pitch: 0.9, rate: 0.96, preferMale: true, lang: 'en-AU' },
   'convoy driver': { pitch: 0.92, rate: 1.02, preferMale: true, lang: 'en-IE' },
+  'cheetah pilot (radio)': { pitch: 1.0, rate: 1.02, preferMale: true, lang: 'en-GB' },
+  'chetak pilot (radio)': { pitch: 0.92, rate: 1.04, preferMale: true, lang: 'en-IE' },
+  'mi-17 pilot (radio)': { pitch: 0.86, rate: 1.0, preferMale: true, lang: 'en-AU' },
+  'major kabir sen': { pitch: 0.88, rate: 0.97, preferMale: true, lang: 'en-GB' },
+  'major general khanna': { pitch: 0.8, rate: 0.92, preferMale: true, lang: 'en-GB' },
+  'imran': { pitch: 1.04, rate: 1.04, preferMale: true, lang: 'en-US' },
+  'enemy sentry': { pitch: 0.9, rate: 1.0, preferMale: true, lang: 'en-US' },
+  'enemy guard': { pitch: 0.84, rate: 0.98, preferMale: true, lang: 'en-US' },
+  'enemy operator': { pitch: 1.0, rate: 1.08, preferMale: true, lang: 'en-US' },
+  'enemy hq (radio)': { pitch: 0.8, rate: 1.0, preferMale: true, lang: 'en-US' },
+  'enemy observer (radio)': { pitch: 0.96, rate: 1.08, preferMale: true, lang: 'en-US' },
   'priya (note)': { pitch: 1.02, rate: 0.94, preferMale: false, lang: 'en-US' },
 };
 

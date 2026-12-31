@@ -2,7 +2,8 @@
    Moonlit night stealth ascent, reusable Stealth & Noise Meter (src/features/stealth.js),
    sweeping bunker searchlights, silent rear takedowns (+12 ammo), limited ammunition,
    3 sealed fortified bunkers (zero bullet leaks), rising illumination flare,
-   and emotional Naik Joseph wounded ending handing the medic kit to Arjun for Ch 4. */
+   and emotional Naik Joseph wounded ending handing the medic kit to Arjun for Ch 4,
+   flown out from the summit by a Cheetah at dawn. */
 import { THREE } from '../core/three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, createSoldier, placeOnTerrain } from '../core/model-loader.js';
@@ -10,6 +11,8 @@ import { StealthFeature } from '../features/stealth.js';
 import { NightVisionFeature } from '../features/night-vision.js';
 import { AltitudeStamina } from '../features/altitude.js';
 import { BriefingMap } from '../features/briefing-map.js';
+import { AirSupport } from '../features/air-support.js';
+import { flicker } from '../core/flashes.js';
 
 function trailX(z) {
   if (z > 98) return 0;
@@ -181,7 +184,7 @@ export default {
   allowEnemyFire: false, // Holds all distant fire until player breaks stealth or gets spotted!
   endingLine: 'Naik Joseph: "Take my medic kit, Arjun… keep them alive on Point 5140."',
   historicalNote:
-    'Historical Context: After costly daylight failures, Indian infantry assaulted the towering Tololing ridge overlooking NH-1D under cover of darkness in mid-June 1999, clearing fortified bunkers rock by rock. Its recapture reopened the Dras highway and marked the turning point of Operation Vijay. The squad shown here is fictional.',
+    'Historical Context: After costly daylight failures, Indian infantry assaulted the towering Tololing ridge overlooking NH-1D under cover of darkness in mid-June 1999, clearing fortified bunkers rock by rock. Its recapture reopened the Dras highway and marked the turning point of Operation Vijay. HAL Cheetah helicopters lifted the wounded from high, improvised landing spots and are credited with rescuing over 700 soldiers from the front lines. The squad shown here is fictional.',
 
   surfaceAt(x, z) {
     return this._screeZones.some((s) => Math.hypot(x - s.x, z - s.z) < s.r) ? 'gravel' : null;
@@ -201,6 +204,8 @@ export default {
     world.add(land);
     const H = land.userData.heightAt;
     this._H = H;
+    this.air = new AirSupport(world, audio, combat, H);
+    this._cheetah = this.air.add('cheetah', { litter: true });
 
     atmosphere.apply('night', {
       heightAt: H,
@@ -471,6 +476,16 @@ export default {
           },
         },
         {
+          duration: 4.6,
+          fov: 42,
+          fromPos: new THREE.Vector3(5.6, sy + 1.95, 117.4),
+          toPos: new THREE.Vector3(4.3, sy + 1.75, 116.0),
+          fromLook: new THREE.Vector3(1.8, sy + 1.4, 113),
+          toLook: new THREE.Vector3(1.8, sy + 1.45, 113),
+          speaker: 'Havildar Thapa',
+          text: 'Since the Mi-17 went down, no helicopter comes near this ridge. Tonight it is only us, on our own feet.',
+        },
+        {
           duration: 4.8,
           fov: 44,
           fromPos: new THREE.Vector3(-6.2, sy + 2.1, 118),
@@ -529,9 +544,11 @@ export default {
     this._joseph.rotation.set(0, 0, 0);
     this._joseph.userData.setPose('idle', 0, 0.1);
 
-    // Subtle dawn glow breaking across the sky on the final shot!
-    const startSun = atmosphere.sunLight ? atmosphere.sunLight.color.clone() : new THREE.Color(0x9cbcff);
-    const dawnCol = new THREE.Color(0xffbd88);
+    // The Cheetah sets down on the clear shelf east of the flag
+    const pad = new THREE.Vector3(11.5, this._H(11.5, -56.5) + 0.12, -56.5);
+    const inbound = new THREE.Vector3(50, pad.y + 13, -18);
+    const homeward = new THREE.Vector3(44, pad.y + 15, 34);
+    const { patient } = this._cheetah.mesh.userData;
 
     cutscene.play(
       [
@@ -608,11 +625,39 @@ export default {
           speaker: 'Havildar Thapa',
           text: 'Dawn is breaking over Dras. Get him on the litter — 5140 is next.',
           onUpdate: (_t, lt) => {
-            if (atmosphere.sunLight) {
-              atmosphere.sunLight.color.copy(startSun).lerp(dawnCol, Math.min(1, lt / 3.8));
-              atmosphere.sunLight.intensity = 1.7 + Math.min(1, lt / 3.8) * 0.9;
-            }
+            atmosphere.blendTo('dawn', THREE.MathUtils.smoothstep(lt, 0, 4.2) * 0.45); // First light only
+            this._joseph.userData.setPose('wounded', lt, 0.03);
           },
+        },
+        {
+          duration: 6.4,
+          fov: 50,
+          fromPos: new THREE.Vector3(1.6, fy + 2.3, -51.2),
+          toPos: new THREE.Vector3(2.4, fy + 2.0, -51.8),
+          fromLook: new THREE.Vector3(26, pad.y + 7, -42),
+          toLook: new THREE.Vector3(11.5, pad.y + 1.6, -56.5),
+          speaker: 'Cheetah Pilot (Radio)',
+          text: '[STATIC] Cheetah coming in to your flag. There is hardly any air up here, so I cannot shut down. Bring him to me quickly!',
+          onStart: () => audio.play('radioCall'),
+          onUpdate: (_t, lt) => {
+            this._cheetah.fly(inbound, pad, lt, 6, 'arrive');
+            this._joseph.userData.setPose('wounded', lt, 0.03);
+          },
+        },
+        {
+          duration: 6.2,
+          fov: 48,
+          fromPos: new THREE.Vector3(3.0, fy + 2.0, -50.5),
+          toPos: new THREE.Vector3(3.4, fy + 2.4, -50.0),
+          fromLook: new THREE.Vector3(11.5, pad.y + 1.5, -56.0),
+          toLook: new THREE.Vector3(30, pad.y + 9, -14),
+          speaker: 'Sepoy Arjun Singh',
+          text: 'Fly safe, Naik sahib. I will look after your kit until you come back for it.',
+          onStart: () => {
+            this._joseph.visible = false; // Strapped to the litter now
+            patient.visible = true;
+          },
+          onUpdate: (_t, lt) => this._cheetah.fly(pad, homeward, Math.max(0, lt - 1.4), 6.2, 'leave'),
         },
       ],
       {
@@ -628,9 +673,10 @@ export default {
     this._lastCtx = ctx;
     const { player, hud, combat, cutscene, input, audio, compass, checkpoints } = ctx;
     this.time += dt;
+    this.air.update(dt);
     if (this._summitFlag?.visible && this._summitFlag.userData.wave) this._summitFlag.userData.wave(this.time);
     for (const br of this._braziers) {
-      const f = 0.85 + Math.sin(this.time * 12 + br.light.position.x) * 0.14;
+      const f = flicker(this.time, br.light.position.x);
       br.light.intensity = 7.5 * f;
       br.glow.scale.setScalar(1.45 + f * 0.28);
     }
@@ -770,6 +816,10 @@ export default {
     }
     if (this._lastCtx?.squad) {
       this._lastCtx.squad.setStealthMode(false);
+    }
+    if (this.air) {
+      this.air.dispose();
+      this.air = null;
     }
     if (this.stealth) {
       this.stealth.dispose();

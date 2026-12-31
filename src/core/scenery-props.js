@@ -32,13 +32,23 @@ function material(name) {
     concreteDark: () => tint(KG.concreteTextures(), { color: 0x8c8c88, roughness: 0.95, metalness: 0 }),
     hazard: () => tint(KG.concreteTextures(), { color: 0xf0b42e, roughness: 0.85 }),
     plaster: () => tint(KG.plasterTextures(), { color: 0xc9bda8, roughness: 0.95 }),
+    limewash: () => tint(KG.limewashTextures(), { roughness: 0.95 }),
+    paving: () => tint(KG.sandstoneTextures(), { roughness: 0.9 }),
+    terracotta: () => tint(KG.plasterTextures(), { color: 0xc77f5a, roughness: 0.88 }),
     void: () => new THREE.MeshStandardMaterial({ color: 0x08090a, roughness: 1, envMapIntensity: 0 }),
     white: () => std({ color: 0xcfcabd, normalMap: KG.burlapNormalMap(), roughness: 0.95 }),
     red: () => std({ color: 0x9e2422, normalMap: KG.burlapNormalMap(), roughness: 0.95 }),
     canvas_ammo: () => cloth(0x5d613f),
     canvas_med: () => cloth(0x8f8d79),
     canvas_mail: () => cloth(0x74684e),
-    earth: () => KG.rockMaterial(16, true),
+    // Aircraft (aircraft.js)
+    airForce: () => steel(0x59623f, { roughness: 0.6 }),
+    armyAir: () => steel(0x3f4a2f, { roughness: 0.55 }),
+    gunship: () => steel(0x3a403b, { roughness: 0.58 }),
+    saffron: () => std({ color: 0xe07a1f, roughness: 0.7 }),
+    flagGreen: () => std({ color: 0x1f7a3a, roughness: 0.7 }),
+    blur: () => new THREE.MeshBasicMaterial({ color: 0x14161a, transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false }),
+    earth: () => KG.earthMaterial(16, true),
     sandbag: () => std({ color: 0xffffff, normalMap: KG.burlapNormalMap(), normalScale: new THREE.Vector2(1.1, 1.1), roughness: 0.97, vertexColors: true }),
   }[name]();
   m.userData.shared = true;
@@ -47,9 +57,9 @@ function material(name) {
 }
 
 /* ------------------------------------------------------------------ geometry helpers (UVs in metres, so textures keep their scale) */
-const UV_SCALE = 0.45;
+export const UV_SCALE = 0.45;
 
-function box(w, h, d) {
+export function box(w, h, d) {
   const g = new THREE.BoxGeometry(w, h, d);
   const uv = g.attributes.uv;
   const faces = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
@@ -77,14 +87,15 @@ function extrude(points, depth, bevel = 0) {
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * UV_SCALE, uv.getY(i) * UV_SCALE);
   return g;
 }
-const panel = (w, h, d, bevel = 0.03) => extrude([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]], d, bevel);
+export const panel = (w, h, d, bevel = 0.03) => extrude([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]], d, bevel);
 /* The same outline read as (z, y) and extruded across X: side profiles of vehicles. */
-const profile = (points, width, bevel) => extrude(points, width, bevel).rotateY(-Math.PI / 2);
-const rod = (r, len, segs = 12, r2 = r) => new THREE.CylinderGeometry(r2, r, len, segs);
-const along = { x: [0, 0, Math.PI / 2], z: [Math.PI / 2, 0, 0], y: [0, 0, 0] };
+export const profile = (points, width, bevel) => extrude(points, width, bevel).rotateY(-Math.PI / 2);
+export const rod = (r, len, segs = 12, r2 = r) => new THREE.CylinderGeometry(r2, r, len, segs);
+export const along = { x: [0, 0, Math.PI / 2], z: [Math.PI / 2, 0, 0], y: [0, 0, 0] };
 
-/* Collects pieces per material, then merges each list into one mesh. */
-class Kit {
+/* Collects pieces per material, then merges each list into one mesh. A material is one of the names above, or
+   any three.js material. */
+export class Kit {
   constructor() {
     this.lists = new Map();
     this.o = new THREE.Object3D();
@@ -109,8 +120,8 @@ class Kit {
 
   build(group = new THREE.Group()) {
     for (const [mat, list] of this.lists) {
-      const mesh = new THREE.Mesh(mergeGeometries(list), material(mat));
-      mesh.castShadow = !['glass', 'lamp', 'tail', 'ember', 'void'].includes(mat);
+      const mesh = new THREE.Mesh(mergeGeometries(list), typeof mat === 'string' ? material(mat) : mat);
+      mesh.castShadow = !['glass', 'lamp', 'tail', 'ember', 'void', 'blur'].includes(mat);
       mesh.receiveShadow = true;
       group.add(mesh);
     }
@@ -389,7 +400,28 @@ export function createTruck(variant = 'ammo') {
   return g;
 }
 
-/* ------------------------------------------------------------------ field howitzer; barrelPivot recoils along Z */
+/* ------------------------------------------------------------------ field howitzer */
+const BARREL_Z = 0.35;
+const _muzzle = new THREE.Vector3();
+const _aim = new THREE.Vector3();
+
+/* Flash, smoke and dust, and the start of the recoil. */
+export function fireHowitzer(gun, particles) {
+  const { barrelPivot } = gun.userData;
+  barrelPivot.updateWorldMatrix(true, false);
+  barrelPivot.localToWorld(_muzzle.set(0, 0, 4.1));
+  particles.cannon(_muzzle, _aim.set(0, 0, 1).transformDirection(barrelPivot.matrixWorld));
+  gun.userData.sinceShot = 0;
+}
+
+/* Call every frame: the barrel jumps back and slowly runs out again. */
+export function recoilHowitzer(gun, dt) {
+  const u = gun.userData;
+  u.sinceShot += dt;
+  const { smoothstep } = THREE.MathUtils;
+  u.barrelPivot.position.z = BARREL_Z - 0.85 * smoothstep(u.sinceShot, 0, 0.07) * (1 - smoothstep(u.sinceShot, 0.12, 1.4));
+}
+
 export function createHowitzer() {
   const kit = new Kit();
   for (const side of [-1, 1]) {
@@ -418,24 +450,10 @@ export function createHowitzer() {
   gun.add('dark', rod(0.1, 0.4, 12), 0, 0, 3.85, along.z);
   gun.add('void', rod(0.065, 0.01, 12), 0, 0, 4.045, along.z);
   const barrelPivot = gun.build();
-  barrelPivot.position.set(0, 1.12, 0.35);
+  barrelPivot.position.set(0, 1.12, BARREL_Z);
   barrelPivot.rotation.x = -0.24;
-  g.add(barrelPivot);
-
-  const flash = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: KG.starFlareTexture(),
-      color: 0xffaa38,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-  );
-  flash.position.set(0, 2.05, 4.3);
-  flash.scale.setScalar(4.6);
-  g.add(flash, groundShadow(4, 5));
-  g.userData = { barrelPivot, flash };
+  g.add(barrelPivot, groundShadow(4, 5));
+  g.userData = { barrelPivot, sinceShot: 9 };
   return g;
 }
 

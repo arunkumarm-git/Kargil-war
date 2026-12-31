@@ -2,10 +2,12 @@
    COD-style feel: ADS + sway, learnable recoil with bloom, brass shell ejection,
    cooked frag grenades (G) with arc preview, suppression flinch and clean checkpoint reset.
    Movement has momentum, steep slopes slide, falls hurt, low cover is vaulted, and the
-   camera swaps shoulder, leans and stays out of solid objects. */
+   camera swaps shoulder, leans and stays out of solid objects. How the camera reacts to shots, blasts
+   and footsteps is in camera-feel.js. */
 import { THREE } from './three-global.js';
+import { CameraFeel } from './camera-feel.js';
 import { createSoldier } from './model-loader.js';
-import { KargilGraphics } from '../kargil-graphics.js';
+import { Ragdoll } from './ragdoll.js';
 import { WEAPON_LIST } from './weapons.js';
 import { setSoldierGround } from './soldier-rig.js';
 
@@ -22,6 +24,17 @@ const CAMERA_MARGIN = 0.22;
 const SWIM_IN = 1.35; // Water deeper than this lifts him off his feet
 const SWIM_OUT = 1.15; // He stands again once it is shallower than this
 const FLOAT_DEPTH = 1.42; // How far his feet hang below the surface
+const TAP_MEMORY = 0.15; // A click this long before the weapon is ready still fires
+const READY_TIME = 1.2; // How long he keeps the rifle shouldered after a shot
+const THROW_TIME = 0.45;
+// How far through a reload each part is heard. They go with reloadStage() in soldier-rig.js
+const RELOAD_CUES = [[0.15, 'magOut'], [0.67, 'magIn'], [0.8, 'boltBack'], [0.88, 'boltHome']];
+const ARC_DOTS = 26;
+const GRENADE_GRAVITY = -18.5; // As in physics.js
+const GLIDE_REACH = 16; // From farther than this the camera cuts out of a cutscene instead of gliding
+
+const { clamp, lerp } = THREE.MathUtils;
+const smooth = (x) => x * x * (3 - 2 * x);
 
 export class PlayerController {
   constructor(scene, camera, input, audio) {
@@ -34,42 +47,28 @@ export class PlayerController {
     this.mesh.name = 'player-arjun';
     this.scene.add(this.mesh);
 
-    // Additive star-flare muzzle flash + dynamic PointLight illuminating nearby cover!
-    this.muzzle = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: KargilGraphics.muzzleFlashTexture(),
-        color: 0xffd9a0,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    this.muzzle.scale.setScalar(0.75);
-    this.mesh.userData.muzzlePoint.add(this.muzzle);
+    this.particles = null; // Set by the chapter manager
+    this.feel = new CameraFeel();
 
-    this.muzzleLight = new THREE.PointLight(0xffb452, 0, 10);
-    this.mesh.userData.muzzlePoint.add(this.muzzleLight);
-
-    // Grenade throw arc preview line
-    const arcGeo = new THREE.BufferGeometry().setFromPoints(
-      Array.from({ length: 22 }, () => new THREE.Vector3())
+    // Where a grenade would go: a row of dots that keep their size on screen
+    this.arc = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(1, 8, 6),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.1, 1.5), transparent: true, opacity: 0.85, depthWrite: false, fog: false }),
+      ARC_DOTS
     );
-    this.arcLine = new THREE.Line(
-      arcGeo,
-      new THREE.LineBasicMaterial({ color: 0xffc866, transparent: true, opacity: 0.72 })
-    );
-    this.arcLine.visible = false;
-    this.scene.add(this.arcLine);
+    this.arc.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.arc.frustumCulled = false;
+    this.arc.visible = false;
+    this.scene.add(this.arc);
 
     // State
     this.position = new THREE.Vector3();
     this.velocity = new THREE.Vector3();
     this.knockback = new THREE.Vector3();
     this.yaw = 0;
-    this.pitch = 0.14;
+    this.pitch = 0.1;
     this.bodyYaw = Math.PI;
-    this.camDist = 4.6;
+    this.camDist = 4; // The mouse wheel changes it
     this.grounded = true;
     this.coyoteTimer = 0;
     this.crouching = false;
@@ -82,6 +81,8 @@ export class PlayerController {
     this._flow = { x: 0, z: 0 };
     this.sprinting = false;
     this.aiming = false;
+    this.aim = 0; // How far the rifle and camera have come up to aim, 0 to 1
+    this._raise = 0;
     this.firstPersonEye = false; // True when binoculars are raised!
     this.vault = null; // The vault in progress, see _planVault
     this.slide = new THREE.Vector3(); // Slipping down a steep slope
@@ -120,9 +121,13 @@ export class PlayerController {
     this._resetRecoil();
     this.screenShake = 0;
     this.damageFlash = 0;
+    this.shock = 0; // 1 right after a blast close by, fades to 0
     this.suppression = 0; // Builds when bullets whiz near Arjun
-    this.hitMarker = 0;
-    this.hitMarkerHead = false;
+    this.hits = { count: 0, head: false, killed: false }; // His latest hit, for the marker on screen
+    this.ragdoll = null; // His own body once he has fallen
+    this.fallTime = 0;
+    this._tap = 0; // Seconds for which a click is still remembered
+    this._reloadCue = 0; // Which of RELOAD_CUES comes next
     this.walkCycle = 0;
     this._gaitHalf = 0;
     this.noiseLevel = 0;
@@ -130,11 +135,10 @@ export class PlayerController {
     this.cookTime = 0;
     this.throwAnimTimer = 0;
     this.regenDelay = 0;
-    this.hitstopTimer = 0;
     this.overrideFov = null;
     this.overrideHideMesh = false;
     this.lookSensScale = 1;
-    this.lookSettings = { sens: 1, aimSens: 1, invertY: false }; // Player preferences (settings.js)
+    this.lookSettings = { sens: 1, aimSens: 1, fov: 90, invertY: false }; // Player preferences (settings.js)
     this.cameraLock = false; // True during cutscenes
 
     // World hooks
@@ -160,7 +164,9 @@ export class PlayerController {
     this._camPos = new THREE.Vector3();
     this._camHead = new THREE.Vector3();
     this._pivot = new THREE.Vector3(); // Smoothed point the camera orbits
-    this._cam = { eye: 1.64, dist: 4.6, shoulder: 0.48, clear: 1, sideClear: 1, lift: 0 }; // Smoothed values
+    this._cam = { eye: 1.64, dist: 4, shoulder: 1, clear: 1, sideClear: 1, lift: 0, run: 0, fixed: 0, fixedFov: 58 }; // Smoothed values
+    this._glide = { left: 0, fresh: false, position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), fov: 58 }; // Out of a cutscene
+    this._look = new THREE.Vector3();
     this._aimOrigin = new THREE.Vector3();
     this._aimDir = new THREE.Vector3();
     this._muzzleWorld = new THREE.Vector3();
@@ -180,7 +186,7 @@ export class PlayerController {
   _updateRecoil(dt) {
     const g = this._recoilGoal;
     this._sinceShot += dt;
-    const settle = Math.exp(-dt * (this._sinceShot > 0.08 ? 9 : 3));
+    const settle = Math.exp(-dt * (this._sinceShot > 0.08 ? 9 : 3)); // Holds for a moment, then comes back down
     g.pitch *= settle;
     g.yaw *= settle;
     const chase = 1 - Math.exp(-dt * 38);
@@ -204,6 +210,27 @@ export class PlayerController {
     this._burst += 1;
     this.bloom = Math.min(1, this.bloom + 0.1 + wep.recoilPitch * 3);
     this.kick = 1;
+    this.feel.shot(wep.recoilPitch * hold);
+  }
+
+  /* How far off a round can go to each side, in radians. The crosshair shows the same. */
+  get spread() {
+    const wep = this.getActiveWeapon();
+    const pace = Math.hypot(this.velocity.x, this.velocity.z);
+    return lerp(wep.hipSpread, wep.adsSpread, this.aim) * 0.5
+      * (1 + this.bloom * 1.5)
+      * (this.prone ? 0.6 : this.crouching ? 0.8 : 1)
+      * (1 + 0.4 * clamp(pace - 0.5, 0, 1));
+  }
+
+  /* Rifle shouldered: while he aims and for a moment after each shot. */
+  get shouldered() {
+    return this.aiming || this._sinceShot < READY_TIME;
+  }
+
+  /* Up-and-down view from the setting, which is the usual side-to-side angle on a 16:9 screen. */
+  get openFov() {
+    return THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad((this.lookSettings.fov || 90) / 2)) * (9 / 16)));
   }
 
   getActiveWeapon() {
@@ -217,16 +244,16 @@ export class PlayerController {
     this.reserve = slot.reserve;
   }
 
-  rebuildMesh() {
+  /* outfit: any soldier-rig outfit, e.g. 'disguise'. Whoever changes it changes it back to 'arjun'. */
+  rebuildMesh(outfit = 'arjun') {
     const pos = this.mesh.position.clone();
     const rot = this.mesh.rotation.clone();
+    this.ragdoll = null;
     this.scene.remove(this.mesh);
-    this.mesh = createSoldier('arjun', this.getActiveWeapon().id);
+    this.mesh = createSoldier(outfit, this.getActiveWeapon().id);
     this.mesh.name = 'player-arjun';
     this.mesh.position.copy(pos);
     this.mesh.rotation.copy(rot);
-    this.mesh.userData.muzzlePoint.add(this.muzzle);
-    this.mesh.userData.muzzlePoint.add(this.muzzleLight);
     this.scene.add(this.mesh);
   }
 
@@ -290,7 +317,7 @@ export class PlayerController {
 
   setVisible(flag) {
     this.mesh.visible = !!flag && !this.overrideHideMesh;
-    if (!flag) this.arcLine.visible = false;
+    if (!flag) this.arc.visible = false;
   }
 
   reset({
@@ -308,9 +335,8 @@ export class PlayerController {
     this.velocity.set(0, 0, 0);
     this.knockback.set(0, 0, 0);
     this.yaw = yaw;
-    this.pitch = 0.14;
+    this.pitch = 0.1;
     this.bodyYaw = yaw + Math.PI;
-    this.camDist = 4.6;
     this.grounded = true;
     this.coyoteTimer = 0;
     this.crouching = false;
@@ -322,6 +348,7 @@ export class PlayerController {
     this.towing = false;
     this.sprinting = false;
     this.aiming = false;
+    this.aim = this._raise = 0;
     this.firstPersonEye = false;
     this.vault = null;
     this.slide.set(0, 0, 0);
@@ -330,6 +357,7 @@ export class PlayerController {
     this.lean = 0;
     this.health = health;
     this.dead = false;
+    this._standUp();
     this.dizzyLevel = 0;
     this._limpPhase = 0;
     this._heartbeatTimer = 0;
@@ -351,19 +379,20 @@ export class PlayerController {
     this._resetRecoil();
     this.screenShake = 0;
     this.damageFlash = 0;
+    this.shock = 0;
     this.suppression = 0;
-    this.hitMarker = 0;
-    this.hitMarkerHead = false;
+    this._tap = 0;
+    this.feel.reset();
     this.cookingGrenade = false;
     this.cookTime = 0;
     this.throwAnimTimer = 0;
     this.regenDelay = 0;
-    this.hitstopTimer = 0;
     this.overrideFov = null;
     this.overrideHideMesh = false;
     this.lookSensScale = 1;
     this.cameraLock = false;
-    this.arcLine.visible = false;
+    this.arc.visible = false;
+    this._glide.left = 0;
 
     this.mesh.visible = true;
     this.mesh.position.copy(this.position);
@@ -387,22 +416,28 @@ export class PlayerController {
 
   applyKnockback(vec) {
     this.knockback.add(vec);
+    this.ragdoll?.shove(vec);
   }
 
   addSuppression(amount = 0.45) {
     this.suppression = Math.min(1, this.suppression + amount);
-    this.screenShake = Math.min(0.65, this.screenShake + amount * 0.14);
+    this.screenShake = Math.min(0.65, this.screenShake + amount * 0.3);
   }
 
-  triggerHitMarker(isHead = false) {
-    this.hitMarker = 1;
-    this.hitMarkerHead = !!isHead;
-    if (isHead) {
-      this.hitstopTimer = 0.032; // Crisp COD headshot micro-hitstop
-      this.audio.play('headshot');
-    } else {
-      this.audio.play('hit');
-    }
+  /* One of his rounds struck home. */
+  confirmHit(isHead = false, killed = false) {
+    this.hits.count += 1;
+    this.hits.head = !!isHead;
+    this.hits.killed = !!killed;
+    this.audio.play(isHead ? 'headshot' : 'hit');
+    if (killed) this.audio.play('kill');
+  }
+
+  /* A blast nearby. amount: 0 to 1, by how close it was. */
+  feelBlast(amount) {
+    if (this.dead || !(amount > 0)) return;
+    this.shock = Math.max(this.shock, Math.min(1, amount));
+    this.feel.blast(Math.min(1, amount));
   }
 
   damage(amount, shake = 0.25, attackerPos = null) {
@@ -414,15 +449,68 @@ export class PlayerController {
     this.regenDelay = 4.2;
     this.mesh.userData.triggerFlinch(0.8);
     if (this.onDamageTaken && attackerPos) this.onDamageTaken(attackerPos);
+    const away = new THREE.Vector3();
+    if (attackerPos) away.set(this.position.x - attackerPos.x, 0, this.position.z - attackerPos.z).normalize();
+    this.feel.hurt(-(away.x * Math.cos(this.yaw) - away.z * Math.sin(this.yaw)), amount);
     this.audio.play('hurt');
     if (this.health <= 0) {
       this.dead = true;
       this.cookingGrenade = false;
-      this.arcLine.visible = false;
+      this.arc.visible = false;
       if (!this.overrideHideMesh) this.mesh.visible = true; // Hidden if the camera was pressed against him
-      this.mesh.rotation.x = -Math.PI / 2.2;
+      this._fall(away.multiplyScalar(2.4).addScaledVector(this.velocity, 0.7).setY(0.8));
       if (this.onDeath) this.onDeath();
     }
+  }
+
+  /* He goes down with his own body. velocity: metres per second. */
+  _fall(velocity) {
+    this.fallTime = 0;
+    this._look.copy(this.camera.position).addScaledVector(this.camera.getWorldDirection(this._aimDir), 5);
+    if (this.mesh.userData.rig) this.ragdoll = new Ragdoll(this.mesh, velocity);
+    else this.mesh.rotation.x = -Math.PI / 2.2;
+  }
+
+  _standUp() {
+    if (!this.ragdoll) return;
+    this.ragdoll = null;
+    const data = this.mesh.userData;
+    data.ragdolled = false;
+    data.parts.rifle.visible = true;
+    data.rig.blob.visible = true;
+  }
+
+  /* The world slows down for a moment as he falls. */
+  get fallSpeed() {
+    return this.dead ? clamp(0.28 + (this.fallTime - 0.6) * 0.8, 0.28, 1) : 1;
+  }
+
+  /* While the game-over and chapter-complete screens are up. */
+  updateDown(dt) {
+    this.damageFlash = Math.max(0, this.damageFlash - dt * 0.8);
+    this.suppression = Math.max(0, this.suppression - dt);
+    this.shock = Math.max(0, this.shock - dt * 0.6);
+    this.screenShake = Math.max(0, this.screenShake - dt * 2);
+    if (!this.dead) return;
+    this.fallTime += dt;
+    this.ragdoll?.update(dt * this.fallSpeed, this.heightAt);
+    this.dizzyLevel += (1 - this.dizzyLevel) * (1 - Math.exp(-dt * 1.4)); // Drains the colour, see post-fx.js
+
+    // The camera sinks back and drifts round him
+    const { camera, _pivot: pivot, _camPos: goal } = this;
+    pivot.lerp(this.ragdoll?.p[0] || this.position, 1 - Math.exp(-dt * 6));
+    const around = this.yaw + 0.35 + this.fallTime * 0.05;
+    const head = this._camHead.set(pivot.x, Math.max(pivot.y, this.heightAt(pivot.x, pivot.z)) + 0.7, pivot.z);
+    goal.set(head.x + Math.sin(around) * 3.1, head.y + 0.95, head.z + Math.cos(around) * 3.1);
+    goal.lerpVectors(head, goal, this._clearFraction(head, goal));
+    goal.y = Math.max(goal.y, this.heightAt(goal.x, goal.z) + 0.45);
+    camera.position.lerp(goal, 1 - Math.exp(-dt * 1.7));
+    this._look.lerp(pivot, 1 - Math.exp(-dt * 3.5));
+    this.feel.update(dt, { gait: 0, pace: 0, strafe: 0, aim: 0, shake: this.screenShake });
+    camera.fov += (48 - camera.fov) * (1 - Math.exp(-dt * 1.2));
+    camera.updateProjectionMatrix();
+    camera.lookAt(this._look);
+    camera.rotateZ(this.feel.roll + Math.min(0.06, this.fallTime * 0.03));
   }
 
   heal(amount) {
@@ -447,7 +535,7 @@ export class PlayerController {
     if (this.ammo >= this.magSize || this.reserve <= 0) return false;
     this.reloading = true;
     this.reloadTimer = this.getActiveWeapon().reloadTime;
-    this.audio.play('reload', { rate: THREE.MathUtils.clamp(1.25 / this.getActiveWeapon().reloadTime, 0.75, 1.1) });
+    this._reloadCue = 0;
     return true;
   }
 
@@ -512,6 +600,7 @@ export class PlayerController {
     this.airTime = 0;
     this.velocity.set(v.dir.x * 3.5, 0, v.dir.z * 3.5);
     this.landing = 0.35;
+    this.feel.land(0.2);
     this.audio.step(this.position.x, this.position.y, this.position.z, { own: true });
   }
 
@@ -565,6 +654,7 @@ export class PlayerController {
     this.grounded = true;
     if (impact < 3) return 0;
     this.landing = Math.max(this.landing, THREE.MathUtils.clamp((impact - 3) / 11, 0, 1));
+    this.feel.land(this.landing);
     const keep = 1 - this.landing * 0.55; // A heavy landing costs momentum
     this.velocity.x *= keep;
     this.velocity.z *= keep;
@@ -630,35 +720,36 @@ export class PlayerController {
   }
 
   _updateGrenadeArc() {
-    if (!this.cookingGrenade) {
-      this.arcLine.visible = false;
-      return;
-    }
-    this.arcLine.visible = true;
+    const show = this.cookingGrenade;
+    this.arc.visible = show;
+    if (!show) return;
     const { origin, velocity } = this._computeGrenadeThrow();
-    const attr = this.arcLine.geometry.attributes.position;
-    const g = -18.5;
-    for (let i = 0; i < 22; i++) {
-      const t = i * 0.08;
-      const px = origin.x + velocity.x * t;
-      const py = origin.y + velocity.y * t + 0.5 * g * t * t;
-      const pz = origin.z + velocity.z * t;
-      const gy = this.heightAt(px, pz) + 0.08;
-      attr.setXYZ(i, px, Math.max(py, gy), pz);
+    const eye = this.camera.position;
+    const perPixel = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) / (window.innerHeight / 2);
+    const m = new THREE.Matrix4();
+    let n = 0;
+    let landed = false;
+    // Evenly spaced along the way, from the hand to where it first touches the ground
+    const speed = velocity.length();
+    for (let t = 0.05; n < ARC_DOTS && !landed; t += 0.75 / Math.max(6, Math.hypot(speed, GRENADE_GRAVITY * t))) {
+      const x = origin.x + velocity.x * t, z = origin.z + velocity.z * t;
+      let y = origin.y + velocity.y * t + 0.5 * GRENADE_GRAVITY * t * t;
+      const ground = this.heightAt(x, z) + 0.05;
+      landed = y <= ground;
+      if (landed) y = ground;
+      const size = Math.hypot(x - eye.x, y - eye.y, z - eye.z) * perPixel * (landed ? 6 : 2.2);
+      m.makeScale(size, landed ? size * 0.35 : size, size).setPosition(x, y, z);
+      this.arc.setMatrixAt(n++, m);
     }
-    attr.needsUpdate = true;
+    this.arc.count = n;
+    this.arc.instanceMatrix.needsUpdate = true;
   }
 
   update(dt) {
-    if (this.hitstopTimer > 0) {
-      this.hitstopTimer -= dt;
-      return;
-    }
-
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.0);
+    this.shock = Math.max(0, this.shock - dt * 0.6);
     this.suppression = Math.max(0, this.suppression - dt * 0.52);
-    this.hitMarker = Math.max(0, this.hitMarker - dt * 5.2);
-    this.screenShake = Math.max(0, this.screenShake - dt * 2.6);
+    this.screenShake = Math.max(0, this.screenShake - dt * 2.0);
     this._updateRecoil(dt);
 
     // Subtle COD-style breathing recovery behind cover
@@ -668,23 +759,13 @@ export class PlayerController {
         this.health = Math.min(this.maxHealth, this.health + dt * 9);
       }
     }
-
-    if (this.muzzleTimer > 0) {
-      this.muzzleTimer -= dt;
-      const on = this.muzzleTimer > 0;
-      this.muzzle.material.opacity = on ? 0.95 : 0;
-      this.muzzleLight.intensity = on ? 9 : 0;
-    }
-
-    if (this.dead) {
-      if (!this.cameraLock) this.updateCamera(dt);
-      return;
-    }
+    if (this.muzzleTimer > 0) this.muzzleTimer -= dt; // Read by stealth.js
+    if (this.dead) return;
 
     // Look input (widened vertical range so Arjun can look all the way up at towering Kargil peaks!)
     const look = this.input.consumeLook();
     const prefs = this.lookSettings;
-    const sens = (this.aiming ? 0.0017 * prefs.aimSens : 0.0029 * prefs.sens) * this.lookSensScale;
+    const sens = lerp(0.0029 * prefs.sens, 0.0017 * prefs.aimSens, this.aim) * this.lookSensScale;
     this.yaw -= look.dx * sens;
     this.pitch = THREE.MathUtils.clamp(this.pitch + look.dy * sens * (prefs.invertY ? -1 : 1), -0.78, 1.05);
     if (look.wheel && this.overrideFov === null) {
@@ -695,8 +776,8 @@ export class PlayerController {
     const swayMult = this.aiming ? (this.input.isDown('ShiftLeft') ? 0.25 : 0.7) : 0;
     if (swayMult > 0) {
       const t = performance.now() * 0.001;
-      this.yaw += Math.sin(t * 1.1) * 0.00025 * swayMult;
-      this.pitch += Math.cos(t * 1.7) * 0.0002 * swayMult;
+      this.yaw += Math.sin(t * 1.1) * 0.015 * dt * swayMult;
+      this.pitch += Math.cos(t * 1.7) * 0.012 * dt * swayMult;
     }
 
     // Weapon switching (1: INSAS 5.56, 2: L1A1 SLR 7.62, 3: 9mm Carbine, 4: RL-1 Launcher once picked up!)
@@ -729,6 +810,9 @@ export class PlayerController {
     this.prone = !this.carrying && this.proneToggled;
     this.crouching = !this.carrying && !this.swimming && !this.prone && (this.crouchToggled || this.input.isDown('ControlLeft'));
     this.aiming = this.input.isAiming() && !this.swimming;
+    const raiseTime = this.getActiveWeapon().aimTime;
+    this._raise = clamp(this._raise + (this.aiming ? dt : -dt * 1.2) / raiseTime, 0, 1);
+    this.aim = smooth(this._raise);
     if (this.input.consumeJustPressed('MouseMiddle') || this.input.consumeJustPressed('KeyJ')) this.shoulderSide *= -1;
     // Lean around cover while aiming: Q left, E right
     const wantLean = this.aiming && !this.prone && !this.carrying && !this.firstPersonEye
@@ -766,6 +850,7 @@ export class PlayerController {
       !this.crouching &&
       !this.aiming &&
       !this.cookingGrenade &&
+      this._sinceShot > 0.3 && // Firing breaks his sprint
       this.health >= 24 &&
       (this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight')) &&
       axes.z > 0.2;
@@ -906,8 +991,9 @@ export class PlayerController {
     if (this.position.z !== freeZ) this.velocity.z = 0;
 
     // Facing & articulated animation pose
+    const facesTarget = this.shouldered || this.cookingGrenade || this.throwAnimTimer > 0;
     const targetYaw =
-      this.aiming || this.fireCooldown > 0.02 || this.cookingGrenade
+      facesTarget
         ? this.yaw + Math.PI
         : isMoving
         ? Math.atan2(this._move.x, this._move.z)
@@ -915,7 +1001,7 @@ export class PlayerController {
     let diff = targetYaw - this.bodyYaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    this.bodyYaw += diff * Math.min(1, dt * 12);
+    this.bodyYaw += diff * (1 - Math.exp(-dt * (facesTarget ? 20 : 11)));
 
     this.mesh.visible = !this.overrideHideMesh;
     this.mesh.position.copy(this.position);
@@ -926,11 +1012,11 @@ export class PlayerController {
     let pose = 'idle';
     if (this.swimming) pose = this.towing ? 'swimTow' : isMoving ? 'swim' : 'tread';
     else if (isRocket && !this.prone) pose = 'shoulderLauncher';
-    else if (this.throwAnimTimer > 0) pose = 'throw';
+    else if (this.prone) pose = travelling ? 'proneCrawl' : 'prone'; // He throws and reloads lying down
+    else if (this.throwAnimTimer > 0 || this.cookingGrenade) pose = 'throw';
     else if (this.reloading) pose = 'reload';
-    else if (this.prone) pose = travelling ? 'proneCrawl' : 'prone';
-    else if (this.crouching) pose = this.aiming ? 'crouchAim' : 'crouch';
-    else if (this.aiming) pose = 'aim';
+    else if (this.crouching) pose = this.shouldered ? 'crouchAim' : 'crouch';
+    else if (this.shouldered) pose = 'aim';
     else if (this.sprinting) pose = 'sprint';
     else if (travelling) pose = 'walk';
 
@@ -939,6 +1025,10 @@ export class PlayerController {
     rig.aimPitch = this.recoilPitch - this.pitch; // The rifle kicks with the camera
     rig.lean = this.lean;
     rig.kick = this.kick;
+    rig.kickPower = this.getActiveWeapon().recoilPitch / 0.017;
+    rig.reload = this.reloading ? 1 - this.reloadTimer / this.getActiveWeapon().reloadTime : null;
+    // The arm goes back while the grenade cooks and comes over as it leaves his hand
+    rig.throw = this.cookingGrenade ? Math.min(0.4, this.cookTime * 1.8) : this.throwAnimTimer > 0 ? 1 - 0.6 * (this.throwAnimTimer / THROW_TIME) : null;
     rig.landing = this.landing;
     rig.airborne = !!this.vault || this.airTime > 0.1;
     rig.setPose(pose, this.walkCycle, dt);
@@ -956,7 +1046,7 @@ export class PlayerController {
         });
         if (this.onFootstep && !this.prone) {
           this._footLeft = !this._footLeft;
-          this.onFootstep(this.position.x, this.position.z, this.bodyYaw, this._footLeft);
+          this.onFootstep(this.position.x, this.position.z, this.bodyYaw, this._footLeft, speed);
         }
       }
     }
@@ -973,7 +1063,7 @@ export class PlayerController {
     // Smoke grenade quick-toss (T)
     if (this.input.consumeJustPressed('KeyT') && this.smokeGrenades > 0 && this.canShoot && !this.swimming) {
       this.smokeGrenades -= 1;
-      this.throwAnimTimer = 0.35;
+      this.throwAnimTimer = THROW_TIME;
       const { origin, velocity } = this._computeGrenadeThrow();
       if (this.onGrenadeThrow) {
         this.onGrenadeThrow({ origin, velocity, fuse: 1.4, kind: 'smoke' });
@@ -998,10 +1088,16 @@ export class PlayerController {
     this._updateGrenadeArc();
 
     // Reloading & firing
-    if (this.fireCooldown > 0) this.fireCooldown -= dt;
+    this.fireCooldown = Math.max(-0.02, this.fireCooldown - dt);
     if (this.input.consumeJustPressed('KeyR')) this.startReload();
     if (this.reloading) {
       this.reloadTimer -= dt;
+      const { reloadTime, isRocket } = this.getActiveWeapon();
+      const [at, sound] = RELOAD_CUES[this._reloadCue] || [Infinity];
+      if (1 - this.reloadTimer / reloadTime >= at) {
+        this._reloadCue += 1;
+        this.audio.play(sound, { rate: isRocket ? 0.8 : 1 });
+      }
       if (this.reloadTimer <= 0) {
         const needed = this.magSize - this.ammo;
         const take = Math.min(needed, this.reserve);
@@ -1013,7 +1109,8 @@ export class PlayerController {
       }
     }
 
-    const wantsShot = this.input.consumeShot() || this.input.isFiringHeld();
+    this._tap = this.input.consumeShot() ? TAP_MEMORY : this._tap - dt;
+    const wantsShot = this._tap > 0 || this.input.isFiringHeld();
     if (wantsShot && this.canShoot && !this.carrying && !this.towing && !this.swimming && !this.cookingGrenade && !this.reloading && this.fireCooldown <= 0) {
       this._tryShoot();
     }
@@ -1024,10 +1121,10 @@ export class PlayerController {
 
   _releaseGrenade() {
     this.cookingGrenade = false;
-    this.arcLine.visible = false;
+    this.arc.visible = false;
     if (this.grenades <= 0) return;
     this.grenades -= 1;
-    this.throwAnimTimer = 0.35;
+    this.throwAnimTimer = THROW_TIME;
     const { origin, velocity } = this._computeGrenadeThrow();
     const fuse = Math.max(0.65, 2.5 - this.cookTime * 0.65);
     this.cookTime = 0;
@@ -1037,6 +1134,7 @@ export class PlayerController {
   }
 
   _tryShoot() {
+    this._tap = 0;
     if (this.ammo <= 0) {
       this.fireCooldown = 0.25;
       this.audio.play('dryFire');
@@ -1046,61 +1144,86 @@ export class PlayerController {
     const wep = this.getActiveWeapon();
     this.ammo -= 1;
     this.weapons[this.weaponIndex].ammo = this.ammo;
-    this.fireCooldown = wep.fireRate;
-    const spreadNow = (this.aiming ? wep.adsSpread : wep.hipSpread)
-      * (1 + this.bloom * 1.5)
-      * (this.prone ? 0.6 : this.crouching ? 0.8 : 1)
-      * (Math.hypot(this.velocity.x, this.velocity.z) > 1 ? 1.4 : 1);
+    // In a burst, what this frame overran comes off the next wait, so the rate of fire is the same at any frame rate
+    const late = this._sinceShot < wep.fireRate + 0.05 ? this.fireCooldown : 0;
+    this.fireCooldown = wep.fireRate + late;
+    const spread = this.spread * 2;
     this.muzzleTimer = 0.045;
-    this.muzzle.scale.setScalar((0.45 + wep.recoilPitch * 14) * (0.8 + Math.random() * 0.45));
-    this.muzzle.material.rotation = Math.random() * Math.PI * 2;
     this._addRecoil(wep);
-    this.screenShake = Math.min(0.5, this.screenShake + 0.03 + wep.recoilPitch);
     this.noiseLevel = 1.0;
 
-    this.bodyYaw = this.yaw + Math.PI;
+    // From the hip he swings round to face the shot
+    const turn = Math.atan2(Math.sin(this.yaw + Math.PI - this.bodyYaw), Math.cos(this.yaw + Math.PI - this.bodyYaw));
+    this.bodyYaw += turn * 0.7;
     this.mesh.rotation.y = this.bodyYaw;
     this.audio.play(wep.sfx || 'shot');
 
+    const { rifle, launcherMuzzle } = this.mesh.userData.parts || {};
     if (this.onShellEject && !wep.isRocket) {
-      const ejectPos = new THREE.Vector3();
-      (this.mesh.userData.parts?.rifle || this.mesh.userData.muzzlePoint).getWorldPosition(ejectPos);
-      this.onShellEject(ejectPos, this._right.clone());
+      const port = new THREE.Vector3(-0.03, 0.06, 0.09);
+      if (rifle) rifle.localToWorld(port);
+      else this.mesh.userData.muzzlePoint.getWorldPosition(port);
+      this.onShellEject(port, this._right.clone());
     }
 
+    const ray = this.getAimRay();
     if (wep.isRocket) {
-      const ray = this.getAimRay();
-      const originNode = this.mesh.userData.parts?.launcherMuzzle || this.mesh.userData.muzzlePoint;
-      originNode.getWorldPosition(this._muzzleWorld);
-      if (this.onRocketFire) this.onRocketFire(this._muzzleWorld.clone(), ray.direction.clone(), wep);
+      (launcherMuzzle || this.mesh.userData.muzzlePoint).getWorldPosition(this._muzzleWorld);
+      this._backblast(this._muzzleWorld, ray.direction);
+      this.onRocketFire?.(this._muzzleWorld.clone(), ray.direction.clone(), wep);
       return;
     }
 
     if (this.onShot) {
-      const ray = this.getAimRay();
-      ray.direction.x += (Math.random() - 0.5) * spreadNow;
-      ray.direction.y += (Math.random() - 0.5) * spreadNow;
-      ray.direction.z += (Math.random() - 0.5) * spreadNow;
+      ray.direction.x += (Math.random() - 0.5) * spread;
+      ray.direction.y += (Math.random() - 0.5) * spread;
+      ray.direction.z += (Math.random() - 0.5) * spread;
       ray.direction.normalize();
       this.mesh.userData.muzzlePoint.getWorldPosition(this._muzzleWorld);
       this.onShot(ray.origin, ray.direction, this._muzzleWorld.clone(), wep);
     }
   }
 
+  /* Flame and smoke out of both ends of the rocket launcher. */
+  _backblast(muzzle, dir) {
+    const fx = this.particles;
+    if (!fx) return;
+    fx.muzzle(muzzle, dir, 1.6);
+    const rear = muzzle.clone().addScaledVector(dir, -1.7);
+    fx.muzzle(rear, dir.clone().negate(), 3);
+    for (let i = 0; i < 9; i++) {
+      const v = 2 + i * 1.6;
+      fx.emit('smoke', rear.x, rear.y, rear.z, -dir.x * v + (Math.random() - 0.5) * 1.6, -dir.y * v + (Math.random() - 0.3), -dir.z * v + (Math.random() - 0.5) * 1.6,
+        0xc6c0b4, 0.5, 0.2 + i * 0.025, 1.4 + Math.random());
+    }
+    for (let i = 0; i < 6; i++) {
+      const a = Math.random() * 6.283;
+      fx.scuff(rear.x, rear.z, Math.cos(a) * 3 - dir.x * 4, Math.sin(a) * 3 - dir.z * 4, 0xa89a84, 0.4, 0.28, 1.2);
+    }
+  }
+
+  /* The camera now belongs to him again. It glides over from where a cutscene left it. */
+  takeCamera() {
+    const { _glide: glide, camera } = this;
+    glide.left = 1;
+    glide.fresh = true;
+    glide.position.copy(camera.position);
+    glide.quaternion.copy(camera.quaternion);
+    glide.fov = camera.fov;
+  }
+
   updateCamera(dt, instant = false) {
     const wep = this.getActiveWeapon();
     const cam = this._cam;
+    const { feel } = this;
     const ease = (rate) => (instant ? 1 : 1 - Math.exp(-dt * rate));
-    const targetFov =
-      this.overrideFov !== null
-        ? this.overrideFov
-        : this.aiming
-        ? wep.adsFov
-        : this.sprinting
-        ? 65
-        : 58;
 
-    this.camera.fov += (targetFov - this.camera.fov) * ease(11);
+    // Binoculars and mounted guns set a view of their own
+    if (this.overrideFov !== null) cam.fixedFov = this.overrideFov;
+    cam.fixed += ((this.overrideFov !== null ? 1 : 0) - cam.fixed) * ease(11);
+    cam.run += ((this.sprinting ? 1 : 0) - cam.run) * ease(6);
+    const view = lerp(lerp(this.openFov + cam.run * 6, wep.adsFov, this.aim), cam.fixedFov, cam.fixed);
+    this.camera.fov = view + (feel.fov * view) / 58;
     this.camera.updateProjectionMatrix();
 
     // Standing, crouching and lying down change the eye height gradually
@@ -1136,22 +1259,28 @@ export class PlayerController {
     }
 
     const wantLean = Math.abs(this.lean) > 0.15 ? Math.sign(this.lean) : 0; // Look past the side he leans to
-    cam.dist += ((this.aiming ? 2.25 : this.camDist) - cam.dist) * ease(13);
-    cam.shoulder += ((wantLean || this.shoulderSide) * (this.aiming ? 0.68 : 0.48) - cam.shoulder) * ease(10);
+    cam.dist += (this.camDist - cam.dist) * ease(13);
+    cam.shoulder += ((wantLean || this.shoulderSide) - cam.shoulder) * ease(10);
 
-    const speed = Math.hypot(this.velocity.x, this.velocity.z);
-    const bob = this.grounded && !this.aiming ? Math.sin((this._gait || 0) * Math.PI * 4) * Math.min(0.05, speed * 0.0055) : 0;
-    const head = this._camHead.set(this._pivot.x, this._pivot.y + cam.eye + bob - this.landing * 0.3, this._pivot.z);
+    const { x: vx, z: vz } = this.velocity;
+    feel.update(dt, {
+      gait: this._gait || 0,
+      pace: this.grounded && !this.swimming ? Math.hypot(vx, vz) : 0,
+      strafe: vx * Math.cos(this.yaw) - vz * Math.sin(this.yaw),
+      aim: this.aim,
+      shake: this.screenShake,
+    });
+    const head = this._camHead.set(this._pivot.x, this._pivot.y + cam.eye, this._pivot.z);
 
     // Move out to the shoulder, then back, stopping short of anything solid.
-    // Pulls in at once so it never shows the inside of a wall, and eases back out.
-    const approach = (now, goal) => (goal < now ? goal : now + (goal - now) * ease(5));
-    const side = cam.shoulder + this.lean * 0.4;
+    // Pulls in fast so it does not show the inside of a wall, and eases back out.
+    const approach = (now, goal) => now + (goal - now) * ease(goal < now ? 32 : 5);
+    const side = cam.shoulder * lerp(0.52, 0.66, this.aim) + this.lean * 0.4;
     this._camTarget.set(head.x + Math.cos(effYaw) * side, head.y, head.z - Math.sin(effYaw) * side);
     cam.sideClear = approach(cam.sideClear, this._clearFraction(head, this._camTarget));
     this._camTarget.lerpVectors(head, this._camTarget, cam.sideClear);
 
-    const dist = cam.dist - this.kick * 0.05; // Pushed forward a touch by each shot
+    const dist = lerp(cam.dist, 2.15, this.aim) + feel.back;
     const horiz = Math.cos(effPitch) * dist;
     this._camPos.set(
       this._camTarget.x - fwdX * horiz,
@@ -1167,29 +1296,44 @@ export class PlayerController {
     cam.lift += (Math.max(0, ground + 0.65 - this._camPos.y) - cam.lift) * ease(12);
     this._camPos.y = Math.max(this._camPos.y + cam.lift, ground + 0.3);
 
-    const shakeT = performance.now() * 0.001;
-    if (this.screenShake > 0) {
-      this._camPos.x += Math.sin(shakeT * 43) * this.screenShake * 0.06;
-      this._camPos.y += Math.sin(shakeT * 37 + 1) * this.screenShake * 0.06;
-    }
+    this._camPos.x += Math.cos(effYaw) * feel.x;
+    this._camPos.y += feel.y;
+    this._camPos.z -= Math.sin(effYaw) * feel.x;
     this.camera.position.copy(this._camPos);
     // Pressed against a wall the camera would sit inside him
     if (!this.dead && this._camPos.distanceToSquared(head) < 0.55) this.mesh.visible = false;
 
-    const lookAtPoint = this._camTarget
-      .clone()
-      .addScaledVector(new THREE.Vector3(fwdX, -Math.sin(effPitch) * 0.65, fwdZ), 18);
+    const lookAtPoint = this._look.copy(this._camTarget);
+    lookAtPoint.x += fwdX * 18;
+    lookAtPoint.y -= Math.sin(effPitch) * 11.7;
+    lookAtPoint.z += fwdZ * 18;
+    // His steps move his head, not what he is looking at
+    lookAtPoint.x += Math.cos(effYaw) * feel.x * 0.5;
+    lookAtPoint.y += feel.y * 0.8;
+    lookAtPoint.z -= Math.sin(effYaw) * feel.x * 0.5;
     if (this.dizzyLevel > 0.04) {
       const swayT = this.walkCycle * 1.1 + performance.now() * 0.0022;
       lookAtPoint.x += Math.sin(swayT * 1.25) * 1.45 * this.dizzyLevel;
       lookAtPoint.y += Math.cos(swayT * 0.92) * 0.85 * this.dizzyLevel;
     }
     this.camera.lookAt(lookAtPoint);
-    if (Math.abs(this.lean) > 0.01) this.camera.rotateZ(-this.lean * 0.07);
-    if (this.screenShake > 0) this.camera.rotateZ((Math.sin(shakeT * 31) + Math.sin(shakeT * 53 + 2)) * this.screenShake * 0.012);
-    if (this.dizzyLevel > 0.04) {
-      const swayT = performance.now() * 0.0018;
-      this.camera.rotation.z += Math.sin(swayT) * 0.068 * this.dizzyLevel;
-    }
+    const dizzyRoll = this.dizzyLevel > 0.04 ? Math.sin(performance.now() * 0.0018) * 0.068 * this.dizzyLevel : 0;
+    this.camera.rotateX(feel.pitch);
+    this.camera.rotateY(feel.yaw);
+    this.camera.rotateZ(feel.roll - this.lean * 0.07 + dizzyRoll);
+
+    if (this._glide.left > 0) this._glideCamera(dt);
+  }
+
+  _glideCamera(dt) {
+    const { _glide: glide, camera } = this;
+    if (glide.fresh && glide.position.distanceTo(camera.position) > GLIDE_REACH) glide.left = 0;
+    glide.fresh = false;
+    glide.left = Math.max(0, glide.left - dt / 0.7);
+    const k = smooth(glide.left);
+    camera.position.lerp(glide.position, k);
+    camera.quaternion.slerp(glide.quaternion, k);
+    camera.fov = lerp(camera.fov, glide.fov, k);
+    camera.updateProjectionMatrix();
   }
 }

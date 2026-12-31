@@ -3,7 +3,8 @@
    - Fixed Assault Rope Climbing (src/features/rope-climb.js) — 2 sheer cliff pitches!
    - Tactical Squad Commands (src/features/squad-orders.js) — [V] Follow / [X] Hold / [N] Flank!
    - Joseph's Field Medic Kit (src/features/medic.js) — [H] self-heal & [E] revive wounded Lt. Rao!
-   - Lt. Rao's growth from self-doubt to securing the peak at golden dawn, teasing Tiger Hill (Ch 5). */
+   - Lt. Rao's growth from self-doubt to securing the peak at golden dawn, teasing Tiger Hill (Ch 5).
+   - A Chetak drops the ropes and rations; a Mi-26 carries a Bofors forward for Tiger Hill. */
 import { THREE } from '../core/three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, createSoldier, placeOnTerrain } from '../core/model-loader.js';
@@ -12,6 +13,7 @@ import { SquadOrdersFeature } from '../features/squad-orders.js';
 import { MedicKitFeature } from '../features/medic.js';
 import { AltitudeStamina } from '../features/altitude.js';
 import { BriefingMap } from '../features/briefing-map.js';
+import { AirSupport } from '../features/air-support.js';
 
 function create5140HeightFn() {
   return (x, z) => {
@@ -102,7 +104,7 @@ export default {
   allowEnemyFire: true,
   endingLine: 'Imran (Radio): "Battalion HQ, this is Rao — Point 5140 is secured!"',
   historicalNote:
-    'Historical Context: On 19–20 June 1999, Indian infantry captured Point 5140 — the highest peak in the Dras sector — by scaling unexpected sheer rock approaches to hit entrenched positions from behind. Its fall paved the way for the final Tiger Hill offensive. The squad shown here is fictional.',
+    'Historical Context: On 19–20 June 1999, Indian infantry captured Point 5140 — the highest peak in the Dras sector — by scaling unexpected sheer rock approaches to hit entrenched positions from behind. Its fall paved the way for the final Tiger Hill offensive. Chetak helicopters delivered light cargo to forward positions, while the huge Mi-26 flew day and night to airlift heavy equipment, including Bofors howitzers, to forward bases. The squad shown here is fictional.',
 
   init(ctx) {
     const { world, player, combat, squad, compass, physics, checkpoints, hud, atmosphere, quality, cutscene, featureHud, input, audio } = ctx;
@@ -130,7 +132,16 @@ export default {
       { x: 74, z: -188, r: 80, h: 92 },
     ], { snowY: 62, seed: 2.4 }));
 
+    // Chetak on the base shelf, with the stores it has just put down
+    this.air = new AirSupport(world, audio, combat, H);
+    this._chetak = this.air.add('chetak');
+    this._mi26 = this.air.add('mi26', { sling: true });
+
     const obstacles = [];
+    [[16.4, 100.6, 0.3], [17.7, 101.4, -0.2], [16.9, 102.1, 0.9]].forEach(([x, z, ry]) => {
+      world.add(placeOnTerrain(createAsset('crate'), H, x, z, ry));
+      obstacles.push({ x, z, r: 0.6, h: 0.8, y: H(x, z), blocksLOS: false, material: 'wood' });
+    });
     // Ridge boulder cover on mid ledge & summit flank
     [
       { x: 4, z: 32, r: 1.6 },
@@ -261,8 +272,22 @@ export default {
 
     // === ACT I: RAO'S DOUBT + ANIMATED BRIEFING MAP ===
     const sy = H(8.5, 106);
+    const shelf = new THREE.Vector3(21.5, H(21.5, 96) + 0.05, 96);
+    const away = new THREE.Vector3(74, shelf.y + 26, 142);
     cutscene.play(
       [
+        {
+          duration: 6.0,
+          fov: 50,
+          fromPos: new THREE.Vector3(12.2, sy + 1.9, 104.2),
+          toPos: new THREE.Vector3(12.6, sy + 2.3, 105.0),
+          fromLook: new THREE.Vector3(20.5, sy + 1.5, 96.8),
+          toLook: new THREE.Vector3(38, sy + 9, 111),
+          speaker: 'Chetak Pilot (Radio)',
+          text: '[STATIC] Ropes, rations and dressings are on the ground, East Base. The air is too thin to wait around. Good luck up there!',
+          onStart: () => audio.play('radioCall'),
+          onUpdate: (_t, lt) => this._chetak.fly(shelf, away, Math.max(0, lt - 1.3), 6, 'leave'),
+        },
         {
           duration: 5.0,
           fov: 46,
@@ -328,21 +353,10 @@ export default {
 
     const { cutscene, atmosphere, audio } = ctx;
     const fy = this._H(4, -56);
-    const startSun = atmosphere.sunLight ? atmosphere.sunLight.color.clone() : new THREE.Color(0xff9f68);
-    const dawnGold = new THREE.Color(0xffd796);
-    const startBg = atmosphere.scene.background ? atmosphere.scene.background.clone() : new THREE.Color(0x3b4052);
-    const dawnSky = new THREE.Color(0x9cb4d6);
+    const liftFrom = new THREE.Vector3(-78, fy + 19, -132);
+    const liftTo = new THREE.Vector3(66, fy + 25, -112);
 
-    const fadeDawn = (t) => {
-      const u = Math.min(1, t / 5.5);
-      if (atmosphere.sunLight) {
-        atmosphere.sunLight.color.copy(startSun).lerp(dawnGold, u);
-        atmosphere.sunLight.intensity = 3.3 + u * 0.3;
-      }
-      if (atmosphere.scene.background && atmosphere.scene.background.isColor) {
-        atmosphere.scene.background.copy(startBg).lerp(dawnSky, u);
-      }
-    };
+    const fadeDawn = (t) => atmosphere.blendTo('dawn', THREE.MathUtils.smoothstep(t, 0, 5.5));
 
     cutscene.play(
       [
@@ -370,6 +384,22 @@ export default {
           onUpdate: (t) => fadeDawn(t),
         },
         {
+          // Heavy lift crosses the valley between the peak and Tiger Hill
+          duration: 7.0,
+          fov: 52,
+          fromPos: new THREE.Vector3(10.8, fy + 2.8, -50),
+          toPos: new THREE.Vector3(10.2, fy + 3.2, -50.5),
+          fromLook: new THREE.Vector3(-34, fy + 15, -124),
+          toLook: new THREE.Vector3(22, fy + 17, -118),
+          speaker: 'Imran (Radio)',
+          text: '[STATIC] Look at that! A Mi-26 with a Bofors gun slung under it! They have been flying them forward day and night!',
+          onStart: () => audio.play('radioCall'),
+          onUpdate: (t, lt) => {
+            fadeDawn(t);
+            this._mi26.fly(liftFrom, liftTo, lt, 9);
+          },
+        },
+        {
           duration: 4.4,
           fov: 50,
           fromPos: new THREE.Vector3(10.5, fy + 3.2, -49),
@@ -394,6 +424,7 @@ export default {
     this._lastCtx = ctx;
     const { player, hud, combat, cutscene, compass, checkpoints } = ctx;
     this.time += dt;
+    this.air.update(dt);
     if (this._flag?.visible && this._flag.userData.wave) this._flag.userData.wave(this.time);
     if (this._imran) this._imran.userData.setPose('radio', this.time, dt);
     if (this._rao && this.raoWoundedTriggered && !this.raoRevived) {
@@ -489,6 +520,7 @@ export default {
   },
 
   dispose() {
+    if (this.air) { this.air.dispose(); this.air = null; }
     if (this.ropes) { this.ropes.dispose(); this.ropes = null; }
     if (this.orders) { this.orders.dispose(); this.orders = null; }
     if (this.medic) { this.medic.dispose(); this.medic = null; }

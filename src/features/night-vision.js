@@ -1,84 +1,41 @@
-/* Tactical Dual-Tube Night Vision Goggles (NVG) Feature — Chapter 3 (Tololing Night Raid).
-   - Toggle with [N] (authentic P22/P43 phosphor green mode, zero external audio/image assets!)
-   - Drives Engine gradePass phosphor shader + scintillation grain on High tier,
-     and clean CSS phosphor fallback on Low/Medium tiers.
-   - Real scene illumination lift (exposure, moonlight/hemi boost, subtle IR camera light, fog pullback)
-     plus authentic battery drain/recharge and flare auto-gate glare warning! */
+/* Night vision goggles, Chapter 3. The green picture itself is drawn in post-fx.js; this file runs the
+   switch, the battery, the infrared lamp and the readouts. */
 import { THREE } from '../core/three-global.js';
+import { writer } from '../core/dom.js';
+
+const DRAIN = 1.65; // Battery, percent per second
+const CHARGE = 5.2;
+const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
 export class NightVisionFeature {
-  constructor(mountEl, { engine, atmosphere, input, audio, hud, camera }) {
-    this.mountEl = mountEl;
-    this.engine = engine;
-    this.atmosphere = atmosphere;
-    this.input = input;
-    this.audio = audio;
-    this.hud = hud;
-    this.camera = camera;
-
+  constructor(mountEl, { engine, input, audio, hud, camera }) {
+    Object.assign(this, { engine, input, audio, hud, camera });
     this.enabled = false;
     this.active = false;
     this.battery = 100;
-    this.strength = 0; // Smooth 0 -> 1 flip-down transition
+    this.strength = 0; // 0 to 1 as the goggles come down
     this.flash = 0;
-    this._baseState = null;
-    this._irLight = null;
-    this._flareWarnShown = false;
-    this._fwd = new THREE.Vector3();
+    this._flareWarned = false;
+    this._forward = new THREE.Vector3();
 
-    this._buildDom();
-  }
-
-  _buildDom() {
     this.wrap = document.createElement('div');
     this.wrap.id = 'nvg-layer';
     this.wrap.innerHTML = `
       <div id="nvg-overlay" class="hidden">
-        <div id="nvg-css-tint"></div>
-        <div id="nvg-scanlines"></div>
-        <svg class="nvg-svg-mask" viewBox="0 0 1000 562" preserveAspectRatio="xMidYMid slice">
-          <defs>
-            <mask id="nvg-holes">
-              <rect width="1000" height="562" fill="white" />
-              <circle cx="348" cy="281" r="248" fill="black" />
-              <circle cx="652" cy="281" r="248" fill="black" />
-            </mask>
-            <radialGradient id="nvg-tube-vig" cx="50%" cy="50%" r="54%">
-              <stop offset="68%" stop-color="rgba(0,0,0,0)" />
-              <stop offset="94%" stop-color="rgba(8,36,16,0.42)" />
-              <stop offset="100%" stop-color="rgba(0,0,0,0.88)" />
-            </radialGradient>
-          </defs>
-          <rect width="1000" height="562" fill="rgba(2,6,3,0.92)" mask="url(#nvg-holes)" />
-          <circle cx="348" cy="281" r="248" fill="url(#nvg-tube-vig)" stroke="rgba(120,255,155,0.22)" stroke-width="2.5" />
-          <circle cx="652" cy="281" r="248" fill="url(#nvg-tube-vig)" stroke="rgba(120,255,155,0.22)" stroke-width="2.5" />
-        </svg>
         <div id="nvg-flash"></div>
-        <div id="nvg-hdg">HDG 000° N</div>
-        <div id="nvg-gate-warn" class="hidden">AUTO-GATE · HIGH LIGHT</div>
+        <div id="nvg-hdg"></div>
+        <div id="nvg-gate-warn" class="hidden">Bright light</div>
       </div>
-      <div id="nvg-hud" class="hidden">
-        <div class="nvg-row">
-          <span id="nvg-state-label">NVG <kbd>N</kbd></span>
-          <span id="nvg-batt-pct">100%</span>
-        </div>
-        <div class="nvg-track"><div id="nvg-batt-fill"></div></div>
-      </div>
-    `;
-    this.mountEl.appendChild(this.wrap);
-
-    this.overlay = this.wrap.querySelector('#nvg-overlay');
-    this.cssTint = this.wrap.querySelector('#nvg-css-tint');
-    this.flashEl = this.wrap.querySelector('#nvg-flash');
-    this.hdgEl = this.wrap.querySelector('#nvg-hdg');
-    this.gateWarnEl = this.wrap.querySelector('#nvg-gate-warn');
-    this.hudEl = this.wrap.querySelector('#nvg-hud');
-    this.stateLabel = this.wrap.querySelector('#nvg-state-label');
-    this.battPct = this.wrap.querySelector('#nvg-batt-pct');
-    this.battFill = this.wrap.querySelector('#nvg-batt-fill');
+      <div id="nvg-hud" class="side-panel hidden">
+        <div class="alt-row"><span>Night vision <kbd>N</kbd></span><span id="nvg-batt-pct"></span></div>
+        <div class="alt-track"><div id="nvg-batt-fill" class="panel-fill"></div></div>
+      </div>`;
+    mountEl.appendChild(this.wrap);
+    this.dom = writer(this.wrap, ['nvg-overlay', 'nvg-flash', 'nvg-hdg', 'nvg-gate-warn', 'nvg-hud', 'nvg-batt-pct', 'nvg-batt-fill']);
   }
 
-  _playToggleSfx(on) {
+  /* The whine of the tube starting up, or its short fall when switched off. */
+  _playSwitch(on) {
     if (!this.audio || this.audio.muted) return;
     try {
       this.audio.unlock?.();
@@ -107,146 +64,83 @@ export class NightVisionFeature {
     } catch {}
   }
 
-  _captureBaseline() {
-    if (this._baseState) return;
-    this._baseState = {
-      exposure: this.engine.renderer.toneMappingExposure,
-      hemiIntensity: this.atmosphere.hemiLight ? this.atmosphere.hemiLight.intensity : 0.68,
-      sunIntensity: this.atmosphere.sunLight ? this.atmosphere.sunLight.intensity : 1.35,
-      rimIntensity: this.atmosphere.rimLight ? this.atmosphere.rimLight.intensity : 0.48,
-      fogDensity: this.atmosphere.scene.fog ? this.atmosphere.scene.fog.density : 0.0095,
-    };
-  }
-
-  _ensureIrLight() {
-    if (this._irLight) return;
-    this._irLight = new THREE.PointLight(0x88ffaa, 0, 44, 1.35);
-    this.engine.scene.add(this._irLight);
-  }
-
   setEnabled(flag) {
     this.enabled = !!flag;
-    if (this.hudEl) this.hudEl.classList.toggle('hidden', !this.enabled);
-    if (!this.enabled && this.active) {
-      this.setActive(false, { silent: true });
-    }
-    if (this.enabled) this._captureBaseline();
+    this.dom.show('nvg-hud', this.enabled);
+    if (this.enabled) return;
+    if (this.active) this.setActive(false, { silent: true });
+    this._apply(0, false);
   }
 
   setActive(flag, { silent = false } = {}) {
-    const next = !!flag && this.enabled && (!flag || this.battery > 4);
+    const next = !!flag && this.enabled && this.battery > 4;
     if (next === this.active) return;
-    this._captureBaseline();
-    this._ensureIrLight();
     this.active = next;
-    this.flash = next ? 0.9 : 0.0;
-    if (!silent) {
-      this._playToggleSfx(next);
-      this.hud?.showToast(next ? 'Night Vision ON — watch bright flares & battery' : 'Night Vision OFF', 1.7);
-    }
-    if (!next && this.engine) {
-      this.engine.nvgStrength = 0;
-    }
+    this.flash = next ? 0.9 : 0;
+    if (!silent) this._playSwitch(next);
   }
 
   toggle() {
     if (!this.enabled) return;
-    if (!this.active && this.battery <= 4) {
-      this.hud?.showToast('NVG battery recharging…', 1.4);
-      return;
-    }
-    this.setActive(!this.active);
+    if (!this.active && this.battery <= 4) this.hud?.showToast('Night vision battery is charging', 1.4);
+    else this.setActive(!this.active);
   }
 
-  _applySceneLighting(s, flareActive) {
-    if (!this._baseState) return;
-    const b = this._baseState;
-    // Slight glare clamp when an illumination flare bursts overhead!
-    const glareBoost = flareActive ? 0.28 : 0.0;
-    this.engine.renderer.toneMappingExposure = b.exposure + s * (0.58 + glareBoost);
-    if (this.atmosphere.hemiLight) {
-      this.atmosphere.hemiLight.intensity = b.hemiIntensity + s * 0.4;
+  /* The goggles carry a small infrared lamp, so nearby ground shows even in deep shade. */
+  _apply(strength, flareActive) {
+    const { engine } = this;
+    this.strength = strength;
+    engine.nvgStrength = strength;
+    engine.nvgGlare = flareActive ? strength * 0.55 : 0;
+    if (strength > 0.01) {
+      const { x, y, z } = this.camera.position;
+      engine.flashes.hold(this, x, y, z, { color: 0x88ffaa, power: strength * 1.6, range: 38 });
+    } else {
+      engine.flashes.release(this);
     }
-    if (this.atmosphere.sunLight) {
-      this.atmosphere.sunLight.intensity = b.sunIntensity + s * 0.6;
-    }
-    if (this.atmosphere.rimLight) {
-      this.atmosphere.rimLight.intensity = b.rimIntensity + s * 0.55;
-    }
-    if (this.atmosphere.scene.fog) {
-      this.atmosphere.scene.fog.density = b.fogDensity * (1.0 - s * 0.36);
-    }
-    if (this._irLight) {
-      this._irLight.intensity = s * 3.8;
-      if (this.camera) this._irLight.position.copy(this.camera.position);
-    }
-    if (this.engine) {
-      this.engine.nvgStrength = s;
-      this.engine.nvgGlare = flareActive ? s * 0.55 : 0.0;
-    }
+    this.dom.show('nvg-overlay', strength > 0.02);
   }
 
   update(dt, { flareActive = false } = {}) {
     if (!this.enabled) return;
+    if (this.input.consumeJustPressed('KeyN')) this.toggle();
 
-    if (this.input.consumeJustPressed('KeyN')) {
-      this.toggle();
-    }
-
-    // Battery drains gently while ON, recharges cleanly when flipped OFF
     if (this.active) {
-      this.battery = Math.max(0, this.battery - dt * 1.65);
+      this.battery = Math.max(0, this.battery - dt * DRAIN);
       if (this.battery <= 0.1) {
-        this.setActive(false, { silent: false });
-        this.hud?.showToast('NVG battery depleted — recharging…', 2.2);
+        this.setActive(false);
+        this.hud?.showToast('Night vision battery is empty', 2.2);
       }
     } else {
-      this.battery = Math.min(100, this.battery + dt * 5.2);
+      this.battery = Math.min(100, this.battery + dt * CHARGE);
     }
 
     const target = this.active ? 1 : 0;
-    this.strength += (target - this.strength) * Math.min(1, dt * 10.5);
-    if (Math.abs(target - this.strength) < 0.005) this.strength = target;
-
+    const next = this.strength + (target - this.strength) * Math.min(1, dt * 10.5);
+    this._apply(Math.abs(target - next) < 0.005 ? target : next, flareActive);
     this.flash = Math.max(0, this.flash - dt * 2.8);
 
-    this._applySceneLighting(this.strength, flareActive);
-
-    const showOverlay = this.strength > 0.02;
-    this.overlay.classList.toggle('hidden', !showOverlay);
-    if (showOverlay) {
-      this.overlay.style.opacity = this.strength.toFixed(3);
-      // On Low/Medium (no EffectComposer gradePass), turn on the CSS phosphor tint fallback!
-      const useCssFallback = this.engine.quality !== 'high';
-      this.cssTint.style.opacity = useCssFallback ? '1' : '0';
-      this.flashEl.style.opacity = (this.flash * 0.65).toFixed(2);
-      this.gateWarnEl.classList.toggle('hidden', !flareActive);
-
-      if (this.camera) {
-        this.camera.getWorldDirection(this._fwd);
-        let deg = Math.round((Math.atan2(this._fwd.x, -this._fwd.z) * 180) / Math.PI);
-        if (deg < 0) deg += 360;
-        const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-        const card = dirs[Math.round(deg / 45) % 8];
-        this.hdgEl.textContent = `HDG ${String(deg).padStart(3, '0')}° ${card}`;
-      }
+    const { dom } = this;
+    if (this.strength > 0.02) {
+      dom.style('nvg-flash', 'opacity', (this.flash * 0.65).toFixed(2));
+      dom.show('nvg-gate-warn', flareActive);
+      this.camera.getWorldDirection(this._forward);
+      const deg = (Math.round((Math.atan2(this._forward.x, -this._forward.z) * 180) / Math.PI) + 360) % 360;
+      dom.text('nvg-hdg', `${String(deg).padStart(3, '0')}° ${DIRS[Math.round(deg / 45) % 8]}`);
     }
 
-    if (flareActive && this.active && !this._flareWarnShown) {
-      this._flareWarnShown = true;
-      this.hud?.showToast('Flare overhead — press [N] to flip off NVGs if glare blinds you!', 3.0);
+    if (flareActive && this.active && !this._flareWarned) {
+      this._flareWarned = true;
+      this.hud?.showToast('Flare overhead. Press N to lift the goggles if it blinds you', 3.0);
     } else if (!flareActive) {
-      this._flareWarnShown = false;
+      this._flareWarned = false;
     }
 
     const pct = Math.round(this.battery);
-    this.battPct.textContent = `${pct}%`;
-    this.battFill.style.width = `${pct}%`;
-    this.battFill.style.background = this.active
-      ? (pct < 20 ? '#ff6b4a' : '#72ff98')
-      : '#5c9874';
-    this.hudEl.classList.toggle('is-on', this.active);
-    this.stateLabel.innerHTML = this.active ? 'NVG ON <kbd>N</kbd>' : 'NVG <kbd>N</kbd>';
+    dom.text('nvg-batt-pct', `${pct}%`);
+    dom.style('nvg-batt-fill', 'transform', `scaleX(${pct / 100})`);
+    dom.toggle('nvg-batt-fill', 'is-low', pct < 20);
+    dom.toggle('nvg-hud', 'is-on', this.active);
   }
 
   getState() {
@@ -261,23 +155,12 @@ export class NightVisionFeature {
 
   reset() {
     this.battery = 100;
-    this._flareWarnShown = false;
+    this._flareWarned = false;
     this.setActive(false, { silent: true });
   }
 
   dispose() {
-    if (this._baseState) {
-      this._applySceneLighting(0, false);
-    }
-    if (this.engine) {
-      this.engine.nvgStrength = 0;
-      this.engine.nvgGlare = 0;
-    }
-    if (this._irLight?.parent) {
-      this._irLight.parent.remove(this._irLight);
-      this._irLight = null;
-    }
-    if (this.wrap?.parentNode) this.wrap.parentNode.removeChild(this.wrap);
-    this._baseState = null;
+    this._apply(0, false);
+    this.wrap.remove();
   }
 }

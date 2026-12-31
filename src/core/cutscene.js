@@ -33,7 +33,8 @@ export class CutscenePlayer {
     this._curLook = new THREE.Vector3();
   }
 
-  /* shot: { duration, fromPos, toPos, fromLook, toLook, fov?, speaker?, text?, onStart?, onUpdate?(t, localT) } */
+  /* shot: { duration, fromPos, toPos, fromLook, toLook, fov?, speaker?, text?, slow?, onStart?, onUpdate?(t, localT) }
+     slow: 0.25 runs the world at a quarter speed; the camera and the voices keep real time. */
   play(shots, { onComplete = null, hidePlayer = false, isSpeakingFn = null, skipAfter = 0 } = {}) {
     if (!shots || shots.length === 0) {
       if (onComplete) onComplete();
@@ -48,7 +49,13 @@ export class CutscenePlayer {
     this.isSpeakingFn = isSpeakingFn;
     this.skipAfter = skipAfter; // Seconds before a key press can skip it
     this._begin(onComplete, hidePlayer, SKIP_SHOTS);
-    this._enterShot(0);
+    this._waiting = true; // The first shot starts with the next frame, not behind the loading screen
+  }
+
+  /* Metres from the camera to what the shot is about, for soft focus; 0 when nothing should blur. */
+  get focus() {
+    if (!this.active || this.scene || this._waiting) return 0;
+    return this._curPos.distanceTo(this._curLook);
   }
 
   /* Plays an InteractiveScene in place of a list of shots. */
@@ -69,6 +76,11 @@ export class CutscenePlayer {
 
     this.hud.clearSubtitles();
     this.hud.setCutsceneMode(true, skipHint);
+  }
+
+  /* How fast the world runs behind the current shot. */
+  get worldSpeed() {
+    return (this.active && this.shots[this.shotIdx]?.slow) || 1;
   }
 
   _enterShot(idx) {
@@ -109,6 +121,7 @@ export class CutscenePlayer {
     this.player.canShoot = true;
     this.player.overrideHideMesh = false;
     this.player.mesh.visible = true;
+    this.player.takeCamera();
     this.hud.clearSubtitles();
     this.hud.setCutsceneMode(false);
     this.input.consumeLook();
@@ -133,6 +146,10 @@ export class CutscenePlayer {
       return true;
     }
 
+    if (this._waiting) {
+      this._waiting = false;
+      this._enterShot(0);
+    }
     const s = this.shots[this.shotIdx];
     if (!s) {
       this.stop(true);

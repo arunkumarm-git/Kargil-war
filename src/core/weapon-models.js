@@ -49,17 +49,19 @@ const guard = [
   block(0.005, 0.022, 0.005, 0, -0.012, 0.062, BLACK),
 ];
 
+/* mag: the magazine, which the player's rifle can let go of; magHand: where the left hand holds it. */
 const SPECS = {
   insas: {
     muzzle: [0.055, 0.645],
     fore: [0.012, 0.29],
+    magHand: [0.012, -0.1, 0.15],
+    mag: () => [slab([[0.108, 0.004], [0.168, 0.004], [0.176, -0.075], [0.198, -0.158], [0.142, -0.176], [0.117, -0.082]], 0.026, AMBER, 0.004)],
     parts: () => [
       slab([[-0.055, 0.062], [-0.055, 0.002], [-0.15, -0.012], [-0.315, -0.072], [-0.322, 0.046], [-0.2, 0.056]], 0.036, RUST, 0.007),
       block(0.034, 0.112, 0.012, 0, -0.013, -0.325, BLACK),
       slab([[-0.06, 0.05], [0.2, 0.05], [0.2, 0.0], [-0.06, 0.0]], 0.04, STEEL, 0.003),
       slab([[-0.06, 0.05], [-0.045, 0.082], [0.17, 0.082], [0.19, 0.05]], 0.034, STEEL, 0.009),
       slab(gripShape, 0.03, RUST, 0.006),
-      slab([[0.108, 0.004], [0.168, 0.004], [0.176, -0.075], [0.198, -0.158], [0.142, -0.176], [0.117, -0.082]], 0.026, AMBER, 0.004),
       slab([[0.2, 0.062], [0.425, 0.058], [0.425, 0.022], [0.38, 0.012], [0.2, 0.004]], 0.05, RUST, 0.009),
       ...[0.24, 0.275, 0.31, 0.345, 0.38].map((z) => block(0.0515, 0.018, 0.012, 0, 0.034, z, BLACK)),
       rod(0.011, 0.011, 0.2, 0.47, 0.083, STEEL),
@@ -78,12 +80,13 @@ const SPECS = {
   slr: {
     muzzle: [0.05, 0.79],
     fore: [0.004, 0.32],
+    magHand: [0.012, -0.085, 0.155],
+    mag: () => [slab([[0.112, 0.004], [0.194, 0.004], [0.196, -0.135], [0.12, -0.125]], 0.028, BLACK, 0.003)],
     parts: () => [
       slab([[-0.05, 0.058], [-0.05, 0.0], [-0.13, -0.022], [-0.325, -0.085], [-0.33, 0.034], [-0.17, 0.052]], 0.04, WALNUT, 0.008),
       block(0.036, 0.116, 0.014, 0, -0.026, -0.335, BLACK),
       slab([[-0.06, 0.062], [0.215, 0.062], [0.215, 0.0], [-0.06, 0.0]], 0.042, STEEL, 0.004),
       slab(gripShape, 0.032, WALNUT, 0.006),
-      slab([[0.112, 0.004], [0.194, 0.004], [0.196, -0.135], [0.12, -0.125]], 0.028, BLACK, 0.003),
       slab([[0.215, 0.064], [0.49, 0.056], [0.49, 0.022], [0.215, -0.004]], 0.046, WALNUT, 0.009),
       rod(0.01, 0.0088, 0.48, 0.74, 0.05, BLACK),
       rod(0.0085, 0.0085, 0.48, 0.565, 0.076, STEEL),
@@ -101,6 +104,8 @@ const SPECS = {
   carbine: {
     muzzle: [0.05, 0.375],
     fore: [0.026, 0.215],
+    magHand: [0.15, 0.045, 0.125],
+    mag: () => [block(0.16, 0.03, 0.022, 0.1, 0.045, 0.125, BLACK)],
     parts: () => [
       rod(0.0205, 0.0205, -0.13, 0.15, 0.05, STEEL, 0, 14),
       rod(0.0195, 0.0195, 0.15, 0.345, 0.05, STEEL, 0, 14),
@@ -108,7 +113,6 @@ const SPECS = {
       rod(0.0085, 0.0085, 0.34, 0.375, 0.05, BLACK),
       rod(0.0225, 0.0225, -0.15, -0.128, 0.05, BLACK, 0, 14),
       // The side magazine is what identifies this gun at a distance
-      block(0.16, 0.03, 0.022, 0.1, 0.045, 0.125, BLACK),
       block(0.05, 0.036, 0.034, 0.03, 0.048, 0.125, STEEL),
       slab(gripShape, 0.03, BLACK, 0.006),
       slab([[-0.02, 0.034], [0.11, 0.034], [0.11, 0.0], [-0.02, 0.0]], 0.026, STEEL, 0.003),
@@ -153,21 +157,80 @@ function weaponMaterial() {
   return material;
 }
 
-/* One-draw-call weapon. userData.muzzlePoint, .fore and .muzzle are in gun space. */
-export function createWeapon(id = 'insas') {
-  const spec = SPECS[id] || SPECS.insas;
-  if (!geoCache.has(spec)) {
-    const geo = mergeGeometries(spec.parts());
+const model = (key, parts) => {
+  if (!geoCache.has(key)) {
+    const geo = mergeGeometries(parts());
     geo.userData.shared = true;
-    geoCache.set(spec, geo);
+    geoCache.set(key, geo);
   }
-  const mesh = new THREE.Mesh(geoCache.get(spec), weaponMaterial());
+  const mesh = new THREE.Mesh(geoCache.get(key), weaponMaterial());
   mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+};
+
+/* One draw call, or two with looseMag, whose magazine can be moved on its own (userData.mag).
+   userData.muzzlePoint, .fore, .muzzle and .magHand are in gun space. */
+export function createWeapon(id = 'insas', { looseMag = false } = {}) {
+  const spec = SPECS[id] || SPECS.insas;
+  const name = Object.keys(SPECS).find((k) => SPECS[k] === spec);
   const g = new THREE.Group();
-  g.add(mesh);
+  let mag = null;
+  if (looseMag && spec.mag) {
+    mag = model(`${name}|mag`, spec.mag);
+    g.add(model(`${name}|body`, spec.parts), mag);
+  } else {
+    g.add(model(name, () => [...spec.parts(), ...(spec.mag?.() || [])]));
+  }
   const muzzlePoint = new THREE.Object3D();
   muzzlePoint.position.set(0, spec.muzzle[0], spec.muzzle[1]);
   g.add(muzzlePoint);
-  g.userData = { muzzlePoint, muzzle: muzzlePoint.position.clone(), fore: new THREE.Vector3(0, spec.fore[0], spec.fore[1]) };
+  g.userData = {
+    muzzlePoint, mag, muzzle: muzzlePoint.position.clone(), fore: new THREE.Vector3(0, spec.fore[0], spec.fore[1]),
+    magHand: new THREE.Vector3(...(spec.magHand || [0, -0.1, 0.15])),
+  };
   return g;
+}
+
+/* The weapon seen from its side, muzzle to the left, drawn from the model itself. pixels: canvas width of one metre. */
+export function weaponIcon(id, pixels = 300) {
+  const canvas = document.createElement('canvas');
+  const g = canvas.getContext('2d');
+  const points = [];
+  createWeapon(id === 'rl1' ? 'launcher' : id).traverse(({ geometry }) => {
+    if (!geometry) return;
+    const { position } = geometry.attributes;
+    const count = geometry.index ? geometry.index.count : position.count;
+    for (let i = 0; i < count; i++) {
+      const at = geometry.index ? geometry.index.getX(i) : i;
+      points.push(-position.getZ(at), -position.getY(at));
+    }
+  });
+  const min = [Infinity, Infinity];
+  const max = [-Infinity, -Infinity];
+  points.forEach((v, i) => {
+    min[i % 2] = Math.min(min[i % 2], v);
+    max[i % 2] = Math.max(max[i % 2], v);
+  });
+  const pad = 2;
+  canvas.width = Math.ceil((max[0] - min[0]) * pixels) + pad * 2;
+  canvas.height = Math.ceil((max[1] - min[1]) * pixels) + pad * 2;
+  g.fillStyle = g.strokeStyle = '#fff';
+  g.lineWidth = 0.7; // Closes the hairline gaps between triangles
+  g.beginPath();
+  for (let i = 0; i < points.length; i += 6) {
+    const [ax, ay, bx, by, cx, cy] = points.slice(i, i + 6).map((v, k) => (v - min[k % 2]) * pixels + pad);
+    g.moveTo(ax, ay);
+    // All triangles run the same way round, or the near and far sides would cancel out
+    if ((bx - ax) * (cy - ay) > (by - ay) * (cx - ax)) {
+      g.lineTo(bx, by);
+      g.lineTo(cx, cy);
+    } else {
+      g.lineTo(cx, cy);
+      g.lineTo(bx, by);
+    }
+    g.closePath();
+  }
+  g.fill();
+  g.stroke();
+  return canvas;
 }

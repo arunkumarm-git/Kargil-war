@@ -1,348 +1,106 @@
-/* Atmosphere, Golden Hour lighting, texel-snapped shadows & analytic height-fog presets.
-   Tuned for strong warm-key / cool-fill separation on laptop integrated GPUs. */
+/* Light, air and weather for each time of day. */
 import { THREE } from './three-global.js';
-import { Sky } from 'three/addons/objects/Sky.js';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { disposeObject } from './model-loader.js';
+import { AIR, createClouds, createDome, createStars, createSurroundings, projectSky } from './sky.js';
+import { SUNLIGHT } from './sunlight.js';
+import { createMist, createSnowfall, createSpindrift } from './weather.js';
+
+/* Colours are light, not paint: linear red, green, blue, and they can go over 1.
+     sun      what falls on a surface facing it; divide by 3.14 for the brightness of white paper there
+     zenith, horizon, glow    the sky overhead, along the skyline, and on the skyline under the sun
+     halo     extra light around the sun;  disc  the sun or moon itself
+     valley   haze lying in low ground
+     density, thinning        how thick the haze is, and how fast it thins with height
+     shafts   strength of light shafts;  cloudShade  how much passing clouds dim the sun
+   grade works on the film's own even scale: slope, offset and power for red, green and blue.
+   Azimuth 180 is the way most missions walk. The mountains hide a badly placed sun completely, so before
+   moving one, work out how much of the map it still reaches (bakeSunMap gives the shadow over any ground). */
+const NEUTRAL = { slope: [1, 1, 1], offset: [0, 0, 0], power: [1.1, 1.1, 1.1], saturation: 1.12, vignette: 0.24, bloom: 1, occlusion: 1 };
 
 export const ATMOSPHERE_PRESETS = {
-  // Crisp late-afternoon Himalayan daylight (warm sun vs deep cobalt mountain shadows)
+  // Clear mountain day
   day: {
-    elevationDeg: 26,
-    azimuthDeg: 215,
-    turbidity: 4.8,
-    rayleigh: 1.75,
-    mie: 0.0055,
-    sunColor: 0xffe4bc,
-    sunIntensity: 3.3,
-    hemiSky: 0x99c4f5,
-    hemiGround: 0x6c5d4a,
-    hemiIntensity: 1.02,
-    rimColor: 0x8eb8f0,
-    rimIntensity: 0.52,
-    fogColor: 0xbdcad4,
-    fogGroundColor: 0xd8cdb8,
-    fogHorizonColor: 0x9fb8d4,
-    fogDensity: 0.0044,
-    fogFalloff: 0.055,
-    fogBaseY: 0,
-    sunScatterColor: 0xffd59c,
-    sunScatterPower: 5.5,
-    sunScatterStrength: 0.42,
-    sunRayColor: 0xffe2b0,
-    sunRaysStrength: 0.72,
-    grade: { shadowTint: 0xdfe9fb, highlightTint: 0xfff3de, contrast: 1.06, saturation: 1.08, vignette: 0.28 },
-    exposure: 0.65,
-    mistCount: 28,
-    snowCount: 0,
-    stars: false,
-    useSky: true,
-    useHdri: false,
-    bgColor: 0x87a3c2,
-    clouds: { cover: 0.47 },
+    elevation: 48, azimuth: 52, disc: 0.9, cover: 0.45,
+    mist: 14, snow: 0, drift: 10, dust: [0.92, 0.80, 0.62], ground: [0.27, 0.24, 0.20],
+    look: {
+      sun: [5.5, 4.95, 4.15], zenith: [0.085, 0.175, 0.395], horizon: [0.47, 0.59, 0.75], glow: [0.86, 0.85, 0.81], halo: [1.7, 1.45, 1.1],
+      disc: [55, 48, 38], valley: [0.58, 0.65, 0.73], density: 0.0029, thinning: 0.05, exposure: 1, shafts: 0.55, cloudShade: 0.55, stars: 0,
+      grade: { ...NEUTRAL, slope: [1.01, 1, 0.985], offset: [-0.004, 0, 0.006] },
+    },
   },
-  // Signature Himalayan Golden Hour preset (low amber sun, cool lavender-blue shadows, glowing valley mist)
+  // Low warm sun, long shadows
   goldenHour: {
-    elevationDeg: 11,
-    azimuthDeg: 212,
-    turbidity: 6.2,
-    rayleigh: 2.35,
-    mie: 0.0075,
-    sunColor: 0xffbc78,
-    sunIntensity: 3.55,
-    hemiSky: 0x8aa8d6,
-    hemiGround: 0x564436,
-    hemiIntensity: 0.88,
-    rimColor: 0x88ace8,
-    rimIntensity: 0.64,
-    fogColor: 0xc2a898,
-    fogGroundColor: 0xdfb285,
-    fogHorizonColor: 0x899cb8,
-    fogDensity: 0.0052,
-    fogFalloff: 0.068,
-    fogBaseY: 0,
-    sunScatterColor: 0xffbe74,
-    sunScatterPower: 5.0,
-    sunScatterStrength: 0.72,
-    sunRayColor: 0xffcc88,
-    sunRaysStrength: 1.05,
-    grade: { shadowTint: 0xd4e2fb, highlightTint: 0xffefd4, contrast: 1.08, saturation: 1.12, vignette: 0.34 },
-    exposure: 0.71,
-    mistCount: 36,
-    snowCount: 0,
-    streakCount: 26,
-    stars: false,
-    useSky: true,
-    useHdri: true,
-    hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
-    bgColor: 0x997c74,
-    clouds: { cover: 0.49 },
+    elevation: 19, azimuth: 272, disc: 1.1, cover: 0.48,
+    mist: 22, snow: 0, drift: 12, dust: [1.0, 0.84, 0.62], ground: [0.27, 0.24, 0.20],
+    look: {
+      sun: [6.2, 4.1, 2.25], zenith: [0.085, 0.145, 0.29], horizon: [0.37, 0.41, 0.50], glow: [1.12, 0.80, 0.53], halo: [2.6, 1.55, 0.78],
+      disc: [70, 44, 22], valley: [0.60, 0.53, 0.48], density: 0.0032, thinning: 0.055, exposure: 1.12, shafts: 0.85, cloudShade: 0.4, stars: 0,
+      grade: { ...NEUTRAL, slope: [1.02, 1, 0.97], offset: [-0.008, 0, 0.012], saturation: 1.08, vignette: 0.28 },
+    },
   },
-  sunset: {
-    elevationDeg: 12,
-    azimuthDeg: 205,
-    turbidity: 6.6,
-    rayleigh: 2.4,
-    mie: 0.0075,
-    sunColor: 0xffbf80,
-    sunIntensity: 3.45,
-    hemiSky: 0xc8a6b0,
-    hemiGround: 0x4f4036,
-    hemiIntensity: 0.9,
-    rimColor: 0x8aaee8,
-    rimIntensity: 0.62,
-    fogColor: 0xb0989a,
-    fogGroundColor: 0xdca982,
-    fogHorizonColor: 0x7e8ea8,
-    fogDensity: 0.0054,
-    fogFalloff: 0.065,
-    fogBaseY: 0,
-    sunScatterColor: 0xffb870,
-    sunScatterPower: 5.2,
-    sunScatterStrength: 0.7,
-    sunRayColor: 0xffc680,
-    sunRaysStrength: 1.05,
-    grade: { shadowTint: 0xd8dff5, highlightTint: 0xffebd0, contrast: 1.08, saturation: 1.1, vignette: 0.34 },
-    exposure: 0.72,
-    mistCount: 36,
-    snowCount: 1500,
-    streakCount: 32,
-    stars: false,
-    useSky: true,
-    useHdri: true,
-    hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
-    bgColor: 0x8c7278,
-    clouds: { cover: 0.5 },
-  },
+  // First sun over the ridges, air still cold
   dawn: {
-    elevationDeg: 9.5,
-    azimuthDeg: 112,
-    turbidity: 5.4,
-    rayleigh: 2.55,
-    mie: 0.0085,
-    sunColor: 0xffc992,
-    sunIntensity: 3.15,
-    hemiSky: 0x8caad4,
-    hemiGround: 0x484044,
-    hemiIntensity: 0.92,
-    rimColor: 0x90b4e8,
-    rimIntensity: 0.58,
-    fogColor: 0xa4abbd,
-    fogGroundColor: 0xdcb99a,
-    fogHorizonColor: 0x7e95b8,
-    fogDensity: 0.0058,
-    fogFalloff: 0.065,
-    fogBaseY: 2.0,
-    sunScatterColor: 0xffc486,
-    sunScatterPower: 5.2,
-    sunScatterStrength: 0.68,
-    sunRayColor: 0xffd09a,
-    sunRaysStrength: 1.0,
-    grade: { shadowTint: 0xd6e2f8, highlightTint: 0xfff0d8, contrast: 1.07, saturation: 1.09, vignette: 0.33 },
-    exposure: 0.68,
-    mistCount: 40,
-    snowCount: 1700,
-    streakCount: 36,
-    stars: false,
-    useSky: true,
-    useHdri: true,
-    hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
-    bgColor: 0x6f7f9e,
-    clouds: { cover: 0.47 },
+    elevation: 25, azimuth: 36, disc: 1.1, cover: 0.46,
+    mist: 30, snow: 900, drift: 14, dust: [1, 1, 1], ground: [0.33, 0.31, 0.28],
+    look: {
+      sun: [5.5, 4.05, 2.7], zenith: [0.09, 0.16, 0.32], horizon: [0.38, 0.45, 0.56], glow: [1.0, 0.81, 0.63], halo: [2.2, 1.5, 0.9],
+      disc: [62, 44, 27], valley: [0.52, 0.55, 0.61], density: 0.0034, thinning: 0.055, exposure: 1.12, shafts: 0.8, cloudShade: 0.35, stars: 0,
+      grade: { ...NEUTRAL, slope: [1, 1, 0.99], offset: [-0.010, -0.002, 0.012], saturation: 1.05, vignette: 0.28 },
+    },
   },
+  // Last light, with the first stars out
   dusk: {
-    elevationDeg: 10,
-    azimuthDeg: 252,
-    turbidity: 7.4,
-    rayleigh: 2.6,
-    mie: 0.009,
-    sunColor: 0xffa870,
-    sunIntensity: 3.3,
-    hemiSky: 0x8a9cc4,
-    hemiGround: 0x54483f,
-    hemiIntensity: 1.55,
-    rimColor: 0x7c9fd4,
-    rimIntensity: 0.65,
-    fogColor: 0x807c92,
-    fogGroundColor: 0xb8917e,
-    fogHorizonColor: 0x66759a,
-    fogDensity: 0.0064,
-    fogFalloff: 0.058,
-    fogBaseY: 6.0,
-    sunScatterColor: 0xff9f60,
-    sunScatterPower: 4.8,
-    sunScatterStrength: 0.62,
-    sunRayColor: 0xffa86a,
-    sunRaysStrength: 0.9,
-    grade: { shadowTint: 0xcddaf5, highlightTint: 0xffe4c4, contrast: 1.09, saturation: 1.1, vignette: 0.38 },
-    exposure: 0.76,
-    mistCount: 38,
-    snowCount: 1250,
-    streakCount: 28,
-    stars: true,
-    useSky: true,
-    useHdri: true,
-    hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
-    bgColor: 0x3b4052,
-    clouds: { cover: 0.49, light: 0.85, shade: 0.85 },
+    elevation: 17, azimuth: 274, disc: 1.15, cover: 0.48,
+    mist: 26, snow: 700, drift: 16, dust: [1, 1, 1], ground: [0.33, 0.31, 0.28],
+    look: {
+      sun: [5.0, 2.75, 1.4], zenith: [0.050, 0.085, 0.185], horizon: [0.20, 0.225, 0.32], glow: [0.86, 0.48, 0.30], halo: [2.0, 0.95, 0.42],
+      disc: [60, 28, 11], valley: [0.31, 0.29, 0.34], density: 0.0036, thinning: 0.05, exposure: 1.4, shafts: 0.8, cloudShade: 0.3, stars: 0.35,
+      grade: { ...NEUTRAL, slope: [1.02, 1, 0.985], offset: [-0.012, -0.002, 0.018], saturation: 1.04, vignette: 0.32 },
+    },
   },
+  // High moon on snow
   night: {
-    elevationDeg: 28,
-    azimuthDeg: 145,
-    turbidity: 2,
-    rayleigh: 0.25,
-    mie: 0.002,
-    sunColor: 0xb4c8f0,
-    sunIntensity: 1.7,
-    hemiSky: 0x5a7099,
-    hemiGround: 0x252c38,
-    hemiIntensity: 1.45,
-    rimColor: 0x6a90c8,
-    rimIntensity: 0.7,
-    fogColor: 0x1a2638,
-    fogGroundColor: 0x26364c,
-    fogHorizonColor: 0x1c2a40,
-    fogDensity: 0.0095,
-    fogFalloff: 0.055,
-    fogBaseY: 2.0,
-    sunScatterColor: 0x6080b8,
-    sunScatterPower: 7.0,
-    sunScatterStrength: 0.28,
-    sunRayColor: 0x8cb4ff,
-    sunRaysStrength: 0.35,
-    grade: { shadowTint: 0xc8d8f5, highlightTint: 0xe6efff, contrast: 1.06, saturation: 0.82, vignette: 0.38 },
-    exposure: 0.92,
-    mistCount: 26,
-    snowCount: 1100,
-    streakCount: 24,
-    stars: true,
-    useSky: false,
-    useHdri: false,
-    bgColor: 0x0a1122,
-    skyDisc: 0xe8f0ff,
-    clouds: { cover: 0.42, light: 0.09, shade: 0.07 },
+    elevation: 42, azimuth: 118, disc: 1.3, moon: true, cover: 0.40,
+    mist: 22, snow: 650, drift: 14, dust: [1, 1, 1], ground: [0.33, 0.31, 0.28],
+    look: {
+      sun: [0.41, 0.51, 0.66], zenith: [0.018, 0.033, 0.072], horizon: [0.056, 0.083, 0.128], glow: [0.078, 0.104, 0.148], halo: [0.12, 0.15, 0.19],
+      disc: [1.7, 1.75, 1.7], valley: [0.064, 0.089, 0.128], density: 0.0046, thinning: 0.05, exposure: 1.55, shafts: 0.25, cloudShade: 0.35, stars: 1,
+      grade: { ...NEUTRAL, slope: [0.98, 1, 1.03], offset: [-0.008, 0, 0.014], power: [1.06, 1.06, 1.06], saturation: 0.92, vignette: 0.34 },
+    },
   },
+  // Blowing snow, no real sun
   storm: {
-    elevationDeg: 22,
-    azimuthDeg: 200,
-    turbidity: 10,
-    rayleigh: 0.8,
-    mie: 0.012,
-    sunColor: 0xcbdbe8,
-    sunIntensity: 1.55,
-    hemiSky: 0x8ca0b5,
-    hemiGround: 0x4d5662,
-    hemiIntensity: 1.08,
-    rimColor: 0x9cb8cf,
-    rimIntensity: 0.42,
-    fogColor: 0x98aab9,
-    fogGroundColor: 0xb5c3cf,
-    fogHorizonColor: 0x7e91a3,
-    fogDensity: 0.013,
-    fogFalloff: 0.042,
-    fogBaseY: 6.0,
-    sunScatterColor: 0xd0e0ed,
-    sunScatterPower: 4.0,
-    sunScatterStrength: 0.25,
-    sunRayColor: 0xc8dce8,
-    sunRaysStrength: 0.22,
-    grade: { shadowTint: 0xd6e2ed, highlightTint: 0xedf4fa, contrast: 1.05, saturation: 0.86, vignette: 0.4 },
-    exposure: 0.72,
-    mistCount: 52,
-    snowCount: 3100,
-    streakCount: 54,
-    stars: false,
-    useSky: false,
-    useHdri: false,
-    bgColor: 0x6c7d8f,
-    clouds: { cover: 0.62, light: 0.4, shade: 0.9 },
+    elevation: 34, azimuth: 280, disc: 2.2, cover: 0.68,
+    mist: 34, snow: 2600, drift: 30, dust: [1, 1, 1], ground: [0.48, 0.48, 0.48],
+    look: {
+      sun: [1.45, 1.5, 1.55], zenith: [0.27, 0.30, 0.345], horizon: [0.40, 0.44, 0.485], glow: [0.47, 0.50, 0.53], halo: [0.16, 0.165, 0.17],
+      disc: [0.5, 0.5, 0.5], valley: [0.43, 0.47, 0.51], density: 0.0076, thinning: 0.036, exposure: 1, shafts: 0.1, cloudShade: 0.25, stars: 0,
+      grade: { ...NEUTRAL, slope: [0.99, 1, 1.01], offset: [-0.006, 0, 0.008], saturation: 0.9, vignette: 0.32 },
+    },
   },
+  // A warm, quiet morning at home. The sun comes past the courtyard tree and in under the veranda roof
   memorial: {
-    elevationDeg: 13.5,
-    azimuthDeg: 196,
-    turbidity: 5.8,
-    rayleigh: 2.1,
-    mie: 0.0068,
-    sunColor: 0xffcd94,
-    sunIntensity: 2.95,
-    hemiSky: 0xffdfb8,
-    hemiGround: 0x5c4a38,
-    hemiIntensity: 0.98,
-    rimColor: 0xd6bfa2,
-    rimIntensity: 0.42,
-    fogColor: 0xccbaa2,
-    fogGroundColor: 0xe6c89e,
-    fogHorizonColor: 0xb0a5a8,
-    fogDensity: 0.0044,
-    fogFalloff: 0.08,
-    fogBaseY: 0,
-    sunScatterColor: 0xffd092,
-    sunScatterPower: 5.0,
-    sunScatterStrength: 0.6,
-    sunRayColor: 0xffd699,
-    sunRaysStrength: 0.85,
-    grade: { shadowTint: 0xeae0d8, highlightTint: 0xfff0d4, contrast: 1.06, saturation: 1.1, vignette: 0.3 },
-    exposure: 0.7,
-    mistCount: 16,
-    snowCount: 0,
-    stars: false,
-    useSky: true,
-    useHdri: true,
-    hdriUrl: 'assets/hdri/qwantani_sunset_1k.hdr',
-    bgColor: 0xc7a582,
-    clouds: { cover: 0.44 },
+    elevation: 27, azimuth: 302, disc: 1.0, cover: 0.42,
+    mist: 0, snow: 0, drift: 0, dust: [1, 0.9, 0.74], ground: [0.38, 0.31, 0.23],
+    look: {
+      sun: [5.4, 4.25, 2.95], zenith: [0.105, 0.195, 0.40], horizon: [0.47, 0.56, 0.68], glow: [1.08, 0.90, 0.69], halo: [1.9, 1.4, 0.9],
+      disc: [55, 42, 27], valley: [0.66, 0.65, 0.63], density: 0.0019, thinning: 0.08, exposure: 1.06, shafts: 0.6, cloudShade: 0.2, stars: 0,
+      grade: { ...NEUTRAL, slope: [1.02, 1, 0.975], saturation: 1.1, vignette: 0.26 },
+    },
   },
 };
 
-const rgbeLoader = new RGBELoader();
-const hdriEnvCache = new Map();
+/* Halfway points between two looks: numbers, lists and objects of them. */
+const blend = (a, b, share) => {
+  if (typeof a === 'number') return a + (b - a) * share;
+  if (Array.isArray(a)) return a.map((v, i) => blend(v, b[i], share));
+  return Object.fromEntries(Object.keys(a).map((k) => [k, blend(a[k], b[k], share)]));
+};
 
-function createStars() {
-  const count = 900;
-  const pos = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
-    const theta = Math.random() * Math.PI * 2;
-    const phi = Math.acos(0.15 + Math.random() * 0.85);
-    const r = 420;
-    pos[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
-    pos[i * 3 + 1] = Math.cos(phi) * r;
-    pos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const mat = new THREE.PointsMaterial({
-    color: 0xe6eeff,
-    size: 1.5,
-    sizeAttenuation: true,
-    transparent: true,
-    opacity: 0.85,
-    depthWrite: false,
-  });
-  const stars = new THREE.Points(geo, mat);
-  stars.renderOrder = -2; // Behind the clouds
-  return stars;
-}
-
-function makeFallbackEnvDome(topHex, midHex, botHex) {
-  const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(20, 16, 10),
-    new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      uniforms: {
-        uTop: { value: new THREE.Color(topHex) },
-        uMid: { value: new THREE.Color(midHex) },
-        uBot: { value: new THREE.Color(botHex) },
-      },
-      vertexShader: 'varying vec3 vD;void main(){vD=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader:
-        'uniform vec3 uTop,uMid,uBot;varying vec3 vD;void main(){float y=vD.y;vec3 c=y>0.?mix(uMid,uTop,pow(y,0.7)):mix(uMid,uBot,pow(-y,0.8));gl_FragColor=vec4(c,1.);}',
-    })
-  );
-  const envScene = new THREE.Scene();
-  envScene.add(dome);
-  return { envScene, dome };
-}
+const FOG_SCALE = 0.65; // Chapters give densities for haze that starts at the lens; this haze starts further out
+const SUN_REACH = 160; // How far towards the sun something can stand and still throw its shadow here
+const SHADOWS = { medium: { half: 42, size: 1024, ahead: 13 }, high: { half: 46, size: 2048, ahead: 15 } };
 
 export class AtmosphereSystem {
   constructor(renderer, scene) {
@@ -351,278 +109,194 @@ export class AtmosphereSystem {
     this.group = new THREE.Group();
     this.group.name = 'atmosphere';
     this.scene.add(this.group);
+    this.pmrem = new THREE.PMREMGenerator(renderer);
 
     this.sunDir = new THREE.Vector3(0, 1, 0);
-    this.sunRayColor = new THREE.Color(0xffcc88);
-    this.sunRaysStrength = 0.8;
-    this.activeGrade = ATMOSPHERE_PRESETS.sunset.grade;
-    this.sunLight = null;
-    this.rimLight = null;
-    this.hemiLight = null;
-    this.mist = null;
-    this.snow = null;
-    this.windStreaks = null;
-    this.clouds = null;
-    this.envRT = null;
-    this.currentPreset = 'sunset';
+    this.sunRayColor = new THREE.Color();
+    this.sunRaysStrength = 0;
+    this.activeGrade = { ...NEUTRAL };
+    this.currentPreset = 'goldenHour';
+    this.sunLight = null; // Sun or moon
+    this.skyLight = null; // Everything else the sky gives
+    this.dome = this.stars = this.clouds = null;
+    this.mist = this.snow = this.spindrift = null;
+    this.reflections = null;
+    this.gloom = 0; // 1 deep inside a tunnel
+
     this.gustTime = 0;
     this.currentGust = 0.65;
     this.currentWindX = 5.5;
     this.currentWindZ = 1.6;
-    this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.pmrem.compileEquirectangularShader();
-    this._applyToken = 0;
-
-    // Scratch vectors for texel-snapped directional shadows (zero shimmering!)
-    this._shadowHalfSize = 46;
-    this._shadowMapSize = 2048;
-    this._lightFwd = new THREE.Vector3();
-    this._lightRight = new THREE.Vector3();
-    this._lightUp = new THREE.Vector3();
-    this._worldUp = new THREE.Vector3(0, 1, 0);
-    this._snappedTarget = new THREE.Vector3();
+    this._shadow = SHADOWS.high;
+    this._looks = {};
+    this._axes = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]; // The sun's right, up and forward
+    this._centre = new THREE.Vector3();
+    this._ahead = new THREE.Vector3();
   }
 
-  _loadHdriEnv(url, token) {
-    if (hdriEnvCache.has(url)) {
-      const cached = hdriEnvCache.get(url);
-      if (this._applyToken === token) {
-        this.scene.environment = cached.texture;
-      }
-      return;
-    }
-    rgbeLoader.load(
-      url,
-      (hdr) => {
-        hdr.mapping = THREE.EquirectangularReflectionMapping;
-        const rt = this.pmrem.fromEquirectangular(hdr);
-        hdr.dispose();
-        hdriEnvCache.set(url, rt);
-        if (this._applyToken === token) {
-          this.scene.environment = rt.texture;
-        }
-      },
-      undefined,
-      () => {
-        /* Fallback Sky PMREM stays active */
-      }
-    );
+  /* A preset's look, with the skylight it gives when the sun stands where it does now. */
+  _resolve(name, density = null) {
+    const { look, ground } = ATMOSPHERE_PRESETS[name];
+    return { ...look, density: density ?? look.density, ...projectSky(look, this.sunDir, ground) };
   }
 
-  apply(
-    presetName = 'goldenHour',
-    {
-      heightAt = () => 0,
-      quality = 'high',
-      snowOverride = null,
-      fogDensityOverride = null,
-      fogBaseY = null,
-    } = {}
-  ) {
+  apply(presetName = 'goldenHour', options = {}) {
+    const { heightAt = () => 0, quality = 'high', snowOverride = null, fogDensityOverride = null, fogBaseY = 0 } = options;
     this.clear();
-    const token = ++this._applyToken;
-    const p = ATMOSPHERE_PRESETS[presetName] || ATMOSPHERE_PRESETS.goldenHour;
-    this.currentPreset = presetName;
+    this._request = [presetName, options];
+    const name = ATMOSPHERE_PRESETS[presetName] ? presetName : 'goldenHour';
+    const p = ATMOSPHERE_PRESETS[name];
+    this.currentPreset = name;
+    this.sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - p.elevation), THREE.MathUtils.degToRad(p.azimuth));
+    AIR.uSunDir.value.copy(this.sunDir);
+    AIR.uSunSide.value.set(this.sunDir.x, this.sunDir.z).normalize();
+    AIR.uHaze.value.x = fogBaseY ?? 0;
+    this._looks = {};
+    this._base = this._resolve(name, fogDensityOverride === null ? null : fogDensityOverride * FOG_SCALE);
+    this.scene.background = new THREE.Color().fromArray(p.look.horizon);
+    this.scene.fog = new THREE.FogExp2(0, this._base.density); // Switches haze on in the shaders; its values are in sky.js
 
-    this.sunDir.setFromSphericalCoords(
-      1,
-      THREE.MathUtils.degToRad(90 - p.elevationDeg),
-      THREE.MathUtils.degToRad(p.azimuthDeg)
-    );
-    this.sunRayColor.setHex(p.sunRayColor || p.sunColor);
-    this.sunRaysStrength = p.sunRaysStrength ?? 0.85;
-    this.activeGrade = p.grade || ATMOSPHERE_PRESETS.goldenHour.grade;
-
-    this.renderer.toneMappingExposure = p.exposure;
-    this.scene.background = new THREE.Color(p.bgColor);
-    this.scene.fog = new THREE.FogExp2(
-      p.fogColor,
-      fogDensityOverride !== null ? fogDensityOverride : p.fogDensity
-    );
-
-    // Sync analytic ray-integrated height fog uniforms with this chapter & preset!
-    const fu = KargilGraphics.fogUniforms;
-    fu.uFogBaseY.value = fogBaseY !== null ? fogBaseY : (p.fogBaseY ?? 0);
-    fu.uFogHeightFalloff.value = p.fogFalloff ?? 0.06;
-    fu.uFogGroundColor.value.setHex(p.fogGroundColor || p.fogColor);
-    fu.uFogHorizonColor.value.setHex(p.fogHorizonColor || p.fogColor);
-    fu.uSunDir.value.copy(this.sunDir);
-    fu.uSunScatterColor.value.setHex(p.sunScatterColor || p.sunColor);
-    fu.uSunScatterPower.value = p.sunScatterPower ?? 5.5;
-    fu.uSunScatterStrength.value = p.sunScatterStrength ?? 0.45;
-    fu.fogDensity.value = fogDensityOverride !== null ? fogDensityOverride : p.fogDensity;
-
-    if (p.useSky) {
-      const sky = new Sky();
-      sky.scale.setScalar(1000);
-      const su = sky.material.uniforms;
-      su.sunPosition.value.copy(this.sunDir);
-      su.turbidity.value = p.turbidity;
-      su.rayleigh.value = p.rayleigh;
-      su.mieCoefficient.value = p.mie;
-      su.mieDirectionalG.value = 0.82;
-
-      if (quality !== 'low') {
-        const envScene = new THREE.Scene();
-        envScene.add(sky);
-        this.envRT = this.pmrem.fromScene(envScene);
-        this.scene.environment = this.envRT.texture;
-        if (p.useHdri && p.hdriUrl) {
-          this._loadHdriEnv(p.hdriUrl, token);
-        }
-      } else {
-        this.scene.environment = null;
-      }
-      this.group.add(sky);
-    } else if (quality !== 'low') {
-      // Grounded IBL PMREM even for night/storm so metals, goggles & water reflect sky properly
-      const { envScene, dome } = makeFallbackEnvDome(p.hemiSky, p.fogColor, p.hemiGround);
-      this.envRT = this.pmrem.fromScene(envScene);
-      this.scene.environment = this.envRT.texture;
-      dome.geometry.dispose();
-      dome.material.dispose();
-    } else {
-      this.scene.environment = null;
-    }
-
-    // Shares the background colour object, so cutscenes that fade scene.background also fade this sky
-    if (!p.useSky) this.group.add(KargilGraphics.gradientSky(this.scene.background, p.skyDisc));
-    if (p.stars) this.group.add(createStars());
-
-    this.hemiLight = new THREE.HemisphereLight(p.hemiSky, p.hemiGround, p.hemiIntensity);
-    this.group.add(this.hemiLight);
-
-    // Texel-snapped tight PCFSoft shadow frustum (sharp & fast single-pass for laptop iGPUs!)
-    this._shadowHalfSize = quality === 'high' ? 46 : 42;
-    this._shadowMapSize = quality === 'high' ? 2048 : 1024;
-    this.sunLight = new THREE.DirectionalLight(p.sunColor, p.sunIntensity);
-    this.sunLight.position.copy(this.sunDir).multiplyScalar(75);
-    this.sunLight.castShadow = quality !== 'low';
-    this.sunLight.shadow.mapSize.set(this._shadowMapSize, this._shadowMapSize);
-    Object.assign(this.sunLight.shadow.camera, {
-      left: -this._shadowHalfSize,
-      right: this._shadowHalfSize,
-      top: this._shadowHalfSize,
-      bottom: -this._shadowHalfSize,
-      near: 10,
-      far: 185,
-    });
+    const detailed = quality !== 'low';
+    const noise = KargilGraphics.noiseTexture().value;
+    this.sunLight = new THREE.DirectionalLight(0xffffff, 1);
+    this.sunLight.castShadow = detailed;
+    this._shadow = SHADOWS[quality] || SHADOWS.high;
+    const { half, size } = this._shadow;
+    this.sunLight.shadow.mapSize.set(size, size);
+    Object.assign(this.sunLight.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: SUN_REACH + 85 });
     this.sunLight.shadow.normalBias = 0.045;
-    this.sunLight.shadow.bias = -0.0004;
-    this.group.add(this.sunLight);
-    this.group.add(this.sunLight.target);
+    this.sunLight.shadow.bias = -0.0003;
+    this.skyLight = new THREE.LightProbe();
+    this.dome = createDome(noise, { size: p.disc, moon: p.moon });
+    this.stars = createStars();
+    this.group.add(this.sunLight, this.sunLight.target, this.skyLight, this.dome, this.stars);
+    this._show(this._base);
 
-    // Preset-driven cool/warm bounce rim light separating silhouettes from rocky ridges
-    this.rimLight = new THREE.DirectionalLight(p.rimColor || 0x8cb4eb, p.rimIntensity ?? 0.55);
-    this.rimLight.position.set(-this.sunDir.x * 55, 26, -this.sunDir.z * 55);
-    this.rimLight.castShadow = false;
-    this.group.add(this.rimLight);
-
-    if (quality !== 'low' && p.clouds) {
-      this.clouds = KargilGraphics.clouds(this.sunDir, p.clouds);
+    if (detailed) {
+      const room = new THREE.Scene();
+      room.add(createSurroundings(this._base.bounce));
+      this.reflections = this.pmrem.fromScene(room);
+      this.scene.environment = this.reflections.texture;
+      disposeObject(room);
+      this.clouds = createClouds(this.renderer, { cover: p.cover, size: quality === 'high' ? 1024 : 640 });
       this.group.add(this.clouds);
     }
+    SUNLIGHT.uCloudMap.value = noise;
+    KargilGraphics.bakeSunlight(this.sunDir);
 
-    const mistMult = quality === 'low' ? 0.45 : quality === 'medium' ? 0.72 : 1;
-    const mistCount = Math.round(p.mistCount * mistMult);
-    if (mistCount > 0) {
-      this.mist = KargilGraphics.mist(heightAt, mistCount, 125, p.fogGroundColor || p.fogColor);
-      this.group.add(this.mist);
-    }
-
-    const rawSnow = snowOverride !== null ? snowOverride : p.snowCount;
-    const snowMult = quality === 'low' ? 0.42 : quality === 'medium' ? 0.78 : 1;
-    const snowCount = Math.round(rawSnow * snowMult);
-    if (snowCount > 0) {
-      this.snow = KargilGraphics.snowfallHeavy(snowCount, 72);
-      this.group.add(this.snow);
-    }
-
-    const rawStreaks = p.streakCount || 20;
-    const streakCount = Math.round(rawStreaks * (quality === 'low' ? 0.45 : quality === 'medium' ? 0.8 : 1));
-    if (streakCount > 0) {
-      this.windStreaks = KargilGraphics.windStreaks(streakCount, 74);
-      this.group.add(this.windStreaks);
-    }
+    const share = { low: 0.45, medium: 0.75 }[quality] ?? 1;
+    const add = (count, make) => {
+      const n = Math.round(count * share);
+      if (!n) return null;
+      const object = make(n);
+      this.group.add(object);
+      return object;
+    };
+    this.snow = add(snowOverride ?? p.snow, (n) => createSnowfall(n));
+    this.mist = add(p.mist, (n) => createMist(heightAt, n));
+    this.spindrift = add(p.drift, (n) => createSpindrift(heightAt, n, p.dust));
+    this._axes[2].copy(this.sunDir).negate();
+    this._axes[0].crossVectors(new THREE.Vector3(0, 1, 0), this._axes[2]).normalize();
+    this._axes[1].crossVectors(this._axes[2], this._axes[0]).normalize();
+    this.followTarget(this._centre.set(0, heightAt(0, 0), 0));
   }
 
-  followTarget(targetPos) {
-    if (this.sunLight) {
-      // Snap shadow camera center to exact texel increments in light space (eliminates edge crawl!)
-      const texelSize = (this._shadowHalfSize * 2) / this._shadowMapSize;
-      this._lightFwd.copy(this.sunDir).negate().normalize();
-      const upRef = Math.abs(this._lightFwd.y) > 0.96 ? new THREE.Vector3(0, 0, 1) : this._worldUp;
-      this._lightRight.crossVectors(upRef, this._lightFwd).normalize();
-      this._lightUp.crossVectors(this._lightFwd, this._lightRight).normalize();
+  /* The same air again at another quality tier. */
+  setQuality(quality) {
+    if (this._request) this.apply(this._request[0], { ...this._request[1], quality });
+  }
 
-      const rx = Math.floor(targetPos.dot(this._lightRight) / texelSize) * texelSize;
-      const ry = Math.floor(targetPos.dot(this._lightUp) / texelSize) * texelSize;
-      const rz = targetPos.dot(this._lightFwd);
+  _show(look) {
+    for (const [uniform, key] of [['uZenith', 'zenith'], ['uHorizon', 'horizon'], ['uGlow', 'glow'], ['uHalo', 'halo'], ['uValley', 'valley'], ['uSunLight', 'sun'], ['uSkyLight', 'up']]) {
+      AIR[uniform].value.fromArray(look[key]);
+    }
+    AIR.uHaze.value.y = look.thinning;
+    AIR.uHaze.value.z = look.density;
+    SUNLIGHT.uCloudShade.value.z = look.cloudShade;
+    this._power = Math.max(...look.sun);
+    this.sunLight.color.fromArray(look.sun).multiplyScalar(1 / this._power);
+    this.skyLight.sh.coefficients.forEach((c, i) => c.fromArray(look.probe[i]));
+    this.setGloom(this.gloom);
+    this.sunRayColor.copy(this.sunLight.color);
+    this.sunRaysStrength = look.shafts;
+    this.activeGrade = look.grade;
+    this.renderer.toneMappingExposure = look.exposure;
+    this.dome.material.uniforms.uDisc.value.fromArray(look.disc);
+    this.dome.material.uniforms.uStars.value = look.stars;
+    this.stars.material.uniforms.uStars.value = look.stars;
+    this.stars.visible = look.stars > 0;
+    // Clouds were lit once, by the preset itself
+    const lit = (l, i) => l.sun[i] * 0.12 + l.horizon[i] * 0.6;
+    this.clouds?.material.uniforms.uTint.value.setRGB(...[0, 1, 2].map((i) => lit(look, i) / lit(this._base, i)));
+  }
 
-      this._snappedTarget
-        .set(0, 0, 0)
-        .addScaledVector(this._lightRight, rx)
-        .addScaledVector(this._lightUp, ry)
-        .addScaledVector(this._lightFwd, rz);
+  /* Turns the light part of the way (0 to 1) to another preset's, as when dawn breaks. The sun stays put. */
+  blendTo(presetName, share) {
+    if (!this._base) return;
+    const to = (this._looks[presetName] ??= this._resolve(presetName));
+    this._show(blend(this._base, to, THREE.MathUtils.clamp(share, 0, 1)));
+  }
 
-      this.sunLight.target.position.copy(this._snappedTarget);
-      this.sunLight.position
-        .copy(this._snappedTarget)
-        .addScaledVector(this.sunDir, 75);
+  /* Shuts out daylight and weather as the viewer goes underground: 0 outside, 1 deep inside. */
+  setGloom(gloom) {
+    this.gloom = gloom;
+    this.sunLight.intensity = this._power * (1 - gloom * 0.6);
+    this.skyLight.intensity = 1 - gloom * 0.7;
+    for (const o of [this.snow, this.mist, this.spindrift]) if (o) o.visible = gloom < 0.5;
+  }
+
+  /* Keeps the shadow map over what the camera sees: around the target and some way ahead. */
+  followTarget(target, camera = null) {
+    if (!this.sunLight) return;
+    const { half, size, ahead } = this._shadow;
+    const centre = this._centre.copy(target);
+    if (camera) {
+      const forward = camera.getWorldDirection(this._ahead);
+      forward.y = 0;
+      if (forward.lengthSq() > 0.02) centre.addScaledVector(forward.normalize(), ahead);
     }
-    if (this.snow) {
-      this.snow.position.set(targetPos.x, targetPos.y - 4, targetPos.z);
-    }
-    if (this.windStreaks) {
-      this.windStreaks.position.set(targetPos.x, targetPos.y - 2, targetPos.z);
-    }
+    // Moves in whole shadow-map pixels, so edges do not crawl
+    const [right, up, forward] = this._axes;
+    const texel = (half * 2) / size;
+    const x = Math.floor(centre.dot(right) / texel) * texel;
+    const y = Math.floor(centre.dot(up) / texel) * texel;
+    const z = centre.dot(forward);
+    this.sunLight.target.position.set(0, 0, 0).addScaledVector(right, x).addScaledVector(up, y).addScaledVector(forward, z);
+    this.sunLight.position.copy(this.sunLight.target.position).addScaledVector(this.sunDir, SUN_REACH);
+    this.mist?.userData.follow(target);
+    this.spindrift?.userData.follow(target);
   }
 
   update(dt) {
     this.gustTime += dt;
-    const rawGust =
-      0.52 +
-      0.34 * Math.sin(this.gustTime * 0.42) +
-      0.28 * Math.sin(this.gustTime * 1.13) * Math.sin(this.gustTime * 0.27);
-    this.currentGust = Math.max(0.18, Math.min(1.35, rawGust));
+    const t = this.gustTime;
+    this.currentGust = THREE.MathUtils.clamp(0.52 + 0.34 * Math.sin(t * 0.42) + 0.28 * Math.sin(t * 1.13) * Math.sin(t * 0.27), 0.18, 1.35);
     this.currentWindX = 3.2 + this.currentGust * 8.4;
     this.currentWindZ = 0.8 + this.currentGust * 2.6;
-    KargilGraphics.wind.value = 0.7 + this.currentGust * 1.4;
-
-    if (this.mist) {
-      this.mist.userData.update(dt * (0.8 + this.currentGust * 1.6));
-    }
-    if (this.snow) this.snow.userData.update(dt, this.currentWindX, this.currentWindZ);
-    if (this.windStreaks) {
-      this.windStreaks.userData.update(dt, this.currentWindX, this.currentWindZ, this.currentGust);
+    KargilGraphics.wind.value = 0.45 + this.currentGust * 0.9;
+    const shade = SUNLIGHT.uCloudShade.value;
+    shade.x -= dt * 0.012; // Cloud shadows cross the valley at a walking horse's pace
+    shade.y -= dt * 0.004;
+    for (const o of [this.snow, this.mist, this.spindrift]) {
+      if (o?.visible) o.userData.update(dt, this.currentWindX, this.currentWindZ, this.currentGust);
     }
   }
 
   clear() {
-    this._applyToken++;
     this.clouds?.userData.dispose();
-    while (this.group.children.length > 0) {
-      const child = this.group.children.pop();
-      disposeObject(child);
-    }
-    if (this.envRT) {
-      this.envRT.dispose();
-      this.envRT = null;
-    }
+    while (this.group.children.length) disposeObject(this.group.children.pop());
+    this.reflections?.dispose();
+    this.sunLight?.dispose();
     this.scene.environment = null;
-    this.sunLight = null;
-    this.rimLight = null;
-    this.hemiLight = null;
-    this.mist = null;
-    this.snow = null;
-    this.windStreaks = null;
-    this.clouds = null;
+    this.reflections = this.sunLight = this.skyLight = null;
+    this.dome = this.stars = this.clouds = null;
+    this.mist = this.snow = this.spindrift = null;
+    this.gloom = 0;
+    this._base = this._request = null;
   }
 
   dispose() {
     this.clear();
-    for (const rt of hdriEnvCache.values()) rt.dispose();
-    hdriEnvCache.clear();
     this.pmrem.dispose();
     this.scene.remove(this.group);
   }

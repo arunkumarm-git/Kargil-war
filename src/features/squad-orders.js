@@ -4,6 +4,7 @@
    - [X] HOLD & COVER — squad digs in at current ground & lays suppressing fire.
    - [N] FLANK / ASSAULT — squad pushes aggressively toward target bunker/objective! */
 import { THREE } from '../core/three-global.js';
+import { KargilGraphics } from '../kargil-graphics.js';
 
 export class SquadOrdersFeature {
   constructor(mountEl, worldGroup, squad, input, hud, audio) {
@@ -51,17 +52,17 @@ export class SquadOrdersFeature {
     this.flankTarget = pos ? pos.clone() : null;
   }
 
-  _spawnPing(x, y, z, color = 0x7fd8ff) {
+  _spawnPing(x, z, heightAt, color = 0x7fd8ff) {
     if (this.pingRing) {
       this.worldGroup.remove(this.pingRing);
       this.pingRing.geometry.dispose();
       this.pingRing.material.dispose();
     }
     this.pingRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.65, 0.98, 26).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+      KargilGraphics.markerGeometry(1).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: KargilGraphics.markerTexture(), color, transparent: true, opacity: 0.9, depthWrite: false })
     );
-    this.pingRing.position.set(x, y + 0.16, z);
+    KargilGraphics.drapeMarker(this.pingRing, x, z, heightAt, 0.1);
     this.worldGroup.add(this.pingRing);
     this._pingTimer = 2.4;
   }
@@ -83,7 +84,7 @@ export class SquadOrdersFeature {
         a.mode = 'hold';
         a.holdTarget = { x: a.mesh.position.x, z: a.mesh.position.z };
       });
-      if (player) this._spawnPing(player.position.x, heightAt(player.position.x, player.position.z), player.position.z, 0xf2c864);
+      if (player) this._spawnPing(player.position.x, player.position.z, heightAt, 0xf2c864);
       this.statusEl.textContent = 'SQUAD: HOLDING & COVERING';
       this.hud.showToast('Order: Squad HOLD & COVER', 1.8);
     } else if (order === 'flank') {
@@ -93,7 +94,7 @@ export class SquadOrdersFeature {
         a.mode = 'hold';
         a.holdTarget = { x: tx + (idx === 0 ? -5.5 : 5.5), z: tz + 5.5 };
       });
-      this._spawnPing(tx, heightAt(tx, tz), tz, 0xff7b4d);
+      this._spawnPing(tx, tz, heightAt, 0xff7b4d);
       this.statusEl.textContent = 'SQUAD: FLANKING TARGET';
       this.hud.showToast('Order: Squad FLANK & SUPPRESS!', 2.0);
     }

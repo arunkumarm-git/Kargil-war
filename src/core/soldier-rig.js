@@ -4,6 +4,7 @@
    Everything is evaluated in the soldier's own space: metres, +Z forward, right hand at -X. */
 import { THREE } from './three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
+import { bindLight } from './ground.js';
 import { createWeapon } from './weapon-models.js';
 
 const BONES = ['root', 'pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head',
@@ -20,6 +21,10 @@ const OUTFITS = {
   rao: { tex: 'indian', gear: ['collar', 'belt', 'webbing', 'pack', 'helmet', 'goggles'], scale: 1.01 },
   joseph: { tex: 'indian', gear: ['collar', 'belt', 'webbing', 'pack', 'helmet', 'medic'], scale: 0.99 },
   imran: { tex: 'indian', gear: ['collar', 'belt', 'webbing', 'pack', 'radio', 'helmet'], scale: 0.98 },
+  major: { tex: 'indian', gear: ['collar', 'belt', 'webbing', 'beret', 'moustache'], unarmed: true, scale: 1.02 },
+  general: { tex: 'indian', gear: ['collar', 'belt', 'beret', 'scarf', 'moustache'], unarmed: true, scale: 1.01 },
+  cook: { tex: 'shepherd', gear: ['belt', 'scarf', 'beanie', 'moustache'], unarmed: true, scale: 1.01 }, // The general, disguised
+  disguise: { tex: 'enemy', gear: ['belt', 'rig', 'scarf', 'pakol'] }, // Arjun in a sentry's uniform
   driver: { tex: 'driver', gear: ['collar', 'belt', 'beret', 'moustache'], unarmed: true },
   enemy: { tex: 'enemy', gear: ['belt', 'rig', 'smallpack', 'scarf'], heads: [['helmet'], ['pakol', 'beard'], ['helmet', 'moustache'], ['beanie']] },
   caller: { tex: 'enemy', gear: ['collar', 'belt', 'rig', 'pack', 'radio', 'helmet'] },
@@ -39,6 +44,20 @@ export const soldierReady = () => asset !== null;
 let groundAt = null;
 export const setSoldierGround = (fn) => { groundAt = fn; };
 
+/* Weeks in the field: faded cloth, and dust that lies thickest on the boots and trousers. The sky behind a
+   man also lights the edge of his clothes, which lifts him off dark ground. */
+function weathered(shader) {
+  bindLight(shader);
+  shader.vertexShader = `varying float vStanding;\n${shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vStanding = position.y; // Height on a man standing up')}`;
+  shader.fragmentShader = `uniform vec3 uSkyLight;\nvarying float vStanding;\n${shader.fragmentShader
+    .replace('#include <map_fragment>', `#include <map_fragment>
+      vec3 faded = mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))), diffuseColor.rgb, 0.68);
+      diffuseColor.rgb = mix(faded, vec3(0.27, 0.23, 0.175), 0.08 + 0.24 * (1.0 - smoothstep(0.04, 0.8, vStanding)));`)
+    .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      float edge = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+      reflectedLight.indirectDiffuse += uSkyLight * (0.012 + 0.2 * edge * edge * edge);`)}`;
+}
+
 /* Copies the piece geometries out of the glTF; index lists are kept per detail level. */
 export function registerSoldierAsset(gltf, textures, normalMap) {
   const parts = {};
@@ -55,6 +74,7 @@ export function registerSoldierAsset(gltf, textures, normalMap) {
   for (const [name, map] of Object.entries(textures)) {
     const m = new THREE.MeshStandardMaterial({ map, normalMap, roughness: 0.86, metalness: 0.02, envMapIntensity: 0.7, side: THREE.DoubleSide });
     m.userData.shared = true;
+    m.onBeforeCompile = weathered;
     materials[name] = m;
   }
   asset = { parts, rest, inverses, materials, clips: {}, restWorld: null };
@@ -286,6 +306,7 @@ const HOLD = {
   aim: { gun: [-0.085, 0.158, 0.315], rot: [0, 1, 0], spine: [7, -34], look: 1 },
   prone: { gun: [-0.075, 0.13, 0.37], rot: [0, 0, 0], spine: [0, -8], look: 1 },
   reload: { gun: [-0.11, -0.01, 0.25], rot: [-22, 28, 24], spine: [9, -10], l: 'mag' },
+  proneReload: { gun: [-0.09, 0.05, 0.3], rot: [-16, 20, 30], spine: [0, -8], l: 'mag' },
   throw: { gun: [0.09, -0.09, 0.22], rot: [-30, 55, 0], spine: [-4, 22], r: 'throw', look: 1 },
   radio: { gun: [-0.16, -0.16, 0.24], rot: [18, 34, 0], spine: [12, 0], l: [0.115, 0.27, 0.12] },
   up: { gun: [0.10, -0.14, 0.2], rot: [35, 30, 0], spine: [-3, 8], r: [-0.26, 0.42, 0.34], l: 'fore' },
@@ -297,6 +318,7 @@ const HOLD = {
   carrying: { gun: [-0.02, -0.12, 0.2], rot: [62, 60, 0], spine: [13, 0], r: [-0.27, 0.14, 0.2], l: [0.3, 0.14, 0.2] },
   point: { gun: null, spine: [4, 14], r: [-0.17, 0.22, 0.56] },
   warn: { gun: null, spine: [9, 0], r: [-0.2, 0.08, 0.42] },
+  salute: { gun: null, spine: [-2, 0], r: [-0.13, 0.37, 0.1] },
   empty: { gun: null, spine: [1, 0] },
   swim: { gun: null, spine: [-4, 0], l: 'stroke', r: 'stroke' },
   swimTow: { gun: null, spine: [-4, 0], l: 'stroke', r: [-0.24, -0.1, -0.42] },
@@ -323,8 +345,34 @@ function cadence(v) {
   return 2;
 }
 
+const bump = (x, at, width) => Math.exp(-(((x - at) / width) ** 2));
+
+/* Where a reload has got to. through: 0 to 1. away: the magazine, 0 in the rifle to 1 at the pouch.
+   onBolt: 1 with the left hand on the cocking handle. bolt: 1 with the handle held back.
+   seat: the slap that drives the magazine home. */
+function reloadStage(through) {
+  const smooth = (x) => x * x * (3 - 2 * x);
+  return {
+    away: smooth(ramp(0.13, 0.36, through)) * (1 - smooth(ramp(0.48, 0.7, through))),
+    onBolt: smooth(ramp(0.735, 0.8, through)),
+    bolt: smooth(ramp(0.8, 0.86, through)) * (1 - ramp(0.87, 0.89, through)),
+    seat: bump(through, 0.71, 0.025),
+    done: through >= 0.94,
+  };
+}
+
+/* The right hand through a throw, from the chest: back behind the head, over the top, and down across him. */
+const THROW = [[0, -0.2, 0.02, 0.24], [0.4, -0.31, 0.32, -0.24], [0.52, -0.25, 0.53, 0.08], [0.64, -0.12, 0.34, 0.5], [1, 0.05, -0.06, 0.36]];
+function throwHand(out, through) {
+  const i = Math.max(1, THROW.findIndex(([at]) => at >= through));
+  const [a, b] = [THROW[i - 1], THROW[i]];
+  const u = ramp(a[0], b[0], through);
+  return out.set(a[1], a[2], a[3]).lerp(_e.set(b[1], b[2], b[3]), u * u * (3 - 2 * u));
+}
+
 const LAYERS = ['Idle_Loop', 'Idle_Talking_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Kneel', 'Prone', 'Crawl', 'Wounded', 'Carried', 'Air', 'Swim'];
 const AFLOAT = new Set(['swim', 'swimTow', 'tread', 'drown']);
+const lyingDown = (hold) => hold === 'prone' || hold === 'proneReload';
 const L = Object.fromEntries(LAYERS.map((n, i) => [n, i]));
 const LOCOMOTION = new Set([L.Walk_Loop, L.Jog_Fwd_Loop, L.Sprint_Loop, L.Crouch_Fwd_Loop, L.Crawl, L.Swim]);
 let variety = 0;
@@ -369,7 +417,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
   let gun = null;
   const setGun = (id) => {
     if (gun) rifle.remove(gun);
-    gun = createWeapon(id === 'rl1' ? 'insas' : id);
+    gun = createWeapon(id === 'rl1' ? 'insas' : id, { looseMag: who === 'arjun' || who === 'disguise' });
     gun.scale.setScalar(GUN_SCALE);
     rifle.add(gun);
     muzzlePoint.position.copy(gun.userData.muzzle).multiplyScalar(GUN_SCALE);
@@ -393,6 +441,12 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     bones[BONE[hand]].add(m);
     return m;
   };
+  let grenade = null; // In his hand while it cooks
+  if (who === 'arjun' || who === 'disguise') {
+    grenade = inHand('hand_r', new THREE.SphereGeometry(0.036, 10, 8).scale(1, 1.25, 1), 0x3d4a2f);
+    grenade.position.set(-0.03, 0.085, 0.01);
+    grenade.visible = false;
+  }
   let handset = null;
   if (who === 'caller' || who === 'imran') {
     handset = inHand('hand_l', new THREE.CapsuleGeometry(0.019, 0.14, 3, 8), 0x1d1f21);
@@ -429,6 +483,9 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
   let idleClock = Math.random() * 10;
   let speed = 0, heading = 0, hipYaw = 0, spinePitch = 0, spineYaw = 0, aimPitch = 0;
   let flinch = 0, flinchSide = 1, crouched = false;
+  let kick = 0, kickSide = 1;
+  let slowAhead = 0, slowAside = 0, surge = 0, sway = 0; // How he leans into a start, a stop or a turn
+  let lastYaw = 0, turning = 0;
   let plant = 0, hipDrop = 0; // How far the feet follow the terrain, and how low the hips sit for it
   const slopeQ = Q(), _footTilt = Q(), footOffset = V();
 
@@ -467,6 +524,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     const data = root.userData;
     const afloat = AFLOAT.has(pose);
     data.ragdolled = false;
+    mesh.boundingSphere.center.set(0, 0.9, 0); // A ragdoll moves it to where he lies
     // One-off calls from cutscenes pass a large dt and expect the finished pose
     const snap = !started || dt >= 0.1;
     const ease = (rate) => (snap ? 1 : 1 - Math.exp(-dt * rate));
@@ -485,6 +543,20 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     speed += (v - speed) * rate;
     let run = speed;
     if (!started && pose === 'sprint') run = speed = 6;
+    const facing = root.rotation.y;
+    if (started && dt > 0 && !snap) {
+      const c = Math.cos(facing), sn = Math.sin(facing);
+      const ahead = vx * sn + vz * c, aside = vx * c - vz * sn;
+      slowAhead += (ahead - slowAhead) * ease(6);
+      slowAside += (aside - slowAside) * ease(6);
+      surge += (clamp((ahead - slowAhead) * 0.045, -0.14, 0.16) - surge) * ease(12);
+      sway += (clamp((aside - slowAside) * 0.04, -0.14, 0.14) - sway) * ease(12);
+      // Turning on the spot, he steps round instead of spinning like a statue
+      const spin = Math.abs(Math.atan2(Math.sin(facing - lastYaw), Math.cos(facing - lastYaw))) / dt;
+      turning += (Math.min(0.9, spin * 0.24) - turning) * ease(9);
+      if (speed < 0.6) run = Math.max(run, turning);
+    } else slowAhead = slowAside = surge = sway = turning = 0;
+    lastYaw = facing;
     started = true;
     if (v > 0.4 && !afloat) { // A current moves him without turning his hips
       const c = Math.cos(root.rotation.y), sn = Math.sin(root.rotation.y);
@@ -531,32 +603,42 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
         goals[L.Jog_Fwd_Loop] = move * jog * (1 - fast);
         goals[L.Sprint_Loop] = move * jog * fast;
       }
-      hold = { crouchAim: 'aim', aim: 'aim', peekLeft: 'aim', peekRight: 'aim', reload: 'reload', throw: 'throw', shoulderLauncher: 'launcher', brace: 'brace', wave: 'wave', pointUp: 'up', point: 'point', warn: 'warn', sprint: run > 5.2 ? 'sprint' : 'walk' }[pose] || (run > 0.7 ? 'walk' : 'ready');
+      hold = { crouchAim: 'aim', aim: 'aim', peekLeft: 'aim', peekRight: 'aim', reload: 'reload', throw: 'throw', shoulderLauncher: 'launcher', brace: 'brace', wave: 'wave', pointUp: 'up', point: 'point', warn: 'warn', salute: 'salute', sprint: run > 5.2 ? 'sprint' : 'walk' }[pose] || (run > 0.7 ? 'walk' : 'ready');
     }
     if (data.carrying) hold = 'carrying';
+    const reload = data.reload ?? (hold === 'reload' ? (idleClock * 0.62) % 1 : null);
+    const stage = reload === null ? null : reloadStage(reload);
+    if (hold === 'prone' && stage) hold = 'proneReload';
+    const throwing = data.throw ?? null;
     const showLauncher = pose === 'shoulderLauncher' && launcher;
     if (launcher) {
       launcher.visible = !!showLauncher;
       if (showLauncher) rifle.visible = false;
     }
     const armed = showLauncher || rifle.visible;
-    if (!armed && !['wounded', 'carried', 'carrying', 'point', 'warn', 'brace', 'radio', 'wave', ...AFLOAT].includes(hold)) hold = 'empty';
+    if (!armed && !['wounded', 'carried', 'carrying', 'point', 'warn', 'salute', 'brace', 'radio', 'wave', ...AFLOAT].includes(hold)) hold = 'empty';
     const H = HOLD[hold];
     for (let i = 0; i < weights.length; i++) weights[i] += (goals[i] - weights[i]) * ease(11);
     sample();
 
     /* Hips face the direction of travel, chest keeps facing the target */
     flinch = Math.max(0, flinch - Math.min(dt, 0.1) * 4.5);
-    const lean = (pose === 'peekLeft' ? 0.2 : pose === 'peekRight' ? -0.2 : 0) + (data.lean || 0) * 0.36;
+    if ((data.kick || 0) > kick + 0.3) kickSide = Math.random() < 0.5 ? -1 : 1;
+    kick = Math.max(data.kick || 0, kick * Math.exp(-dt * 16));
+    const jolt = kick * Math.min(1.7, data.kickPower ?? 1); // A shot drives back through the shoulder and chest
+    const lean = (pose === 'peekLeft' ? 0.2 : pose === 'peekRight' ? -0.2 : 0) + (data.lean || 0) * 0.36 - sway;
     const wantAim = H.look && Number.isFinite(data.aimPitch) ? clamp(data.aimPitch, -0.9, 0.9) : 0;
     aimPitch += (wantAim - aimPitch) * ease(18);
-    spinePitch += (H.spine[0] * RAD - spinePitch) * ease(11);
-    spineYaw += (H.spine[1] * RAD - spineYaw) * ease(11);
+    // Winding up turns the throwing shoulder back; letting go brings it round
+    const wound = throwing === null ? 0 : 1 - 2 * ramp(0.4, 0.66, throwing);
+    const spine = throwing === null || lyingDown(hold) ? H.spine : [5 - wound * 13, 6 - wound * 30];
+    spinePitch += (spine[0] * RAD - spinePitch) * ease(throwing === null ? 11 : 18);
+    spineYaw += (spine[1] * RAD - spineYaw) * ease(throwing === null ? 11 : 18);
     const still = H.still ? 0 : 1;
     const breath = Math.sin(idleClock * 1.9) * 0.012 * still;
     // The crouch clips hunch forward for a pistol; straighten the back to shoulder a rifle
     const upright = (weights[L.Crouch_Idle_Loop] + weights[L.Crouch_Fwd_Loop]) * 0.5;
-    const pitch = spinePitch - upright + breath - aimPitch * 0.45 - flinch * 0.32 + (hold === 'wounded' ? Math.sin(t * 3) * 0.035 : 0);
+    const pitch = spinePitch - upright + breath + surge - aimPitch * 0.45 - flinch * 0.32 - jolt * 0.04 + (hold === 'wounded' ? Math.sin(t * 3) * 0.035 : 0);
 
     /* Feet follow the terrain, and a lying body tilts with the slope. Far soldiers skip this. */
     const { x: rx, y: ry, z: rz } = root.position;
@@ -585,7 +667,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     s.fkBone(1);
     for (let i = 2; i <= 4; i++) {
       s.fkBone(i);
-      if (still) s.setWorld(i, _q.multiplyQuaternions(eulerQ(_q2, pitch / 3, (spineYaw - hipYaw + flinch * 0.35 * flinchSide) / 3, lean / 3), s.wq[i]));
+      if (still) s.setWorld(i, _q.multiplyQuaternions(eulerQ(_q2, pitch / 3, (spineYaw - hipYaw + flinch * 0.35 * flinchSide - jolt * 0.035) / 3, lean / 3), s.wq[i]));
     }
     s.fk(5);
     if (planted > 0.01) {
@@ -604,17 +686,23 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     /* Head looks where he is facing, with an idle scan */
     if (still) {
       const scan = pose === 'idle' && run < 0.5 ? Math.sin(idleClock * 0.72) * 0.35 : 0;
-      const nod = hold === 'aim' || hold === 'prone' ? 0.06 : hold === 'brace' ? 0.7 : hold === 'wounded' ? 0.3 + Math.sin(t * 1.3) * 0.06 : hold === 'reload' || hold === 'radio' ? 0.28 : 0.04;
+      const nod = hold === 'aim' || hold === 'prone' ? 0.06 : hold === 'brace' ? 0.7 : hold === 'wounded' ? 0.3 + Math.sin(t * 1.3) * 0.06 : (hold === 'reload' && stage.onBolt < 0.5) || hold === 'radio' ? 0.28 : 0.04;
       eulerQ(_q2, nod - aimPitch * 0.8, scan, hold === 'aim' ? 0.13 : lean * 0.4);
       s.setWorld(6, _q.multiplyQuaternions(_q2, asset.restWorld.q[6]), 0.85);
     }
 
     /* Weapon */
     const chest = s.wp[4];
-    const blend = ease(13);
+    const blend = ease(hold === 'aim' || stage ? 20 : 13); // Up to the shoulder faster than it comes down
     if (H.gun) {
       wantP.set(...H.gun);
       eulerQ(wantQ, H.rot[0] * RAD, H.rot[1] * RAD, H.rot[2] * RAD);
+      if (stage) { // Dips as the magazine comes out, jumps as the new one is slapped home
+        wantP.y += stage.seat * 0.045 - stage.away * 0.012;
+        wantP.z -= stage.bolt * 0.02;
+        wantQ.multiply(_q.setFromAxisAngle(X, -stage.seat * 0.17 + stage.away * 0.06));
+        if (showLauncher) wantQ.premultiply(_q.setFromAxisAngle(X, 0.42 * Math.sin(Math.PI * reload)));
+      }
       if (hold === 'sprint' || hold === 'walk') {
         const swing = Math.sin(phase * Math.PI * 2) * (hold === 'sprint' ? 1 : 0.4);
         wantP.x += swing * 0.028;
@@ -627,8 +715,9 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     const held = showLauncher ? launcher : rifle;
     aimQ.setFromAxisAngle(X, -aimPitch);
     held.position.copy(gunP).applyQuaternion(aimQ).add(chest);
-    held.position.z -= flinch * 0.04 + (data.kick || 0) * 0.035;
-    held.quaternion.multiplyQuaternions(aimQ, gunQ);
+    held.position.z -= flinch * 0.04 + jolt * 0.045;
+    held.position.y += jolt * 0.006;
+    held.quaternion.multiplyQuaternions(aimQ, gunQ).multiply(eulerQ(_q, -jolt * 0.055, jolt * 0.012 * kickSide, jolt * 0.045 * kickSide));
     if (gun) gun.visible = !!H.gun;
 
     /* Arms */
@@ -638,19 +727,20 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
       const h = hands[side];
       const fist = side === 'l' ? FIST_L : FIST_R;
       let mode = staff && side === 'l' ? 'staff' : H[side] ?? (H.gun && armed ? (side === 'l' ? 'fore' : 'grip') : null);
+      if (mode === 'mag' && stage?.done) mode = 'fore';
+      if (side === 'r' && throwing !== null && H.gun) mode = 'throw';
       if (typeof mode === 'string' && !armed && !['wave', 'staff', 'helmet', 'stroke', 'scull', 'flail'].includes(mode)) mode = null;
       let oriented = false;
       if (mode === 'grip' || mode === 'fore' || mode === 'mag') {
         h.tq.multiplyQuaternions(held.quaternion, mode === 'grip' ? GRIP_Q : FORE_Q);
         if (mode === 'grip') _a.set(0, -0.042, 0.002);
         else _a.copy(spec.fore);
-        if (mode === 'mag') { // Magazine out to the pouch and back
-          const c = (idleClock * 0.62) % 1;
-          const away = Math.sin(Math.PI * ramp(0.15, 0.85, c));
-          _a.set(0.03, -0.11, 0.13);
+        if (mode === 'mag') { // Magazine out to the pouch and back, then the cocking handle
+          _a.copy(spec.magHand).lerp(_e.set(0.032, 0.066, 0.12 - stage.bolt * 0.075), stage.onBolt);
           _b.copy(_a).multiplyScalar(scale).applyQuaternion(held.quaternion).add(held.position);
           _c.set(0.13, -0.2, 0.17).add(chest);
-          h.p.copy(_b).lerp(_c, away);
+          h.p.copy(_b).lerp(_c, stage.away);
+          if (spec.mag) spec.mag.position.copy(h.p).sub(_b).applyQuaternion(_q.copy(held.quaternion).invert()).divideScalar(scale);
         } else h.p.copy(_a).multiplyScalar(scale).applyQuaternion(held.quaternion).add(held.position);
         if (mode === 'fore' && !showLauncher) h.p.y -= 0.012;
         h.p.sub(_b.copy(fist).applyQuaternion(h.tq));
@@ -661,7 +751,8 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
         oriented = true;
       } else if (mode === 'throw') {
         const k = 0.5 + 0.5 * Math.sin(t * 14);
-        h.p.set(-0.32 + k * 0.1, 0.36 + k * 0.1, -0.18 + k * 0.5).add(chest);
+        if (throwing === null) h.p.set(-0.32 + k * 0.1, 0.36 + k * 0.1, -0.18 + k * 0.5).add(chest);
+        else throwHand(h.p, throwing).add(chest);
       } else if (mode === 'helmet') {
         h.p.set(side === 'l' ? 0.1 : -0.1, 0.12, -0.03).add(s.wp[6]);
       } else if (mode === 'stroke') { // Over the water going forward, under it pulling back
@@ -700,6 +791,8 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     bones[1].position.copy(s.hip);
     blob.visible = hold !== 'carried' && !afloat;
 
+    if (spec?.mag && !stage) spec.mag.position.set(0, 0, 0);
+    if (grenade) grenade.visible = throwing !== null && throwing <= 0.4;
     if (handset) handset.visible = pose === 'radio';
     if (radioBeacon) {
       const on = pose === 'radio';
@@ -720,6 +813,9 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     landing: 0, // 1 = knees fully bent after a heavy landing
     airborne: false,
     kick: 0, // 1 = weapon fully back against the shoulder after a shot
+    kickPower: 1, // How hard the weapon kicks; 1 is the INSAS
+    reload: null, // 0 to 1 through a reload; without it the 'reload' pose repeats
+    throw: null, // 0 to 1 through a throw: it leaves the hand at 0.4
     gait: 0, // Read only: walk cycle position, a foot lands at 0 and 0.5
     setPose,
     triggerFlinch: (amount = 1) => {
@@ -728,7 +824,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     },
     swapWeaponModel: (id) => { if (!outfit.unarmed) setGun(id); },
     walk: (t) => setPose(Math.abs(t) > 0.001 ? 'walk' : 'idle', t, 0.03),
-    rig: { bones, skeleton: s, blob, rest: asset.rest, restWorld: asset.restWorld },
+    rig: { bones, skeleton: s, body: mesh, blob, rest: asset.rest, restWorld: asset.restWorld },
   };
   setPose('idle', 0, 0.1);
   return root;

@@ -3,6 +3,7 @@
    - Switches camera smoothly to Arjun's eye height & hides Arjun's mesh so his head NEVER blocks the view!
    - Non-overlapping top compass, exposure meter, and bottom hint. */
 import { THREE } from '../core/three-global.js';
+import { say } from '../core/dom.js';
 
 export class SpottingFeature {
   constructor(mountEl, camera, player, input, hud, audio) {
@@ -98,7 +99,15 @@ export class SpottingFeature {
     this.exposureRate = exposureRate;
     this.exposure = 0;
     this.allFired = false;
+    this.markersEl.innerHTML = '';
     if (this.reconCardsEl) this.reconCardsEl.innerHTML = '';
+  }
+
+  _addMark() {
+    const el = document.createElement('div');
+    el.className = 'spot-diamond';
+    el.innerHTML = '<span class="spot-shape"></span><span class="spot-label"></span>';
+    return this.markersEl.appendChild(el);
   }
 
   _reconIconSvg(id) {
@@ -219,7 +228,6 @@ export class SpottingFeature {
     let lockingTarget = null;
     const w = window.innerWidth;
     const h = window.innerHeight;
-    let markerHtml = '';
 
     for (const t of this.targets) {
       this._proj.copy(t.pos).project(this.camera);
@@ -232,15 +240,14 @@ export class SpottingFeature {
         if (distPx < 105) lockingTarget = t;
       }
 
-      if (inFront && t.spotted) {
-        const distM = Math.round(this.camera.position.distanceTo(t.pos));
-        markerHtml += `<div class="spot-diamond is-locked" style="left:${sx.toFixed(1)}px;top:${sy.toFixed(1)}px">
-          <span class="spot-shape"></span>
-          <span class="spot-label">${t.label} · ${distM}m</span>
-        </div>`;
+      const shown = inFront && t.spotted;
+      if (shown) {
+        t.mark ||= this._addMark();
+        t.mark.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+        say(t.mark.lastElementChild, `${t.label} · ${Math.round(this.camera.position.distanceTo(t.pos))} m`);
       }
+      t.mark?.classList.toggle('hidden', !shown);
     }
-    this.markersEl.innerHTML = markerHtml;
 
     if (this._flashTimer > 0) {
       this._flashTimer -= dt;

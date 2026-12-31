@@ -1,7 +1,9 @@
-/* Player settings: mouse look and volume. Defaults reproduce the game's original feel and mix. */
+/* Player settings: mouse look, field of view and volume. */
+const percent = (v) => `${Math.round(v * 100)}%`;
 const SLIDERS = [
   { key: 'sens', label: 'Mouse sensitivity', group: 'Controls', min: 0.2, max: 3, step: 0.05 },
   { key: 'aimSens', label: 'Aiming sensitivity', group: 'Controls', min: 0.2, max: 3, step: 0.05 },
+  { key: 'fov', label: 'Field of view', group: 'Picture', min: 75, max: 110, step: 1, normal: 90, show: (v) => `${v}°` },
   { key: 'master', label: 'Master', group: 'Volume', min: 0, max: 1, step: 0.05 },
   { key: 'sfx', label: 'Effects', group: 'Volume', min: 0, max: 1, step: 0.05 },
   { key: 'music', label: 'Music', group: 'Volume', min: 0, max: 1, step: 0.05 },
@@ -11,10 +13,13 @@ const SLIDERS = [
 /* Always returns a complete, in-range settings object, whatever was stored. */
 export function sanitizeSettings(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const out = { invertY: src.invertY === true };
+  const out = {
+    invertY: src.invertY === true,
+    rawMouse: src.rawMouse !== false, // Without the pointer acceleration of Windows
+  };
   for (const s of SLIDERS) {
     const v = src[s.key];
-    out[s.key] = Number.isFinite(v) ? Math.max(s.min, Math.min(s.max, v)) : 1;
+    out[s.key] = Number.isFinite(v) ? Math.max(s.min, Math.min(s.max, v)) : s.normal ?? 1;
   }
   return out;
 }
@@ -31,7 +36,8 @@ export class SettingsPanel {
         <input type="range" data-key="${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" />
         <output data-out="${s.key}"></output>
       </label>`;
-    const rows = (group) => SLIDERS.filter((s) => s.group === group).map(row).join('');
+    const rows = (group) => `<div class="set-group">${group}</div>${SLIDERS.filter((s) => s.group === group).map(row).join('')}`;
+    const tick = (key, label) => `<label class="set-row"><span>${label}</span><input type="checkbox" data-key="${key}" /></label>`;
 
     this.el = document.createElement('div');
     this.el.id = 'settings-overlay';
@@ -39,10 +45,10 @@ export class SettingsPanel {
     this.el.innerHTML = `
       <div class="card-panel" role="dialog" aria-label="Settings">
         <h2>Settings</h2>
-        <div class="set-group">Controls</div>
         ${rows('Controls')}
-        <label class="set-row"><span>Invert vertical look</span><input type="checkbox" data-key="invertY" /></label>
-        <div class="set-group">Volume</div>
+        ${tick('rawMouse', 'Raw mouse input')}
+        ${tick('invertY', 'Invert vertical look')}
+        ${rows('Picture')}
         ${rows('Volume')}
         <div class="card-actions">
           <button type="button" class="primary-btn" data-act="close">Done</button>
@@ -67,13 +73,13 @@ export class SettingsPanel {
   }
 
   _sync() {
-    for (const input of this.el.querySelectorAll('[data-key]')) {
-      const v = this.settings[input.dataset.key];
-      if (input.type === 'checkbox') input.checked = v;
-      else {
-        input.value = String(v);
-        this.el.querySelector(`[data-out="${input.dataset.key}"]`).textContent = `${Math.round(v * 100)}%`;
-      }
+    for (const input of this.el.querySelectorAll('input[type="checkbox"]')) input.checked = this.settings[input.dataset.key];
+    for (const s of SLIDERS) {
+      const v = this.settings[s.key];
+      const input = this.el.querySelector(`[data-key="${s.key}"]`);
+      input.value = String(v);
+      input.style.setProperty('--at', percent((v - s.min) / (s.max - s.min)));
+      this.el.querySelector(`[data-out="${s.key}"]`).textContent = (s.show || percent)(v);
     }
   }
 
