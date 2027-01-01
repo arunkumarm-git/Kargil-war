@@ -1,12 +1,14 @@
 /* Persistent Friendly Squad Companion AI (Thapa, Rao, Imran, Joseph).
    Allies follow Arjun on walkable heightAt() (including bridges!), walking around obstacles,
-   seek boulder/sandbag cover during firefights, crouch/peek, fire real 3D golden
-   covering tracers that suppress hostiles, and call out contacts! */
+   seek boulder/sandbag cover during firefights, crouch/peek, and fire real 3D golden
+   covering tracers that suppress hostiles. Whoever is nearest shouts the warnings. */
 import { THREE } from './three-global.js';
 import { createSoldier } from './model-loader.js';
 import { turnTo } from './nav.js';
 
 const ALLY_RADIUS = 0.42;
+const EARSHOT = 45; // Metres within which one of them can warn Arjun
+const NAMES = { thapa: 'Havildar Thapa', rao: 'Lt. Sameer Rao', joseph: 'Naik Joseph' };
 
 export class SquadAISystem {
   constructor(worldGroup, audio, ballistics) {
@@ -31,7 +33,8 @@ export class SquadAISystem {
     this.coverNodes = coverNodes;
   }
 
-  spawnAlly({ id, role = 'thapa', x, z, ry = Math.PI, followOffset = { x: 2.2, z: -2.8 } }) {
+  /* covering: he keeps the enemy's heads down but hardly ever hits one, so the fight stays Arjun's. */
+  spawnAlly({ id, role = 'thapa', x, z, ry = Math.PI, followOffset = { x: 2.2, z: -2.8 }, covering = false }) {
     const mesh = createSoldier(role, 'insas');
     const y = this.heightAt(x, z);
     mesh.position.set(x, y, z);
@@ -48,12 +51,12 @@ export class SquadAISystem {
       fireCooldown: 0.7 + Math.random() * 0.6,
       burstLeft: 0,
       walkCycle: Math.random() * 4,
-      calloutCooldown: 0,
       stepDist: 0,
       footLeft: false,
       lastX: x,
       lastZ: z,
       autoSmokeUsed: false,
+      covering,
       active: true,
     };
     this.allies.push(ally);
@@ -70,6 +73,19 @@ export class SquadAISystem {
 
   getAlly(id) {
     return this.allies.find((a) => a.id === id) || null;
+  }
+
+  /* Name of the man nearest to Arjun, who shouts the warnings. Null when he is alone. */
+  speakerNear(player) {
+    let name = null;
+    let nearest = EARSHOT;
+    for (const a of this.allies) {
+      const d = Math.hypot(a.mesh.position.x - player.position.x, a.mesh.position.z - player.position.z);
+      if (!a.active || !a.mesh.visible || !NAMES[a.role] || d >= nearest) continue;
+      nearest = d;
+      name = NAMES[a.role];
+    }
+    return name;
   }
 
   /* Returns true once he is there. */
@@ -147,7 +163,6 @@ export class SquadAISystem {
   update(dt, player, combat, hud, { engaged = true, physics = null } = {}) {
     for (const a of this.allies) {
       if (!a.active || !a.mesh.visible) continue;
-      a.calloutCooldown = Math.max(0, a.calloutCooldown - dt);
 
       // Veteran rescue: Thapa automatically pops covering smoke ONCE if Arjun drops < 30 HP without smoke!
       if (
@@ -176,8 +191,8 @@ export class SquadAISystem {
           const vel = target.sub(origin).multiplyScalar(0.95).add(new THREE.Vector3(0, 4.2, 0));
           this.onAutoSmoke({ origin, velocity: vel, fuse: 0.75, kind: 'smoke' });
           if (hud) {
-            hud.showToast('Thapa popped covering smoke for you!', 3.0);
-            hud.queueSubtitle('Havildar Thapa', 'Smoke out! Stay prone, Arjun — I have got your back!', 3.8);
+            hud.showToast('Thapa has thrown smoke in front of you', 3.0);
+            hud.queueSubtitle('Havildar Thapa', 'You are hit. Stay down, Arjun. I have put smoke in front of you.', 3.8);
           }
         }
       }
@@ -223,7 +238,7 @@ export class SquadAISystem {
       if (!moving && !targetEnemy) {
         if (player.prone) {
           pose = 'prone';
-        } else if (player.crouching || this.stealthMode || (engaged && player.suppression > 0.25)) {
+        } else if (player.crouching || this.stealthMode || (engaged && (a.mode === 'hold' || player.suppression > 0.25))) {
           pose = 'crouch';
         }
       }
@@ -237,7 +252,7 @@ export class SquadAISystem {
         // Return real golden covering fire that suppresses enemies & chips health lightly!
         a.fireCooldown -= dt;
         if (a.fireCooldown <= 0) {
-          a.fireCooldown = 0.85 + Math.random() * 0.9;
+          a.fireCooldown = (a.covering ? 1.6 : 0.85) + Math.random() * 0.9;
           a.mesh.userData.muzzlePoint.getWorldPosition(this._muzzle);
           const aim = this._tmp.set(ex, targetEnemy.mesh.position.y + 1.15, ez);
           const dir = aim.sub(this._muzzle).normalize();
@@ -249,7 +264,7 @@ export class SquadAISystem {
             visualOrigin: this._muzzle.clone(),
             direction: dir,
             speed: 205,
-            damage: 11,
+            damage: a.covering ? 3 : 11,
             gravityScale: 0.25,
             owner: 'friendly',
             color: 0xffe885,
@@ -260,13 +275,8 @@ export class SquadAISystem {
 
           // Real suppression effect on target enemy so squad cover fire feels genuinely helpful!
           targetEnemy.suppression = Math.min(1, targetEnemy.suppression + 0.28);
-          if (Math.random() < 0.18 && targetEnemy.alive) {
+          if (!a.covering && Math.random() < 0.18 && targetEnemy.alive) {
             combat.damageEnemy(targetEnemy, 12, 'torso', targetEnemy.mesh.position, dir, false);
-          }
-
-          if (a.calloutCooldown <= 0 && targetEnemy.state === 'callingBackup' && hud) {
-            a.calloutCooldown = 9;
-            hud.queueSubtitle('Havildar Thapa', 'Radio caller on the ridge — suppress him before backup arrives!', 3.2);
           }
         }
       } else if (!moving && !targetEnemy) {

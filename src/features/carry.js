@@ -117,7 +117,7 @@ export class CarryFeature {
       this.woundedMesh.userData.setPose('wounded', 0, 0.1);
     }
     this.audio.play('vault');
-    this.hud.showToast(`Carrying ${this.label} — Smoke [T] still works!`, 3.0);
+    this.hud.showToast(`Carrying ${this.label}. Smoke [T] still works`, 3.0);
     if (this.onPickedUp) this.onPickedUp();
   }
 
@@ -191,13 +191,13 @@ export class CarryFeature {
               this._pickUp();
               return '';
             }
-            return `Bandaging ${this.label}… ${pct}% (Keep holding [E])`;
+            return `Tying the dressing… ${pct}% (keep holding [E])`;
           } else {
             this.bandaging = false;
             this.bandageProgress = Math.max(0, this.bandageProgress - dt * 0.25);
             return this.bandageProgress > 0.05
-              ? `Hold [E] to finish field bandage (${Math.round(this.bandageProgress * 100)}%)`
-              : `Hold [E] (2s) to bandage & carry ${this.label}`;
+              ? `Hold [E] to finish the dressing (${Math.round(this.bandageProgress * 100)}%)`
+              : `Hold [E] to dress the wound and carry ${this.label}`;
           }
         }
 
@@ -205,7 +205,7 @@ export class CarryFeature {
           this._pickUp();
           return '';
         }
-        return `[E] Carry wounded ${this.label}`;
+        return `[E] Carry ${this.label}`;
       }
       this.bandaging = false;
       return '';
@@ -228,7 +228,7 @@ export class CarryFeature {
       this.dropAtPlayer(heightAt);
       return '';
     }
-    return `[E] Set ${this.label} down briefly to fight`;
+    return `[E] Put ${this.label} down to fight`;
   }
 
   dispose() {

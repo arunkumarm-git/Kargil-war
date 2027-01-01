@@ -65,7 +65,7 @@ const IDS = [
   'hud-toast', 'hud-subtitles', 'sub-speaker', 'sub-text', 'intro-card', 'intro-label', 'intro-title', 'intro-date',
   'menu-overlay', 'chapter-grid', 'chapter-about', 'pause-overlay', 'pause-title', 'pause-goal', 'death-overlay',
   'complete-overlay', 'complete-title', 'complete-line', 'complete-stats', 'complete-note', 'btn-next-chapter',
-  'loading-screen', 'loading-lines', 'loading-tag', 'loading-title', 'loading-text', 'loading-tip', 'loading-fill',
+  'loading-screen', 'loading-lines', 'loading-tag', 'loading-title', 'loading-text', 'loading-history', 'loading-tip', 'loading-fill',
 ];
 
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
@@ -174,7 +174,7 @@ export class HudSystem {
         </div>
         <div class="menu-main">
           <div id="chapter-about"></div>
-          <p class="disclaimer">A fictional squad’s story inspired by the 1999 Kargil conflict.</p>
+          <p class="disclaimer">The squad is invented. The battles, the dates and the soldiers named in the history notes are from the Kargil War of 1999.</p>
         </div>
       </div>
 
@@ -232,6 +232,7 @@ export class HudSystem {
           <div id="loading-tag" class="kicker"></div>
           <h2 id="loading-title"></h2>
           <p id="loading-text"></p>
+          <p class="real-history" id="loading-history"></p>
         </div>
         <div class="loading-foot">
           <div id="loading-tip"></div>
@@ -367,6 +368,7 @@ export class HudSystem {
       <div class="kicker">${properLabel(ch.label)} · ${escapeHtml(ch.date)}</div>
       <h2>${escapeHtml(ch.title)}</h2>
       <p>${withKeys(ch.synopsis)}</p>
+      ${ch.history ? `<p class="real-history">${escapeHtml(ch.history)}</p>` : ''}
       ${ch.feature ? `<p class="about-feature">${escapeHtml(ch.feature)}</p>` : ''}
       ${open ? `<button class="primary-btn">${done ? 'Play again' : 'Start'}</button>` : `<p class="about-locked">Finish ${before ? properLabel(before.label) : 'the chapter before'} first.</p>`}`;
     const start = about.querySelector('button');
@@ -402,7 +404,7 @@ export class HudSystem {
 
   /* ---------------- loading. The bar moves by itself for seconds at a time, because the page is busy. */
 
-  showLoading({ label, title, date, synopsis }) {
+  showLoading({ label, title, date, synopsis, history = '' }) {
     const { dom, els } = this;
     clearTimeout(this._loadingOff);
     if (!this._linesDrawn) {
@@ -412,6 +414,7 @@ export class HudSystem {
     dom.text('loading-tag', `${properLabel(label)} · ${date}`);
     dom.text('loading-title', title);
     this._say('loading-text', synopsis);
+    this._say('loading-history', history);
     this._say('loading-tip', TIPS[Math.floor(Math.random() * TIPS.length)]);
     els['loading-screen'].classList.remove('hidden', 'is-leaving');
     els['loading-fill'].style.transition = 'none';

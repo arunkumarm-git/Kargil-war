@@ -1,11 +1,13 @@
-/* Extra 1: The Borrowed Uniform (late June 1999, fictional)
-   Major Kabir Sen sends Arjun into the depot that feeds the enemy guns:
-   - stalk a lone sentry, take his uniform (stealth.js) and bluff past the gate (disguise.js)
-   - at the door one guard sees through it; the other warns HQ, and a countdown starts
+/* Extra 1: The Borrowed Uniform (late June 1999, invented)
+   Since the air strike on Muntho Dhalo the enemy keeps his shells in old road tunnels, where no bomb reaches them.
+   Major Kabir Sen asks Arjun to go in:
+   - stalk a lone sentry, take his coat and pay book (stealth.js) and bluff past the gate (disguise.js)
+   - inside the door the sentry's brother knows the scarf; another man warns HQ, and a countdown starts
+   - from there on Arjun fights in his own uniform
    - three connected tunnels, one of them right: follow the red telephone wire (extra1-depot.js)
    - find the plan, set the charges, leave by the back tunnel
-   - walk away in slow motion while the hill goes up (big-blast.js)
-   The stolen plan is what starts Extra 2. */
+   - the hill goes up behind him in slow motion and throws him down (big-blast.js)
+   The plan he finds is what starts Extra 2. */
 import { THREE } from '../core/three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, createSoldier, disposeObject, placeOnTerrain } from '../core/model-loader.js';
@@ -21,6 +23,7 @@ import { EXIT_X, FLOOR, NORTH, buildDepot, colX, depotHeight, roomAt, rowZ } fro
 const ARJUN = 'Sepoy Arjun Singh';
 const THAPA = 'Havildar Thapa';
 const RAO = 'Lt. Sameer Rao';
+const IMRAN = 'Imran';
 const MAJOR = 'Major Kabir Sen';
 const SENTRY = 'Enemy Sentry';
 const GUARD = 'Enemy Guard';
@@ -43,26 +46,26 @@ const DEPOT_SVG = `${GRID}
     <path d="M 130 210 Q 340 40, 550 210"/><path d="M 170 205 Q 340 85, 510 205"/><path d="M 215 200 Q 340 125, 465 200"/>
   </g>
   <rect x="310" y="196" width="60" height="22" fill="#10151e" stroke="#ff7a52" stroke-width="1.8"/>
-  <text x="380" y="212" font-family="monospace" font-size="11" fill="#ffc4b0" font-weight="bold">DEPOT 9</text>
-  <text x="290" y="162" font-family="monospace" font-size="11" fill="#ffd9a0">TUNNELS: UNKNOWN</text>
+  <text x="380" y="212" font-family="monospace" font-size="11" fill="#ffc4b0" font-weight="bold">FRONT MOUTH</text>
+  <text x="290" y="162" font-family="monospace" font-size="11" fill="#ffd9a0">OLD ROAD TUNNELS</text>
   <path d="M 120 268 H 318 M 362 268 H 560" stroke="#c7ced8" stroke-width="2" stroke-dasharray="3 6"/>
   <text x="566" y="272" font-family="monospace" font-size="10" fill="#c7ced8">WIRE</text>
   <circle cx="262" cy="306" r="7" fill="#ff7a52"/><text x="150" y="311" font-family="monospace" font-size="10" fill="#ffc4b0">LONE SENTRY</text>
   <path d="M 345 364 Q 300 330, 270 312 M 275 298 Q 320 284, 340 270 L 340 224" fill="none" stroke="#8fd3a6" stroke-width="2.6" stroke-dasharray="7 5"/>
   <text x="358" y="368" font-family="monospace" font-size="10" fill="#bff0cf" font-weight="bold">YOU</text>
   <path d="M 380 100 L 430 52" fill="none" stroke="#8fd3a6" stroke-width="2" stroke-dasharray="4 4"/>
-  <text x="438" y="52" font-family="monospace" font-size="10" fill="#bff0cf">MEET HERE AFTER</text>`;
+  <text x="438" y="52" font-family="monospace" font-size="10" fill="#bff0cf">BACK MOUTH: THAPA AND NEGI</text>`;
 
 const PLAN_SVG = `
   <rect width="680" height="390" fill="#e2d3ae"/>
   <g fill="none" stroke="rgba(96,74,46,0.4)" stroke-width="1.2"><path d="M 20 90 Q 340 30, 660 90"/><path d="M 20 130 Q 340 80, 660 130"/><path d="M 20 340 Q 340 300, 660 340"/></g>
   <rect x="270" y="196" width="140" height="74" fill="none" stroke="#33402a" stroke-width="2.4"/>
-  <text x="283" y="238" font-family="monospace" font-size="12" fill="#33402a" font-weight="bold">INDIAN BASE</text>
+  <text x="283" y="238" font-family="monospace" font-size="12" fill="#33402a" font-weight="bold">FORWARD BASE</text>
   <circle cx="340" cy="233" r="66" fill="none" stroke="#a3261b" stroke-width="3"/>
   <g stroke="#a3261b" stroke-width="3" fill="none"><path d="M 190 90 L 292 184"/><path d="M 340 62 L 340 164"/><path d="M 490 90 L 388 184"/><path d="M 278 176 L 292 184 L 288 168 M 334 150 L 340 164 L 346 150 M 402 176 L 388 184 L 392 168"/></g>
   <text x="54" y="300" font-family="monospace" font-size="11" fill="#7c1f16">ROAD: MORTARS</text>
   <text x="470" y="300" font-family="monospace" font-size="11" fill="#7c1f16">HELIPAD: MORTARS</text>
-  <text x="196" y="366" font-family="monospace" font-size="15" fill="#7c1f16" font-weight="bold">FALCON · 1600 HRS · NO SURVIVORS</text>`;
+  <text x="196" y="366" font-family="monospace" font-size="15" fill="#7c1f16" font-weight="bold">0600 HRS: MORTARS. 0610 HRS: ASSAULT</text>`;
 
 export default {
   id: 'extra-borrowed-uniform',
@@ -74,9 +77,9 @@ export default {
   windLevel: 0.05,
   windFreq: 360,
   allowEnemyFire: false,
-  endingLine: 'Falcon is not a place. Falcon is a man, and he lands at our base tomorrow.',
+  endingLine: 'They walked the whole night. The papers reached the Major at half past five. General Khanna was already in the air.',
   historicalNote:
-    'This extra mission is fictional. Depot 9, Major Kabir Sen and General Khanna are invented and do not depict real people, places or events of the Kargil War.',
+    'What really happened: On 17 June 1999 Mirage 2000 aircraft of the Indian Air Force destroyed the enemy’s big supply camp at Muntho Dhalo, in the Batalik sector. Pakistan said that the men on the ridges were not its soldiers. They had been told to carry no papers, but many had kept their pay books, and these showed that they belonged to its Northern Light Infantry. On 13 June shells fell in Kargil while Prime Minister Vajpayee was visiting. The cricket final the guard speaks of was on 20 June: Australia beat Pakistan. Invented for the game: this whole mission. Depot 9, the two brothers, Major Kabir Sen and General Khanna are fictional and do not depict real people.',
 
   surfaceAt: (x, z) => (roomAt(x, z) ? 'road' : null),
 
@@ -124,13 +127,14 @@ export default {
     }
 
     // The major's post in the rocks above the depot
-    for (const [kind, x, z, ry] of [['tent', 8.6, 80, -0.6], ['radio', 5.7, 76.6, 0.5], ['crate', 6.4, 77.2, 0.2]]) world.add(placeOnTerrain(createAsset(kind), H, x, z, ry));
+    for (const [kind, x, z, ry] of [['tent', 8.6, 80, -0.6], ['radio', 5.7, 76.6, 0.5], ['crate', 6.4, 77.2, 0.2], ['crate', 4.45, 77.95, 0.8]]) world.add(placeOnTerrain(createAsset(kind), H, x, z, ry));
     this._team = {};
-    for (const [who, x, z, look] of [['major', 1.9, 76.4, [0, 74]], ['rao', 3.9, 77.6, [0, 74]], ['thapa', -2.2, 76.6, [0, 74]], ['imran', 5.0, 75.6, [0, 74]]]) {
-      const mesh = createSoldier(who, who === 'thapa' ? 'slr' : 'insas');
+    const look = [0, 74];
+    for (const [who, x, z] of [['major', 1.9, 76.4], ['rao', 3.95, 77.45], ['thapa', -2.2, 76.6], ['negi', -3.4, 77.2], ['imran', 5.0, 75.6]]) {
+      const mesh = createSoldier(who === 'negi' ? 'sepoy' : who, who === 'thapa' ? 'slr' : 'insas');
       world.add(mesh);
       this._team[who] = new Actor(mesh, H, audio);
-      this._team[who].pose = 'idle';
+      this._team[who].pose = who === 'rao' ? 'wounded' : 'idle'; // Sits: he was hit in the leg on Point 5140
       this._team[who].place(x, z, v(look[0], H(...look) + 1.3, look[1]));
     }
 
@@ -161,7 +165,7 @@ export default {
     this.timer = new MissionTimer(featureHud, audio);
     this.timer.onExpire = () => {
       if (this.phase === 'escape') this._blownUp(ctx);
-      else this._fail(ctx, 'The relief company reached the depot and sealed the tunnels.');
+      else this._fail(ctx, 'Their company reached the depot and closed the tunnels.');
     };
     this.blast = new BigBlast(world, combat, audio, H);
     this.briefingMap = new BriefingMap(featureHud, input, audio);
@@ -169,9 +173,9 @@ export default {
     /* Things to search and places for charges */
     const spot = (id, c, r, label, extra) => ({ id, label, x: colX(c), z: rowZ(r), hold: 0, ...extra });
     this._papers = [
-      spot('log', 21.2, 13.4, 'Read the radio log', { line: 'The radio log. “Falcon lands at sixteen hundred.” So Falcon is a person.' }),
-      spot('photos', 25.6, 8.9, 'Force the filing cabinet', { line: 'Photographs of our own base. The helipad, the road, the bunker. Someone has been watching us for weeks.' }),
-      spot('map', 22.4, 10.7, 'Study the map table', { line: 'Every gun they have, pointed at one small base.' }),
+      spot('log', 21.2, 13.4, 'Read the papers by the radio', { line: 'A sketch of Tiger Hill. Guns on three sides, and very little above the cliff.' }),
+      spot('photos', 25.6, 8.9, 'Force the filing cabinet', { line: 'A roll of names, with numbers and villages. Northern Light Infantry. These are soldiers, all of them.' }),
+      spot('map', 22.4, 10.7, 'Study the map table', { line: 'A fire plan. Every mortar they have, and all of them are laid on our base.' }),
     ];
     this._mounts = [
       spot('fuel', 24.4, 13.2, 'Set a charge on the fuel drums'),
@@ -191,7 +195,7 @@ export default {
 
     checkpoints.add({ id: 'cp-x1-start', label: 'Above the depot', x: 0, z: 74, heightAt: H, isStart: true });
     hud.setChapterMeta('EXTRA 1 · THE BORROWED UNIFORM', 'Depot 9, late June 1999', '');
-    compass.setObjective({ label: 'LONE SENTRY', x: -12, z: 47 });
+    compass.setObjective({ label: 'SENTRY', x: -12, z: 47 });
     this._playBriefing(ctx);
   },
 
@@ -258,67 +262,78 @@ export default {
     const y = this._H(0, 75);
     const map = this.briefingMap;
     player.mesh.rotation.y = Math.atan2(1.9, 2.4); // Facing the major
-    const shot = (o) => ({ fov: 44, ...o, toPos: o.toPos || o.fromPos, toLook: o.toLook || o.fromLook });
+    const shot = (o) => ({ fov: 38, ...o, toPos: o.toPos || o.fromPos, toLook: o.toLook || o.fromLook });
+    const { major } = this._team;
+    const onMajor = { fromPos: v(1.2, y + 1.8, 73.0), toPos: v(1.3, y + 1.8, 73.5), fromLook: v(1.9, y + 1.95, 76.4) };
+    const onArjun = { fromPos: v(-0.2, y + 1.75, 77.0), toPos: v(-0.1, y + 1.7, 76.6), fromLook: v(0, y + 1.3, 74) };
+    const toArjun = v(0, y + 1.3, 74);
     cutscene.play(
       [
         shot({
-          duration: 6.5, fov: 48,
+          duration: 7.4, fov: 48,
           fromPos: v(-7, y + 5.5, 86), toPos: v(-4, y + 4.2, 81),
           fromLook: v(0, FLOOR + 5, 5), toLook: v(0, FLOOR + 3, 5),
           speaker: MAJOR,
-          text: 'That is Depot Nine. Every shell that lands on our highway comes out of that hill.',
+          text: 'On the seventeenth our aircraft burned their great store at Muntho Dhalo. Since then they keep their shells in there, where no bomb can reach them.',
         }),
         shot({
-          duration: 6,
-          fromPos: v(3.4, y + 1.9, 72.6), toPos: v(3.0, y + 1.8, 73.2),
-          fromLook: v(2.0, y + 1.45, 76.4),
+          duration: 7, fov: 44,
+          fromPos: v(3.4, y + 1.9, 72.6), toPos: v(3.0, y + 1.8, 73.2), fromLook: v(2.0, y + 1.9, 76.4),
           speaker: MAJOR,
-          text: 'Now their radio repeats one word, day and night. Falcon. Something big is planned, and I need a man inside to find out what.',
-          onStart: () => { this._team.major.pose = 'point'; },
+          text: 'Those are our own tunnels. We cut them years ago, for a road that was never finished. One mouth in front, and one at the back.',
+          onStart: () => { major.pose = 'point'; major.look = v(0, FLOOR + 1, 5); },
         }),
         shot({
-          duration: 3.4, fov: 40,
-          fromPos: v(1.4, y + 1.8, 74.4), toPos: v(1.7, y + 1.75, 74.8), fromLook: v(3.9, y + 1.5, 77.6),
-          speaker: RAO, text: 'They check every man at the gate, sir.',
-          onStart: () => { this._team.major.pose = 'idle'; },
+          duration: 4.8, fov: 40,
+          fromPos: v(1.6, y + 1.3, 74.6), toPos: v(1.9, y + 1.25, 74.9), fromLook: v(3.95, y + 1.2, 77.45),
+          speaker: RAO, text: 'They stop every man at the gate, sir. And on this leg I cannot go with him.',
+          onStart: () => { major.pose = 'idle'; major.look = toArjun; },
         }),
         shot({
-          duration: 4.4, fov: 40,
-          fromPos: v(-0.9, y + 1.75, 73.2), toPos: v(-1.1, y + 1.7, 73.7), fromLook: v(-2.2, y + 1.5, 76.6),
-          speaker: THAPA, text: 'At midnight a tired guard checks the uniform, sahib. Never the face.',
-        }),
-        shot({
-          duration: 7.5,
-          fromPos: v(-1.4, y + 2.0, 78.6), toPos: v(-0.9, y + 1.9, 78), fromLook: v(0, y + 1.45, 74),
+          duration: 7.6, ...onMajor,
           speaker: MAJOR,
-          text: 'Sepoy Arjun Singh. You keep your head when others lose theirs. Take a sentry’s uniform, find that plan, and leave nothing of the hill behind you.',
+          text: 'They look at a coat, and they ask for a word. The men in there are gunners from the Punjab. Their Punjab. I need somebody who talks the way they do.',
+        }),
+        shot({
+          duration: 4.4, ...onArjun,
+          speaker: ARJUN, text: 'My grandfather came from Lahore, sir. At home we still talk like him.',
+        }),
+        shot({
+          duration: 9, fov: 40,
+          fromPos: v(0.6, y + 1.75, 73.4), fromLook: v(1.3, y + 1.95, 76.3),
+          speaker: MAJOR,
+          text: 'If they take you in that coat, the Geneva Convention will not protect you. So this is not an order. I am asking.',
           onStart: () => map.showCutsceneOverlay({
             kicker: 'DEPOT 9 · LATE JUNE 1999 · MIDNIGHT',
             title: 'THE BORROWED UNIFORM',
             svgInner: DEPOT_SVG,
             steps: [
-              'Creep up on the lone sentry <strong>[C]</strong> and take his uniform <strong>[E]</strong>.',
-              'Walk in like you belong there. <strong>Do not run, crouch or aim.</strong>',
-              'Find the plan, set the charges, leave by another way.',
+              'Creep up on the lone sentry <strong>[C]</strong> and take his coat <strong>[E]</strong>.',
+              'Walk in as if you belonged there. <strong>Do not run, crouch or aim.</strong>',
+              'Find their papers, set the charges, and leave at the back.',
             ],
           }),
         }),
         shot({
-          duration: 3, fov: 38,
-          fromPos: v(-0.2, y + 1.75, 77.0), toPos: v(-0.1, y + 1.7, 76.6), fromLook: v(0, y + 1.5, 74),
-          speaker: ARJUN, text: 'Yes, sir. And if they catch me?',
+          duration: 3, ...onArjun,
+          speaker: ARJUN, text: 'Yes, sir. What do I look for?',
           onStart: () => map.hideCutsceneOverlay(),
         }),
         shot({
-          duration: 3.6, fov: 38,
-          fromPos: v(1.2, y + 1.8, 73.0), toPos: v(1.3, y + 1.75, 73.5), fromLook: v(1.9, y + 1.5, 76.4),
-          speaker: MAJOR, text: 'Then tonight we never met. So do not get caught.',
+          duration: 7.4, ...onMajor,
+          speaker: MAJOR,
+          text: 'Names, numbers, plans. They tell the world that none of their soldiers are here. Then see to it that those shells never leave the hill.',
         }),
         shot({
-          duration: 5,
-          fromPos: v(1.9, y + 1.8, 73.4), toPos: v(2.4, y + 1.7, 73.8), fromLook: v(5.0, y + 1.45, 75.6),
-          speaker: 'Imran', text: 'Arjun, one thing from a radio man. Every command room has a telephone. Find the wire, follow the wire.',
+          duration: 5.4, fov: 44,
+          fromPos: v(1.9, y + 1.8, 73.4), toPos: v(2.4, y + 1.7, 73.8), fromLook: v(5.0, y + 1.8, 75.6),
+          speaker: IMRAN, text: 'Arjun, one thing from a radio man. Every command room has a telephone. Find the wire, follow the wire.',
           onStart: () => audio.play('radio'),
+        }),
+        shot({
+          duration: 4.8, fov: 40,
+          fromPos: v(-0.9, y + 1.75, 73.2), toPos: v(-1.1, y + 1.7, 73.7), fromLook: v(-2.5, y + 1.8, 76.6),
+          speaker: THAPA, text: 'Negi and I go round to the back. Come out on that side, and come out quickly.',
         }),
       ],
       {
@@ -326,7 +341,7 @@ export default {
           map.hideCutsceneOverlay();
           this._setPhase('stalk');
           checkpoints.captureSnapshot('cp-x1-start', player, combat, this.getCheckpointData());
-          hud.queueSubtitle(THAPA, 'He walks alone, down by the rocks. Stay low and come from behind.', 3.8);
+          hud.queueSubtitle(RAO, 'He walks alone, down by the rocks. Stay low and come from behind.', 3.8);
           ctx.input.requestPointerLock();
         },
       }
@@ -373,10 +388,6 @@ export default {
   _takeUniform(ctx) {
     const { player, checkpoints, combat, hud } = ctx;
     const { x, z } = this._sentry.mesh.position;
-    if (!this.heardPassword) {
-      this.heardPassword = true;
-      hud.showToast('A note in his pocket: “Password: CHINAR”', 4);
-    }
     this._play(ctx, async (s) => {
       await s.fade(1, 0.6);
       this._sentry.mesh.visible = false;
@@ -386,15 +397,16 @@ export default {
       s.view({ from: v(x + 1.6, me.y + 1.1, z - 3.4), to: v(x + 1.1, me.y + 1.6, z - 2.7), look: v(x, me.y + 1.4, z), time: 6, fov: 40 });
       await s.wait(0.5);
       await s.fade(0, 0.7);
-      await s.say(ARJUN, 'His paybook says Rashid. Tonight, so do I.');
+      await s.say(ARJUN, 'A pay book, sewn into the lining. Rashid.');
+      await s.say(ARJUN, 'They are told to carry no papers. He kept his name all the same.');
       s.view({ from: v(x + 1.4, me.y + 2.1, z + 3.2), look: v(0, FLOOR + 2, 26), fov: 46 });
-      await s.say(ARJUN, 'Walk slowly. Stand straight. I live here.');
+      await s.say(ARJUN, 'Walk slowly. Stand straight. Do not think about him now.');
     }, () => {
       this._sentry.mesh.visible = false;
       this._setPhase('gate');
       this._placePlayer(ctx, x, z, Math.atan2(x, z - 30));
       checkpoints.captureSnapshot('cp-x1-uniform', player, combat, this.getCheckpointData());
-      hud.showToast('Weapons slung. Walk to the gate and act normal', 3.4);
+      hud.showToast('Your rifle is slung. Walk to the gate as if you lived there', 3.4);
     }, (dt) => player.mesh.userData.setPose('idle', this.time, dt));
   },
 
@@ -408,27 +420,23 @@ export default {
     this._play(ctx, async (s) => {
       me.place(-0.4, 31.4, v(-1.4, FLOOR + 1.4, 27)).run([[-0.6, 29.3]], 1.5);
       s.view({ from: v(3.4, FLOOR + 1.9, 31.6), to: v(2.7, FLOOR + 1.8, 31), look: v(-1.2, FLOOR + 1.4, 27.8), time: 5, fov: 44 });
-      await s.say(GUARD, 'Halt! You are early, Rashid. Password.');
+      await s.say(GUARD, 'Halt. You are early, Rashid. What is the word?');
       s.view({ from: v(-2.7, FLOOR + 1.8, 26), to: v(-2.4, FLOOR + 1.75, 26.3), look: () => me.point(1.45), time: 6, fov: 38 });
       answer = await s.choice({
-        prompt: 'He is looking at your uniform, not at your face.',
+        prompt: 'He looks at your coat, not at your face. What was the word?',
         time: 9,
         silent: 'none',
         options: [
-          { id: 'falcon', label: '“Falcon.”' },
+          { id: 'shalimar', label: '“Shalimar.”' },
           { id: 'chinar', label: '“Chinar.”' },
           { id: 'deodar', label: '“Deodar.”' },
         ],
       });
       s.view({ from: v(1.5, FLOOR + 1.8, 29.9), look: v(-1.9, FLOOR + 1.5, 26.9), fov: 38 });
       if (answer === 'chinar') {
-        await s.say(GUARD, 'Chinar. Go on, the tea is still hot. Watch out for the captain, he is in a mood.');
-      } else if (answer === 'falcon') {
-        await s.say(GUARD, 'Falcon? That word is for officers. Who told you about Falcon?');
-        await s.say(ARJUN, 'Everyone is talking about it, brother. I am too cold to think.');
-        await s.say(GUARD, 'Get inside. But I am telling the captain about this.');
+        await s.say(GUARD, 'Go in, the tea is hot. Keep away from the captain. He has not smiled since the final.');
       } else {
-        await s.say(GUARD, 'That was yesterday’s word. What is wrong with you tonight?');
+        await s.say(GUARD, answer === 'none' ? 'Have you lost your tongue? What is wrong with you tonight?' : 'That was yesterday’s word. What is wrong with you tonight?');
         await s.say(ARJUN, 'Three hours in that wind, brother. I have forgotten my own name.');
         await s.say(GUARD, 'Get inside, then. But I am writing this down.');
       }
@@ -443,7 +451,7 @@ export default {
       this._setPhase('yard');
       this._placePlayer(ctx, 0, 25.4, 0);
       checkpoints.captureSnapshot('cp-x1-yard', player, combat, this.getCheckpointData());
-      hud.queueSubtitle(ARJUN, 'That is the captain, walking his rounds. He would know I am not one of his. Keep behind him.', 4.6);
+      hud.queueSubtitle(ARJUN, 'That is the captain, on his round. He knows his men, and I am not one of them. Keep behind him.', 4.6);
     }, (dt) => {
       me.tick(dt);
       a.mesh.userData.setPose('idle', this.time, dt);
@@ -491,33 +499,32 @@ export default {
       s.view({ from: v(colX(23), F + 1.8, rowZ(32.6)), to: v(colX(22.7), F + 1.75, rowZ(32.2)), look: () => guard.point(1.45), time: 5, fov: 40 });
       await s.say(GUARD, 'Wait. That is my brother’s scarf. Where is my brother?');
       const lie = await s.choice({
-        prompt: 'His hand moves to his rifle. Behind him, the operator looks up.',
+        prompt: 'He is not angry yet. He is worried. Behind him the operator looks up.',
         time: 5,
         silent: 'none',
         options: [
-          { id: 'behind', label: '“Right behind you.”' },
-          { id: 'asleep', label: '“Asleep at his post, as usual.”' },
-          { id: 'cards', label: '“I won it from him at cards.”' },
+          { id: 'lent', label: '“He lent it to me.”' },
+          { id: 'ill', label: '“Down by the rocks. He is not well.”' },
+          { id: 'asleep', label: '“Asleep at his post.”' },
         ],
       });
-      if (lie === 'behind') {
-        s.line(ARJUN, 'Right behind you.');
-        guard.look = v(gx, F + 1.3, gz - 5);
-        await s.wait(1.1);
+      if (lie === 'ill') { // He looks past Arjun, at the door
+        s.line(ARJUN, 'Down by the rocks. He is not well.');
+        guard.look = v(2.4, F + 1.3, rowZ(37));
+        await s.wait(1.6);
       } else {
-        s.line(GUARD, 'You are not one of us!');
-        guard.pose = 'aim';
+        s.line(GUARD, 'Our mother made that scarf. He does not give it to anybody.');
         guard.look = me.point();
-        await s.wait(0.5);
+        await s.wait(1.6);
       }
       guard.pose = 'aim';
 
-      s.playAs('ARJUN', 'Strike before he shouts');
+      s.playAs('ARJUN', 'Reach him before he shouts');
       me.gait = 'sprint';
       me.run([[gx + 0.6, gz + 0.9]], 6);
       s.timeScale = 0.3;
       s.view({ from: v(gx + 2.7, F + 1.5, gz + 1.6), to: v(gx + 2.4, F + 1.45, gz + 1.2), look: v(gx, F + 1.25, gz + 0.3), time: 2, fov: 44 });
-      const quick = await s.qte({ key: 'KeyE', label: 'STRIKE', time: lie === 'behind' ? 1.9 : 1.15 });
+      const quick = await s.qte({ key: 'KeyE', label: 'STRIKE', time: lie === 'ill' ? 1.9 : 1.15 });
       s.timeScale = 1;
       me.look = guard.point(1);
       if (!quick) {
@@ -539,7 +546,7 @@ export default {
       operator.pose = 'radio';
       me.look = operator.point(1.2);
       s.view({ from: v(gx - 1.5, F + 1.75, gz + 2.2), look: () => operator.point(1.2), fov: 36 });
-      s.line('Enemy Operator', 'Headquarters! There is a man in our uniform! He is inside the depot!');
+      s.line('Enemy Operator', 'Headquarters! One of theirs is in here! He is wearing our uniform!');
       await s.wait(0.9);
       late = (await s.target({ pos: () => operator.point(1.35), label: 'Operator', time: 2.4 })) !== 'hit';
       if (late) await s.wait(0.9);
@@ -549,23 +556,28 @@ export default {
       await s.wait(0.9);
       s.view({ from: v(ox - 1.3, F + 1.5, oz + 1.9), to: v(ox - 1.1, F + 1.35, oz + 1.3), look: v(ox, F + 0.9, rowZ(28.6)), time: 5, fov: 38 });
       audio.play('radioCall');
-      await s.say(HQ, '[STATIC] Depot Nine, message received. Seal the doors. The relief company will be there in minutes.');
+      await s.say(HQ, '[STATIC] Understood, Depot Nine. Shut the doors. A company is on its way to you.');
       this.depot.frontDoor.visible = true;
       audio.play('crateBreak');
       player.screenShake = 0.35;
+      // He goes back to the man he has killed
+      me.pose = 'crouch';
+      me.place(gx + 0.35, gz - 0.3, v(gx - 0.8, F + 0.2, gz - 1.3));
+      s.view({ from: v(gx - 2.4, F + 1.1, gz - 2.5), to: v(gx - 2.1, F + 1.0, gz - 2.2), look: () => me.point(0.95), time: 6, fov: 40 });
+      await s.say(ARJUN, 'Your brother is down by the rocks. … I am sorry.');
       me.pose = 'idle';
-      me.look = v(colX(21.5), F + 1.4, rowZ(24));
-      s.view({ from: v(colX(21.8), F + 1.9, rowZ(33.5)), to: v(colX(21.6), F + 2.0, rowZ(32.6)), look: v(colX(21.5), F + 1.5, rowZ(26)), time: 6, fov: 62 });
-      await s.say(ARJUN, 'Locked in. Three tunnels, and only one of them is quick. Think, Arjun. What did Imran say?');
+      s.view({ from: v(gx - 2.1, F + 1.5, gz - 2.2), look: () => me.point(1.5), fov: 38 });
+      await s.say(ARJUN, 'That is enough of this coat. From here on I am myself.');
+      await s.fade(1, 0.6);
     }, () => {
       if (late) this.lostTime += 20;
       if (hurt) player.health = Math.max(player.health, 60);
       this._setPhase('inside');
       this._placePlayer(ctx, 0, rowZ(31.6), 0);
       const seconds = Math.max(120, TIME[this._easy ? 'standard' : 'kargil'] - this.lostTime);
-      this.timer.start(seconds, 'RELIEF COMPANY ARRIVES IN');
+      this.timer.start(seconds, 'ENEMY COMPANY ARRIVES IN');
       checkpoints.captureSnapshot('cp-x1-inside', player, combat, this.getCheckpointData());
-      hud.showToast('Find the command room', 3);
+      hud.queueSubtitle(ARJUN, 'They have shut the door behind me. Three tunnels. Follow the wire, Imran said.', 4.2);
     }, (dt) => {
       me.tick(dt);
       guard.tick(dt);
@@ -589,18 +601,18 @@ export default {
     cutscene.play(
       [
         {
-          duration: 7, fov: 42,
+          duration: 9.4, fov: 42,
           fromPos: v(x + 2, F + 2.2, z - 1.3), toPos: v(x + 1.5, F + 2.0, z - 1.1),
-          fromLook: v(x, F + 1.1, z + 0.8),
+          fromLook: v(x - 0.17, F + 1.2, z + 0.63), toLook: v(x - 0.47, F + 1.2, z + 1.03),
           speaker: ARJUN,
-          text: 'Falcon is Major General Khanna. He visits our base tomorrow, and they are going to wipe it off the map to kill him.',
+          text: 'On the thirteenth shells fell in Kargil while the Prime Minister was there. This time it is General Khanna. Our base, six in the morning.',
           onStart: () => {
             audio.play('shutter');
             this.briefingMap.showCutsceneOverlay({
-              kicker: 'CAPTURED DOCUMENT · DEPOT 9',
-              title: 'OPERATION FALCON',
+              kicker: 'FOUND IN THE COMMAND ROOM',
+              title: 'FIRE PLAN FOR 0600',
               svgInner: PLAN_SVG,
-              steps: ['Target: <strong>Major General D. Khanna</strong>.', 'He lands tomorrow at <strong>1600 hours</strong>.', 'Mortars are aimed at <strong>both ways out</strong>: road and helipad.'],
+              steps: ['A general lands at the forward base at <strong>0600</strong>.', 'Mortars are laid on <strong>both ways out</strong>: road and helipad.', 'Behind the bombs, a <strong>company</strong> comes over the ridge.'],
             });
           },
         },
@@ -609,7 +621,7 @@ export default {
           fromPos: v(colX(19.4), F + 1.9, rowZ(12.6)), toPos: v(colX(19.8), F + 1.8, rowZ(12.2)),
           fromLook: v(colX(24.5), F + 0.9, rowZ(13.2)),
           speaker: ARJUN,
-          text: 'Not with these shells. Time to burn the shop down.',
+          text: 'Without shells it is only paper.',
           onStart: () => this.briefingMap.hideCutsceneOverlay(),
         },
       ],
@@ -630,8 +642,8 @@ export default {
   _startEscape(ctx) {
     const { combat, player, checkpoints, hud, audio } = ctx;
     this._setPhase('escape');
-    this.timer.start(FUSE, 'CHARGES BLOW IN');
-    audio.play('waveHorn');
+    this.timer.start(FUSE, 'CHARGES GO OFF IN');
+    audio.play('officerWhistle');
     audio.play('crateBreak', { pos: v(colX(20.5), FLOOR + 1, rowZ(7.3)) });
     // Men from the other tunnels run to the command room
     for (const [i, c, r] of [[1, 9.5, 11.5], [2, 32.5, 15]]) {
@@ -640,7 +652,7 @@ export default {
       combat.sendInterceptOrder(e, colX(21), rowZ(10));
     }
     checkpoints.captureSnapshot('cp-x1-escape', player, combat, this.getCheckpointData());
-    hud.queueSubtitle(ARJUN, 'The hatch behind the command room! That is my way out!', 3.2);
+    hud.queueSubtitle(ARJUN, 'The hatch at the back. Thapa is on the other side of it.', 3.2);
   },
 
   _playEnding(ctx) {
@@ -655,8 +667,8 @@ export default {
     const me = new Actor(player.mesh, this._H, audio);
     this._walker = me;
     me.pose = 'idle';
-    me.gait = 'walk';
-    me.place(EXIT_X, NORTH - 5, v(EXIT_X, F, -100)).run([[EXIT_X, -104]], 1.5);
+    me.gait = 'sprint';
+    me.place(EXIT_X, NORTH - 4, v(EXIT_X, F, -100)).run([[EXIT_X, -104]], 5.4);
     const at = (dx, dy, dz) => me.pos.clone().add(v(dx, dy, dz));
     const film = (from, look, shake = 0) => {
       camera.position.copy(from);
@@ -682,18 +694,22 @@ export default {
     ];
     const cues = [[0.02, 0.5, 1], [1.0, 0.62, 0.9], [2.6, 0.45, 1], [4.4, 0.55, 0.9], [6.2, 0.42, 1]]; // Real seconds, pitch, volume
     let cue = 0;
-    const meet = -97;
+    let thrown = null; // Where he was when the blast reached him
+    const fall = 0.55; // Seconds in the air
+    const spot = v(0, 0, 0); // Where he lies
+    const from = (dx, dy, dz) => spot.clone().add(v(dx, dy, dz));
+    const { thapa } = this._team;
 
     cutscene.play(
       [
         {
-          duration: 3.6, fov: 40,
+          duration: 2.6, fov: 42,
           fromPos: at(1.8, 1.3, -6), fromLook: at(0, 1.4, 0),
-          speaker: ARJUN, text: 'Three. Two. One.',
+          speaker: THAPA, text: 'Arjun! Get down!',
           onUpdate: (_t, lt) => film(at(1.7 - lt * 0.12, 1.25, -5.2), at(0, 1.35, 1)),
         },
-        { // The shot: he walks towards us and never looks back
-          duration: 8.6, fov: 34, slow: 0.2,
+        { // He runs towards us in slow motion with the hill going up behind him, until the blast reaches him
+          duration: 9, fov: 36, slow: 0.2,
           fromPos: at(0, 1, -6), fromLook: at(0, 1.4, 0),
           onStart: () => {
             this.blast.start(bursts);
@@ -704,41 +720,71 @@ export default {
               boom(cues[cue][1], cues[cue][2]);
               cue++;
             }
-            film(at(0.95 - lt * 0.09, 0.82, -5.6 + lt * 0.16), at(-0.35, 1.75, 2.5), 0.05 * Math.exp(-lt * 0.45) + 0.008);
+            if (lt > 4 && !thrown) {
+              thrown = { p: me.pos.clone(), cam: at(0.6, 0.8, -7.4) };
+              me.path = [];
+              me.pose = 'prone';
+            }
+            if (!thrown) {
+              film(at(0.95 - lt * 0.09, 0.82, -5.6 - lt * 0.2), at(-0.35, 1.75, 2.5), 0.05 * Math.exp(-lt * 0.45) + 0.008);
+              return;
+            }
+            const u = Math.min(1, ((lt - 4) * 0.2) / fall);
+            me.pos.z = thrown.p.z - 2.6 * u;
+            me.pos.y = this._H(me.pos.x, me.pos.z) + Math.sin(u * Math.PI) * 0.55;
+            film(thrown.cam, v(thrown.p.x - 0.3, thrown.p.y + 1.7 - u * 0.5, thrown.p.z + 2.5), 0.04 * Math.exp(-(lt - 4) * 0.6) + 0.008);
           },
         },
-        { // From the side, fire filling the frame behind him
-          duration: 4.6, fov: 30, slow: 0.3,
-          fromPos: at(4, 1, -2), fromLook: at(0, 1.4, 0),
-          onStart: () => boom(0.5, 0.9),
-          onUpdate: (_t, lt) => film(at(4.4, 1.15, -4.4 + lt * 0.25), at(0, 1.4, 0.7), 0.012),
-        },
-        {
-          duration: 4.6, fov: 42,
-          fromPos: v(EXIT_X + 3.4, this._H(EXIT_X + 3.4, meet - 2.4) + 1.9, meet - 2.4),
-          toPos: v(EXIT_X + 2.9, this._H(EXIT_X + 2.9, meet - 2) + 1.8, meet - 2),
-          fromLook: v(EXIT_X - 0.6, this._H(EXIT_X, meet) + 1.35, meet + 0.8),
-          speaker: THAPA,
-          text: 'The Major asked for a plan, Arjun. He did not ask you to move the mountain.',
+        { // Flat on his face, with the hill burning behind him
+          duration: 6, fov: 40,
+          fromPos: at(-2.4, 0.8, -3.4), fromLook: at(0, 0.7, 0.4),
           onStart: () => {
-            this._regroup(meet);
-            boom(0.8, 0.5);
+            this._regroup();
+            spot.copy(me.pos);
+            for (const [x, z] of [[2, -34], [EXIT_X, NORTH + 2], [-12, -44]]) combat.addSmokeWisp(v(x, F + 2, z), { burning: true });
+          },
+          onUpdate: (_t, lt) => {
+            if (lt > 3) {
+              me.pose = 'crouch';
+              me.look = v(EXIT_X, F + 2, NORTH);
+            }
+            film(from(-2.4 + lt * 0.05, 0.85, -3.4), from(0, 0.75, 0.4));
           },
         },
         {
-          duration: 5, fov: 38,
-          fromPos: v(EXIT_X + 0.1, this._H(EXIT_X, meet) + 1.75, meet - 2.1),
-          toPos: v(EXIT_X + 0.15, this._H(EXIT_X, meet) + 1.7, meet - 1.7),
-          fromLook: v(EXIT_X, this._H(EXIT_X, meet) + 1.5, meet + 1.2),
-          speaker: ARJUN,
-          text: 'The plan is in my pocket, Havildar sahib. Falcon is a man. It is our own general, and they know the hour he lands.',
+          duration: 3.2, fov: 38,
+          fromPos: at(0, 1, 0), fromLook: at(0, 1, 0),
+          speaker: THAPA, text: 'Look at me. Are you hurt?',
+          onUpdate: () => {
+            me.pose = 'crouch';
+            me.look = thapa.point(1);
+            film(from(1.1, 1.25, 1.7), thapa.point(0.95));
+          },
         },
         {
-          duration: 4, fov: 40,
-          fromPos: v(EXIT_X - 1.6, this._H(EXIT_X, meet) + 1.8, meet + 1.6),
-          fromLook: v(EXIT_X + 1.7, this._H(EXIT_X, meet) + 1.5, meet - 1),
-          speaker: RAO,
-          text: 'Then we have until four o’clock tomorrow. Move!',
+          duration: 5.4, fov: 36,
+          fromPos: at(0, 1, 0), fromLook: at(0, 1, 0),
+          speaker: ARJUN, text: 'No, ustad. … There were men asleep in there.',
+          onUpdate: (_t, lt) => film(from(-1.85 + lt * 0.03, 1.2, -2.0), from(0, 0.95, 0)),
+        },
+        {
+          duration: 6, fov: 34,
+          fromPos: at(0, 1, 0), fromLook: at(0, 1, 0),
+          speaker: THAPA, text: 'I know. Do not count theirs tonight. You will do it later, by yourself.',
+          onUpdate: (_t, lt) => film(from(1.1 - lt * 0.03, 1.2, 1.6), thapa.point(0.95)),
+        },
+        {
+          duration: 6, fov: 34,
+          fromPos: at(0, 1, 0), fromLook: at(0, 1, 0),
+          speaker: ARJUN, text: 'They know about General Khanna. He lands at six, and everything they have is laid on our base.',
+          onUpdate: (_t, lt) => film(from(-1.8 + lt * 0.03, 1.2, -1.9), from(0, 0.95, 0)),
+        },
+        {
+          duration: 4.6, fov: 46,
+          fromPos: at(0, 1, 0), fromLook: at(0, 1, 0),
+          speaker: THAPA, text: 'Then be tired while you walk. Up.',
+          onStart: () => { thapa.pose = me.pose = 'idle'; },
+          onUpdate: (_t, lt) => film(from(1.0, 1.5 + lt * 0.12, -5.8), from(0.3, 1.2, 0)),
         },
       ],
       {
@@ -751,14 +797,19 @@ export default {
     );
   },
 
-  _regroup(z) {
-    const { major, imran, thapa, rao } = this._team;
-    major.mesh.visible = imran.mesh.visible = false;
-    const face = v(EXIT_X, this._H(EXIT_X, z) + 1.4, z + 1.2);
-    thapa.place(EXIT_X - 1.5, z - 0.6, face);
-    rao.place(EXIT_X + 1.7, z - 1, face);
-    this._walker.path = [];
-    this._walker.place(EXIT_X, z + 1.2, v(EXIT_X, this._H(EXIT_X, z) + 1.4, z - 1));
+  /* Thapa and Negi have come down from the rocks to where he lies. */
+  _regroup() {
+    const { major, imran, rao, thapa, negi } = this._team;
+    major.mesh.visible = imran.mesh.visible = rao.mesh.visible = false;
+    const me = this._walker;
+    const { x, z } = me.pos;
+    me.path = [];
+    me.pose = 'prone';
+    me.place(x, z, v(x, me.pos.y, z - 5));
+    thapa.pose = 'crouch';
+    thapa.place(x - 0.6, z - 1.6, v(x, me.pos.y + 0.8, z));
+    negi.pose = 'idle';
+    negi.place(x + 2.2, z - 1.8, v(x, me.pos.y + 0.8, z));
   },
 
   /* ================================================================== rules */
@@ -767,7 +818,8 @@ export default {
     this.phase = phase;
     const { player, combat } = this._ctx;
     const inside = INSIDE.includes(phase) || phase === 'ending';
-    this._wear(player, phase === 'stalk' ? 'arjun' : 'disguise');
+    this._wear(player, phase === 'gate' || phase === 'yard' ? 'disguise' : 'arjun');
+    this._team.thapa.mesh.visible = this._team.negi.mesh.visible = false; // On their way round the hill
     this.allowEnemyFire = INSIDE.includes(phase);
     player.canShoot = this.allowEnemyFire;
     this.stealth.setEnabled(phase === 'stalk');
@@ -836,7 +888,7 @@ export default {
         const d = Math.hypot(e.mesh.position.x - him.x, e.mesh.position.z - him.z);
         if (player.muzzleTimer > 0 && d < 12) wake = true;
         if (d < 17 && combat.hasLineOfSight(eye.copy(e.mesh.position).setY(e.mesh.position.y + 1.5), him)) {
-          this._notice[name] = (this._notice[name] || 0) + dt; // The uniform buys half a second
+          this._notice[name] = (this._notice[name] || 0) + dt; // In this light he takes half a second to be sure
           if (this._notice[name] > 0.55) wake = true;
         }
       }
@@ -851,7 +903,7 @@ export default {
         if (e.state === 'guard' || e.state === 'patrol') e.state = 'seekCover';
       }
       const first = men.find((e) => e.alive);
-      if (first) combat._say(first, 'IMPOSTOR!', 1.8);
+      if (first) combat._say(first, 'Who is that?!', 1.8);
     }
   },
 
@@ -884,7 +936,7 @@ export default {
     const goal = roomAt(eye.x, eye.z) && eye.y < FLOOR + 4 ? 1 : 0;
     this._gloom += (goal - this._gloom) * Math.min(1, dt * 5);
     atmosphere.setGloom(this._gloom);
-    this.depot.updateLights(dt, eye);
+    this.depot.updateLights(dt, eye, goal ? 1 : 0.4);
   },
 
   update(dt, ctx) {
@@ -917,10 +969,11 @@ export default {
       const s = this._sentry.mesh.position;
       if (!this.heardPassword && Math.hypot(p.x - s.x, p.z - s.z) < 20) {
         this.heardPassword = true;
-        hud.queueSubtitle(SENTRY, 'Chinar. Tonight’s password is Chinar. Three hours in the cold, guarding rocks.', 4.4);
+        hud.queueSubtitle(GUARD, 'Who is that, down by the rocks?', 2.2);
+        hud.queueSubtitle(SENTRY, 'Chinar. It is only me. Three hours now.', 3);
       }
-      compass.setObjective({ label: 'LONE SENTRY', x: s.x, z: s.z });
-      hud.setObjective('Creep up behind the lone sentry and take his uniform. No shooting.', 'STAY LOW [C]');
+      compass.setObjective({ label: 'SENTRY', x: s.x, z: s.z });
+      hud.setObjective('Creep up behind the lone sentry and take his coat. No shooting.', 'STAY LOW [C]');
       prompt = this.stealth.update(dt, [this._sentry]);
     } else if (this.phase === 'gate') {
       compass.setObjective({ label: 'GATE', x: 0, z: 28 });
@@ -944,7 +997,7 @@ export default {
         hud.queueSubtitle(ARJUN, 'Red telephone wire. Good man, Imran.', 2.8);
       }
       const n = this.found.length;
-      hud.setObjective(room === 'command' ? 'Search the command room for the plan.' : 'Find the command room. A command room needs a telephone.', `PAPERS: ${n} / 3`);
+      hud.setObjective(room === 'command' ? 'Search the command room for papers.' : 'Find the command room. A command room needs a telephone.', `PAPERS: ${n} / 3`);
       prompt = this._work(dt, ctx, this._papers, this.found, (s) => {
         hud.queueSubtitle(ARJUN, s.line, 4.4);
         if (this.found.length === 3) this._planAt = this.time + 2.6; // Let him finish the sentence
@@ -962,7 +1015,7 @@ export default {
     } else if (this.phase === 'escape') {
       this._wakeGroups(dt, ctx);
       compass.setObjective({ label: 'WAY OUT', x: EXIT_X, z: NORTH });
-      hud.setObjective('Out through the back tunnel before the charges blow!', 'RUN');
+      hud.setObjective('Leave by the back tunnel before the charges go off', 'RUN');
       if (p.z < NORTH - 3) {
         this._playEnding(ctx);
         return;
@@ -991,10 +1044,11 @@ export default {
     this._busy = false;
     this._failing = null;
     this.stealth.reset();
+    this.heardPassword = false;
     this._setPhase(data.phase === 'intro' ? 'stalk' : data.phase);
     if (this.phase !== 'stalk') this._sentry.mesh.visible = false;
-    if (this.phase === 'escape') this.timer.start(FUSE, 'CHARGES BLOW IN');
-    else if (data.timeLeft) this.timer.start(Math.max(data.timeLeft, 75), 'RELIEF COMPANY ARRIVES IN');
+    if (this.phase === 'escape') this.timer.start(FUSE, 'CHARGES GO OFF IN');
+    else if (data.timeLeft) this.timer.start(Math.max(data.timeLeft, 75), 'ENEMY COMPANY ARRIVES IN');
     else this.timer.stop();
   },
 

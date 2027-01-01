@@ -158,11 +158,11 @@ export class RiverRescue {
       }
       if (this.wrongBankFor <= 0) {
         this.wrongBankFor = 4;
-        this.hud.showToast('That is the enemy bank! Pull him across to the south side!', 3);
+        this.hud.showToast('This is the enemy bank. Pull him across to the south side', 3);
       }
     }
     this.wrongBankFor -= dt;
-    return this.air < 65 ? '[SPACE] LIFT HIS HEAD ABOVE THE WATER!' : '[SPACE] Keep his head up · Swim for the south bank';
+    return this.air < 65 ? '[SPACE] Lift his head above the water' : '[SPACE] Keep his head up · Swim for the south bank';
   }
 
   _pose(dt) {

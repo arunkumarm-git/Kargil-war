@@ -260,7 +260,7 @@ export function createTacticalSoldier(who = 'arjun', weaponId = 'insas') {
   if (isDriver) rifle.visible = false;
   torso.add(rifle);
 
-  // Shoulder-fired RL-1 rocket launcher tube (large, unmistakable, bright warhead cone + optic!)
+  // Shoulder-fired Carl Gustaf rocket launcher tube (large, unmistakable, bright warhead cone + optic!)
   const launcher = grp(torso, 0.24, 0.56, 0.18);
   cyl(launcher, 0.072, 1.38, smat(0x47523a, 0.62, 0.32), 0, 0, 0.05, 0.072, 10).rotation.x = Math.PI / 2;
   cyl(launcher, 0.088, 0.22, smat(0x1f221f, 0.5, 0.65), 0, 0, 0.64, 0.072, 10).rotation.x = Math.PI / 2; // front collar
@@ -317,7 +317,7 @@ export function createTacticalSoldier(who = 'arjun', weaponId = 'insas') {
     flinchVal = Math.max(0, flinchVal - dt * 6);
     const lerpRate = Math.min(1, dt * 11);
 
-    const isCrouch = pose === 'crouch' || pose === 'crouchAim' || pose === 'radio' || pose === 'reload';
+    const isCrouch = ['crouch', 'crouchAim', 'radio', 'reload', 'write', 'climb'].includes(pose);
     const isProne = pose === 'prone' || pose === 'proneCrawl';
     const isWounded = pose === 'wounded';
     const targetCrouch = isWounded ? 0.56 : isProne ? 0.62 : isCrouch ? (pose === 'radio' ? 0.34 : 0.27) : 0;
@@ -414,7 +414,7 @@ export function createTacticalSoldier(who = 'arjun', weaponId = 'insas') {
       armLPitch = -0.3;
       torsoPitch += -0.05;
     } else if (pose === 'shoulderLauncher') {
-      // Bracing RL-1 rocket launcher over right shoulder!
+      // Bracing Carl Gustaf rocket launcher over right shoulder!
       torsoPitch += 0.06;
       armRPitch = -1.52;
       armRRoll = -0.18;

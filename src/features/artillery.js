@@ -1,4 +1,5 @@
-/* Reusable Whistling Artillery Warning & Overhead Cover Feature (Ch 2 Road to Dras & Ch 5 Tiger Hill).
+/* Reusable Whistling Artillery Warning & Overhead Cover Feature (Ch 2 Road to Dras; Ch 5 Tiger Hill and Ch 6
+   Point 4875, where the shells are ours).
    - Spawns single shells or rolling 3-round barrage brackets along a road/ridge.
    - Marks where each will land: a red ring, and an amber one that closes in on the spot as it falls.
    - Checks overhead shelters (concrete culverts / rock overhangs) & prone blast cover.
@@ -11,6 +12,25 @@ const PATH = new THREE.Vector3(9, 46, 6); // Where it comes from: metres off its
 const SEEN = 0.13; // Share of the warning during which it can
 const _head = new THREE.Vector3();
 const _tail = new THREE.Vector3();
+
+/* Where the middle of the picture points: one of the `posts` that is still firing, the ground, or the skyline he
+   aims just over. Null when there is nothing there. */
+export function aimedAt(camera, heightAt, posts = []) {
+  const dir = camera.getWorldDirection(new THREE.Vector3());
+  let skyline = null, last = null, falling = false, lastOver = Infinity;
+  for (let far = 12; far < 130; far += 1) {
+    const p = camera.position.clone().addScaledVector(dir, far);
+    const post = posts.find((n) => n.alive && Math.hypot(p.x - n.pos.x, p.z - n.pos.z) < 2.6 && p.y < n.pos.y + 3 && p.y > n.pos.y - 1);
+    if (post) return post.pos.clone();
+    const over = p.y - heightAt(p.x, p.z);
+    if (over < 0.3) return p;
+    if (falling && over > lastOver && lastOver < 9) skyline = last;
+    falling = over < lastOver;
+    lastOver = over;
+    last = p;
+  }
+  return skyline;
+}
 
 export class ArtillerySystem {
   constructor(mountEl, worldGroup, player, audio, decals = null) {
@@ -42,7 +62,7 @@ export class ArtillerySystem {
         <span id="art-warn-badge" class="art-warn hidden">SHELL INCOMING</span>
       </div>
       <div id="convoy-bar-wrap" class="hidden">
-        <div class="alt-row"><span>CONVOY INTEGRITY</span><span id="convoy-pct">100%</span></div>
+        <div class="alt-row"><span>CONVOY</span><span id="convoy-pct">100%</span></div>
         <div class="alt-track"><div id="convoy-fill"></div></div>
       </div>
     `;
@@ -85,14 +105,14 @@ export class ArtillerySystem {
     const pz = player.position.z;
     for (const s of this.shelters) {
       if (Math.abs(px - s.x) <= s.halfW && Math.abs(pz - s.z) <= s.halfD) {
-        return { sheltered: true, hard: true, label: s.label || 'OVERHEAD CULVERT' };
+        return { sheltered: true, hard: true, label: s.label || 'UNDER THE CULVERT' };
       }
     }
-    // Partial blast cover when crouched/prone near jersey barriers or rock ledges
+    // Partial blast cover when crouched/prone near sandbags or rock ledges
     if (player.crouching || player.prone) {
       for (const b of this.barriers) {
         if (Math.hypot(px - b.x, pz - b.z) <= b.r + 1.45) {
-          return { sheltered: true, hard: false, label: player.prone ? 'PRONE IN COVER' : 'BLAST COVER' };
+          return { sheltered: true, hard: false, label: player.prone ? 'LYING IN COVER' : 'IN COVER' };
         }
       }
     }

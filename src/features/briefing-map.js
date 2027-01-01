@@ -1,5 +1,5 @@
-/* Reusable Tactical Contour Briefing Map overlay (COD-style mission map).
-   Shows hand-drawn SVG terrain contours, patrol route, compass rose, and bearings. */
+/* The officer's sketch map: SVG contours, route, compass rose and notes. The default sheet is
+   Chapter 1's; every other chapter passes its own. A map shows only what the squad already knows. */
 export class BriefingMap {
   constructor(mountEl, input, audio) {
     this.mountEl = mountEl;
@@ -16,13 +16,13 @@ export class BriefingMap {
       <div class="bmap-card">
         <div class="bmap-header">
           <div>
-            <div class="bmap-kicker">SECTOR BATALIK · 1 : 10,000 SKETCH</div>
-            <div class="bmap-title" id="bmap-title">OPERATION RECON — JUBBAR SPUR</div>
+            <div class="bmap-kicker">BATALIK SECTOR · SKETCH MAP</div>
+            <div class="bmap-title" id="bmap-title">PATROL TO THE JUBBAR SPUR</div>
           </div>
           <button id="bmap-close-btn" class="pill-btn">CLOSE [E]</button>
         </div>
         <div class="bmap-body">
-          <svg id="bmap-svg" viewBox="0 0 680 390" aria-label="Tactical patrol map">
+          <svg id="bmap-svg" viewBox="0 0 680 390" aria-label="Sketch map of the patrol">
             <defs>
               <pattern id="bmap-grid" width="34" height="34" patternUnits="userSpaceOnUse">
                 <path d="M 34 0 L 0 0 0 34" fill="none" stroke="rgba(68,54,34,0.16)" stroke-width="0.9"/>
@@ -46,47 +46,38 @@ export class BriefingMap {
 
             <!-- Gorge shading -->
             <path d="M 0 148 Q 170 130, 340 145 T 680 138 L 680 176 Q 480 162, 340 175 T 0 172 Z" fill="rgba(48,66,76,0.22)"/>
-            <text x="530" y="162" font-family="monospace" font-size="11" fill="#324652" font-weight="bold">52m GORGE (NO LOA)</text>
+            <text x="530" y="162" font-family="monospace" font-size="11" fill="#324652" font-weight="bold">DEEP GORGE</text>
 
             <!-- Jubbar Stream -->
             <path d="M 0 268 Q 175 248, 340 266 T 680 258" fill="none" stroke="#3c7394" stroke-width="8" stroke-linecap="round" opacity="0.7"/>
             <text x="72" y="253" font-family="monospace" font-size="11" fill="#214f6b" font-weight="bold">JUBBAR STREAM</text>
 
-            <!-- Suspect Fortified Ridge (North) -->
-            <g transform="translate(0,0)">
-              <circle cx="195" cy="96" r="14" fill="rgba(165,42,30,0.16)" stroke="#8f291c" stroke-width="1.6" stroke-dasharray="4 3"/>
-              <text x="160" y="75" font-family="monospace" font-size="10" fill="#7c1f16" font-weight="bold">? SMOKE</text>
-
-              <circle cx="340" cy="86" r="16" fill="rgba(165,42,30,0.18)" stroke="#8f291c" stroke-width="1.8" stroke-dasharray="4 3"/>
-              <text x="296" y="63" font-family="monospace" font-size="10" fill="#7c1f16" font-weight="bold">? HQ / RADIO</text>
-
-              <circle cx="486" cy="98" r="14" fill="rgba(165,42,30,0.16)" stroke="#8f291c" stroke-width="1.6" stroke-dasharray="4 3"/>
-              <text x="454" y="76" font-family="monospace" font-size="10" fill="#7c1f16" font-weight="bold">? GLINT</text>
-
-              <circle cx="290" cy="48" r="11" fill="rgba(165,42,30,0.14)" stroke="#8f291c" stroke-width="1.4" stroke-dasharray="3 3"/>
-              <text x="234" y="34" font-family="monospace" font-size="9.5" fill="#7c1f16">UPPER CREST</text>
-            </g>
+            <!-- All anybody knows on 3 May: where the shepherd was pointing -->
+            <ellipse cx="330" cy="92" rx="92" ry="26" fill="rgba(165,42,30,0.14)" stroke="#8f291c" stroke-width="1.8" stroke-dasharray="5 4"/>
+            <text x="330" y="90" text-anchor="middle" font-family="monospace" font-size="11" fill="#7c1f16" font-weight="bold">SIX MEN SEEN HERE</text>
+            <text x="330" y="104" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#7c1f16">by the shepherd, 3 May</text>
 
             <!-- Patrol Route (hand-drawn dashed arrow) -->
             <path d="M 340 342 C 340 315, 340 296, 340 266 C 340 236, 305 224, 345 198 C 362 187, 342 180, 340 176" fill="none" stroke="#8f291c" stroke-width="3" stroke-dasharray="8 6" marker-end="url(#bmap-arrow)"/>
 
-            <!-- Observation bearings from Recon Spur -->
-            <line x1="340" y1="184" x2="206" y2="108" stroke="rgba(143,41,28,0.45)" stroke-width="1.3" stroke-dasharray="3 4"/>
-            <line x1="340" y1="184" x2="340" y2="102" stroke="rgba(143,41,28,0.45)" stroke-width="1.3" stroke-dasharray="3 4"/>
-            <line x1="340" y1="184" x2="474" y2="109" stroke="rgba(143,41,28,0.45)" stroke-width="1.3" stroke-dasharray="3 4"/>
+            <!-- What the spur looks across at -->
+            <g stroke="rgba(143,41,28,0.45)" stroke-width="1.3" stroke-dasharray="3 4">
+              <line x1="340" y1="184" x2="232" y2="112"/>
+              <line x1="340" y1="184" x2="428" y2="112"/>
+            </g>
 
             <!-- Key Landmarks -->
             <rect x="315" y="330" width="50" height="22" rx="3" fill="#3a4c28" stroke="#1e2914" stroke-width="1.4"/>
-            <text x="340" y="345" text-anchor="middle" font-family="monospace" font-size="10" fill="#eef1d8" font-weight="bold">OP-1</text>
-            <text x="378" y="345" font-family="monospace" font-size="11" fill="#2c2419" font-weight="bold">VALLEY OUTPOST (START)</text>
+            <text x="340" y="345" text-anchor="middle" font-family="monospace" font-size="10" fill="#eef1d8" font-weight="bold">START</text>
+            <text x="378" y="345" font-family="monospace" font-size="11" fill="#2c2419" font-weight="bold">OUTPOST</text>
 
             <rect x="323" y="256" width="34" height="16" fill="#5e4126" stroke="#2e1e10" stroke-width="1.2"/>
-            <text x="366" y="270" font-family="monospace" font-size="10.5" fill="#2c2419" font-weight="bold">TIMBER BRIDGE (EXPOSED)</text>
+            <text x="366" y="270" font-family="monospace" font-size="10.5" fill="#2c2419" font-weight="bold">BRIDGE (NO COVER)</text>
 
             <circle cx="340" cy="186" r="7" fill="#3a4c28" stroke="#f0e8c8" stroke-width="2"/>
-            <text x="356" y="191" font-family="monospace" font-size="10.5" fill="#233018" font-weight="bold">RECON SPUR — STAY LOW [B]</text>
+            <text x="356" y="191" font-family="monospace" font-size="10.5" fill="#233018" font-weight="bold">SPUR: LOOK FROM HERE</text>
 
-            <text x="175" y="224" font-family="monospace" font-size="10" fill="#4f3e26">Switchbacks (Clues x2)</text>
+            <text x="150" y="224" font-family="monospace" font-size="10" fill="#4f3e26">Old sheepfold, switchbacks</text>
 
             <!-- Compass Rose -->
             <g transform="translate(612, 62)">
@@ -108,9 +99,9 @@ export class BriefingMap {
             </g>
           </svg>
           <div class="bmap-notes">
-            <div><strong>MISSION:</strong> Confirm shepherd report above Jubbar Stream (expect 4–6 intruders).</div>
-            <div><strong>DOCTRINE:</strong> Do <u>not</u> engage in the open. Crouch (<kbd>C</kbd>) or go prone (<kbd>Z</kbd>) at the spur and log all 4 bearings with binoculars (<kbd>B</kbd>).</div>
-            <div><strong>EXFIL:</strong> If compromised, deploy smoke (<kbd>T</kbd>) immediately and fall back across the bridge to OP-1.</div>
+            <div><strong>WHAT WE KNOW:</strong> The shepherd saw six men on the ridge across the gorge. Nobody has been up there since the autumn.</div>
+            <div><strong>AT THE SPUR:</strong> Crouch (<kbd>C</kbd>) or lie down (<kbd>Z</kbd>), search the ridge with binoculars (<kbd>B</kbd>), and count. Do not start a fight.</div>
+            <div><strong>IF THEY SEE YOU:</strong> Throw smoke (<kbd>T</kbd>) and come back over the bridge. It is the only way across.</div>
           </div>
         </div>
       </div>
@@ -127,7 +118,7 @@ export class BriefingMap {
     this.closeBtn = this.el.querySelector('#bmap-close-btn');
     this.closeBtn.onclick = () => this.hide();
 
-    // Non-blocking Call of Duty-style animated mission map shown DURING opening cutscenes!
+    // Small map card shown beside the picture during a briefing cutscene
     this.csCard = document.createElement('div');
     this.csCard.id = 'cutscene-map-card';
     this.csCard.className = 'hidden';

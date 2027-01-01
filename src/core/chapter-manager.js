@@ -191,15 +191,16 @@ export class ChapterManager {
     };
 
     this.combat.onReinforcementEvent = (type, info) => {
+      const who = this.squad.speakerNear(this.player);
       if (type === 'calling') {
-        this.hud.showToast('Radio man calling for backup. Stop him', 3.2);
-        this.hud.queueSubtitle('Havildar Thapa', 'Radio man! Drop him before the flare brings reinforcements!', 3.2);
+        this.hud.showToast('Their radio man is calling for more men. Stop him', 3.2);
+        if (who) this.hud.queueSubtitle(who, 'That one has a radio. Stop him before he calls for more men.', 3.2);
       } else if (type === 'cancelled') {
         this.stats.reinforcementsCancelled += 1;
-        this.hud.showToast('Backup call stopped', 2.4);
+        this.hud.showToast('The call did not get through', 2.4);
       } else if (type === 'arrived') {
-        this.hud.showToast(`Enemy backup arriving: ${info.count}`, 3.0);
-        this.hud.queueSubtitle('Havildar Thapa', 'Backup on the ridge! Use cover and grenades!', 3.2);
+        this.hud.showToast(`More enemy soldiers coming: ${info.count}`, 3.0);
+        if (who) this.hud.queueSubtitle(who, 'More of them are coming. Stay behind cover.', 3.2);
       }
     };
 

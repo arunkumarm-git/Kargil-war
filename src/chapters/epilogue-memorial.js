@@ -1,7 +1,8 @@
 /* Epilogue: 26 July 1999 (Vijay Diwas)
-   A quiet, peaceful finale at Arjun's family home after his sister's wedding is over:
+   Arjun's home, a village near Kharar in Punjab. His sister was married on the 21st. He went to two other houses first,
+   Imran's and Thapa's, so he comes five days late:
    - Morning sun through the courtyard tree, marigold garlands swinging from the veranda, a table with an oil lamp,
-     Priya's saved plate of sweets (laddoos & barfi), folded note, and Thapa's cloth notebook.
+     Priya's saved plate of sweets (laddoos & barfi), folded note, Thapa's cloth notebook and his pencil.
    - Completely unarmed & calm (isPeaceful: true — hides combat HUD, crosshair, and rifle).
    - Interactive [E] to read Priya's note & open Thapa's notebook, write in Imran & Thapa's names,
      and linger on the quiet glowing-diya memorial screen. */
@@ -324,7 +325,7 @@ function buildTable() {
   k.add(pages, box(0.216, 0.03, 0.296), book[0], top + 0.023, book[1], turn);
   k.add(cloth, panel(0.23, 0.008, 0.31, 0.003), book[0], top + 0.042, book[1], turn);
   k.add(cloth, rod(0.0225, 0.31, 12), book[0] - 0.113, top + 0.0225, book[1] - 0.0206, [Math.PI / 2, 0, 0.18]);
-  k.add(paint(0x1c2a44, 0.3, { metalness: 0.3 }), rod(0.006, 0.14, 10), 0.55, top + 0.007, -3.98, [Math.PI / 2, 0, -0.5]);
+  k.add(paint(0x8a3324, 0.6), rod(0.0045, 0.1, 6), 0.55, top + 0.005, -3.98, [Math.PI / 2, 0, -0.5]); // Pencil. Ink runs
 
   k.add(brass, lathe([[0, 0.012], [0.024, 0.012], [0.046, 0.03], [0.06, 0.046], [0.056, 0.047], [0.04, 0.034], [0, 0.03], [0, 0]], 24), DIYA.x, top, DIYA.z);
   k.add(brass, lathe([[0, 0], [0.038, 0], [0.034, 0.008], [0.02, 0.014], [0, 0.014]], 24), DIYA.x, top, DIYA.z);
@@ -460,31 +461,59 @@ export default {
       onReplay: () => ctx.restartChapter(),
     });
 
-    hud.setChapterMeta('EPILOGUE · 26 JULY 1999', 'Walk to the veranda table.', '');
+    hud.setChapterMeta('EPILOGUE · 26 JULY 1999', 'Punjab', '');
 
-    // Quiet opening pan across the wedding marigold garlands & plate of sweets
+    const at = (x, y, z) => new THREE.Vector3(x, y, z);
     cutscene.play(
       [
         {
-          duration: 5.0,
+          duration: 8,
           fov: 46,
-          fromPos: new THREE.Vector3(6.8, 2.8, 3.8),
-          toPos: new THREE.Vector3(2.8, 1.95, -0.6),
-          fromLook: new THREE.Vector3(0, 2.2, -3.5),
-          toLook: new THREE.Vector3(-0.2, 1.15, -4.1),
+          fromPos: at(6.8, 2.8, 3.8),
+          toPos: at(3.6, 2.1, 0.2),
+          fromLook: at(0, 2.2, -3.5),
+          toLook: at(-0.2, 1.3, -4.1),
           speaker: 'Priya (Note)',
-          text: 'Welcome home, Arjun. The wedding finished two days ago — I saved you a plate of sweets on the veranda.',
+          text: 'Arjun. You said you would be here for the wedding, and I kept a chair for you until the end. That was five days ago.',
           onStart: () => {
             this.noteRead = true;
           },
         },
         {
-          duration: 4.6,
+          duration: 7,
+          fov: 40,
+          fromPos: at(-1.5, 1.8, -2.75),
+          toPos: at(-1.25, 1.66, -3.0),
+          fromLook: at(-0.4, 1.05, -4.0),
+          toLook: at(-0.36, 1.05, -3.95),
+          speaker: 'Priya (Note)',
+          text: 'I live at the other house now. The sweets are for you. I told Mother they were for the neighbours, or there would be none left.',
+        },
+        {
+          duration: 7.4,
+          fov: 40,
+          fromPos: at(1.4, 1.75, -2.85),
+          toPos: at(1.15, 1.62, -3.1),
+          fromLook: at(0.34, 1.04, -4.06),
+          speaker: 'Sepoy Arjun Singh',
+          text: 'I had two other houses to go to first. Imran’s mother would not take the ten rupees. She made me sit down and eat.',
+        },
+        {
+          duration: 7,
           fov: 44,
-          fromPos: new THREE.Vector3(2.4, 1.85, -1.0),
-          toPos: new THREE.Vector3(1.1, 1.65, -2.2),
-          fromLook: new THREE.Vector3(-0.3, 1.1, -4.05),
-          toLook: new THREE.Vector3(0.32, 1.1, -4.08),
+          fromPos: at(0.95, 1.85, -5.7), // From behind the table, out to the yard, where he stands
+          toPos: at(0.75, 1.8, -5.4),
+          fromLook: at(0.1, 1.35, 4.6),
+          speaker: 'Sepoy Arjun Singh',
+          text: 'And Thapa’s wife asked me only one thing. Was he alone? I told her no. He had all of them with him, in the book.',
+        },
+        {
+          duration: 5.4,
+          fov: 44,
+          fromPos: at(2.4, 1.85, -1.0),
+          toPos: at(1.1, 1.65, -2.2),
+          fromLook: at(-0.3, 1.1, -4.05),
+          toLook: at(0.32, 1.1, -4.08),
           speaker: 'Sepoy Arjun Singh',
           text: 'I promised I would be home for the wedding. At least I brought their names back.',
         },
@@ -492,7 +521,7 @@ export default {
       {
         onComplete: () => {
           hud.setPeacefulMode(true);
-          hud.setObjective('Step to the veranda table and press [E] to open Thapa’s notebook.', '');
+          hud.setObjective('Thapa’s notebook is on the veranda table.', '');
           input.exitPointerLock();
         },
       }
@@ -531,7 +560,7 @@ export default {
 
     const distTable = Math.hypot(player.position.x, player.position.z - -4.1);
     if (distTable <= 4.3) {
-      hud.setPrompt('[E] Open Thapa’s Notebook (beside Priya’s plate of sweets)');
+      hud.setPrompt('[E] Open Thapa’s notebook');
       if (input.consumeJustPressed('KeyE')) {
         this.notebookOpened = true;
         this.lockPlayer = true;
@@ -539,7 +568,7 @@ export default {
         this.notebook.openNotebook();
       }
     } else {
-      hud.setPrompt('Walk toward the veranda table [W]');
+      hud.setPrompt('');
     }
   },
 

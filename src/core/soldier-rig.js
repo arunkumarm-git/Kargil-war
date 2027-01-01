@@ -23,9 +23,11 @@ const OUTFITS = {
   imran: { tex: 'indian', gear: ['collar', 'belt', 'webbing', 'pack', 'radio', 'helmet'], scale: 0.98 },
   major: { tex: 'indian', gear: ['collar', 'belt', 'webbing', 'beret', 'moustache'], unarmed: true, scale: 1.02 },
   general: { tex: 'indian', gear: ['collar', 'belt', 'beret', 'scarf', 'moustache'], unarmed: true, scale: 1.01 },
-  cook: { tex: 'shepherd', gear: ['belt', 'scarf', 'beanie', 'moustache'], unarmed: true, scale: 1.01 }, // The general, disguised
+  asPorter: { tex: 'shepherd', gear: ['belt', 'pack', 'scarf', 'beanie', 'moustache'], unarmed: true, scale: 1.01 }, // The general, hidden among the porters
   disguise: { tex: 'enemy', gear: ['belt', 'rig', 'scarf', 'pakol'] }, // Arjun in a sentry's uniform
   driver: { tex: 'driver', gear: ['collar', 'belt', 'beret', 'moustache'], unarmed: true },
+  sepoy: { tex: 'indian', gear: ['belt', 'webbing'], heads: [['pack', 'helmet'], ['collar', 'smallpack', 'helmet', 'moustache'], ['pack', 'helmet', 'scarf'], ['collar', 'pack', 'helmet']] }, // Men of other sections and battalions
+  porter: { tex: 'shepherd', gear: ['belt', 'pack', 'scarf'], heads: [['beanie'], ['pakol', 'beard'], ['beanie', 'moustache']], unarmed: true, scale: 0.97 }, // Villagers who carry for the army
   enemy: { tex: 'enemy', gear: ['belt', 'rig', 'smallpack', 'scarf'], heads: [['helmet'], ['pakol', 'beard'], ['helmet', 'moustache'], ['beanie']] },
   caller: { tex: 'enemy', gear: ['collar', 'belt', 'rig', 'pack', 'radio', 'helmet'] },
   flanker: { tex: 'flanker', gear: ['belt', 'rig', 'scarf', 'beanie'], scale: 0.97 },
@@ -319,6 +321,8 @@ const HOLD = {
   point: { gun: null, spine: [4, 14], r: [-0.17, 0.22, 0.56] },
   warn: { gun: null, spine: [9, 0], r: [-0.2, 0.08, 0.42] },
   salute: { gun: null, spine: [-2, 0], r: [-0.13, 0.37, 0.1] },
+  write: { gun: null, spine: [14, 0], r: 'write', l: [0.1, -0.09, 0.27] },
+  climb: { gun: null, spine: [16, 0], l: 'rope', r: 'rope' },
   empty: { gun: null, spine: [1, 0] },
   swim: { gun: null, spine: [-4, 0], l: 'stroke', r: 'stroke' },
   swimTow: { gun: null, spine: [-4, 0], l: 'stroke', r: [-0.24, -0.1, -0.42] },
@@ -454,6 +458,14 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     handset.rotation.x = Math.PI / 2;
     handset.visible = false;
   }
+  let notebook = null; // Thapa's, and later Arjun's
+  if (who === 'thapa' || who === 'arjun') {
+    const slab = (w, h, d, color) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.9 }));
+    notebook = new THREE.Group();
+    notebook.add(slab(0.2, 0.008, 0.14, 0x4e3722), slab(0.188, 0.016, 0.128, 0xeadfc2));
+    notebook.visible = false;
+    root.add(notebook);
+  }
   let staff = null;
   if (who === 'shepherd') {
     staff = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 1.55, 7), new THREE.MeshStandardMaterial({ color: 0x523926, roughness: 0.9 }));
@@ -573,7 +585,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
 
     /* Which clips */
     goals.fill(0);
-    if (pose === 'crouch' || pose === 'crouchAim' || pose === 'brace') crouched = true;
+    if (pose === 'crouch' || pose === 'crouchAim' || pose === 'brace' || pose === 'climb') crouched = true;
     else if (pose !== 'reload' && pose !== 'throw') crouched = false;
     let hold = 'ready';
     if (pose === 'wounded') {
@@ -586,9 +598,9 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     } else if (pose === 'prone' || crawling) {
       goals[crawling ? L.Crawl : L.Prone] = 1;
       hold = 'prone';
-    } else if (pose === 'radio') {
+    } else if (pose === 'radio' || pose === 'write') {
       goals[L.Kneel] = 1;
-      hold = 'radio';
+      hold = pose;
     } else {
       const move = ramp(0.12, 0.7, run);
       if (data.airborne) goals[L.Air] = 1;
@@ -603,7 +615,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
         goals[L.Jog_Fwd_Loop] = move * jog * (1 - fast);
         goals[L.Sprint_Loop] = move * jog * fast;
       }
-      hold = { crouchAim: 'aim', aim: 'aim', peekLeft: 'aim', peekRight: 'aim', reload: 'reload', throw: 'throw', shoulderLauncher: 'launcher', brace: 'brace', wave: 'wave', pointUp: 'up', point: 'point', warn: 'warn', salute: 'salute', sprint: run > 5.2 ? 'sprint' : 'walk' }[pose] || (run > 0.7 ? 'walk' : 'ready');
+      hold = { crouchAim: 'aim', aim: 'aim', peekLeft: 'aim', peekRight: 'aim', reload: 'reload', throw: 'throw', shoulderLauncher: 'launcher', brace: 'brace', climb: 'climb', wave: 'wave', pointUp: 'up', point: 'point', warn: 'warn', salute: 'salute', sprint: run > 5.2 ? 'sprint' : 'walk' }[pose] || (run > 0.7 ? 'walk' : 'ready');
     }
     if (data.carrying) hold = 'carrying';
     const reload = data.reload ?? (hold === 'reload' ? (idleClock * 0.62) % 1 : null);
@@ -616,7 +628,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
       if (showLauncher) rifle.visible = false;
     }
     const armed = showLauncher || rifle.visible;
-    if (!armed && !['wounded', 'carried', 'carrying', 'point', 'warn', 'salute', 'brace', 'radio', 'wave', ...AFLOAT].includes(hold)) hold = 'empty';
+    if (!armed && !['wounded', 'carried', 'carrying', 'point', 'warn', 'salute', 'brace', 'climb', 'radio', 'write', 'wave', ...AFLOAT].includes(hold)) hold = 'empty';
     const H = HOLD[hold];
     for (let i = 0; i < weights.length; i++) weights[i] += (goals[i] - weights[i]) * ease(11);
     sample();
@@ -686,7 +698,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     /* Head looks where he is facing, with an idle scan */
     if (still) {
       const scan = pose === 'idle' && run < 0.5 ? Math.sin(idleClock * 0.72) * 0.35 : 0;
-      const nod = hold === 'aim' || hold === 'prone' ? 0.06 : hold === 'brace' ? 0.7 : hold === 'wounded' ? 0.3 + Math.sin(t * 1.3) * 0.06 : (hold === 'reload' && stage.onBolt < 0.5) || hold === 'radio' ? 0.28 : 0.04;
+      const nod = hold === 'aim' || hold === 'prone' ? 0.06 : hold === 'brace' ? 0.7 : hold === 'wounded' ? 0.3 + Math.sin(t * 1.3) * 0.06 : (hold === 'reload' && stage.onBolt < 0.5) || hold === 'radio' ? 0.28 : hold === 'write' ? 0.44 : hold === 'climb' ? -0.3 : 0.04;
       eulerQ(_q2, nod - aimPitch * 0.8, scan, hold === 'aim' ? 0.13 : lean * 0.4);
       s.setWorld(6, _q.multiplyQuaternions(_q2, asset.restWorld.q[6]), 0.85);
     }
@@ -719,6 +731,11 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
     held.position.y += jolt * 0.006;
     held.quaternion.multiplyQuaternions(aimQ, gunQ).multiply(eulerQ(_q, -jolt * 0.055, jolt * 0.012 * kickSide, jolt * 0.045 * kickSide));
     if (gun) gun.visible = !!H.gun;
+    if (notebook) {
+      notebook.visible = hold === 'write';
+      notebook.position.set(0.02, -0.03, 0.37).add(chest);
+      notebook.rotation.x = -0.55; // The page towards his face
+    }
 
     /* Arms */
     const spec = showLauncher ? launcher.userData : gun?.userData;
@@ -729,7 +746,7 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
       let mode = staff && side === 'l' ? 'staff' : H[side] ?? (H.gun && armed ? (side === 'l' ? 'fore' : 'grip') : null);
       if (mode === 'mag' && stage?.done) mode = 'fore';
       if (side === 'r' && throwing !== null && H.gun) mode = 'throw';
-      if (typeof mode === 'string' && !armed && !['wave', 'staff', 'helmet', 'stroke', 'scull', 'flail'].includes(mode)) mode = null;
+      if (typeof mode === 'string' && !armed && !['wave', 'write', 'rope', 'staff', 'helmet', 'stroke', 'scull', 'flail'].includes(mode)) mode = null;
       let oriented = false;
       if (mode === 'grip' || mode === 'fore' || mode === 'mag') {
         h.tq.multiplyQuaternions(held.quaternion, mode === 'grip' ? GRIP_Q : FORE_Q);
@@ -765,6 +782,11 @@ export function createSkinnedSoldier(who = 'arjun', weaponId = 'insas') {
         else h.p.set(-0.2, -0.14 + Math.sin(t * 3) * 0.04, 0.2).add(chest);
       } else if (mode === 'wave') {
         h.p.set(-0.3 + Math.sin(t * 8.5) * 0.12, 0.5, 0.14).add(chest);
+      } else if (mode === 'rope') { // Hand over hand
+        h.p.set(side === 'l' ? 0.04 : -0.04, 0.32 + Math.sin(t * 4.4 + (side === 'l' ? 0 : Math.PI)) * 0.17, 0.3).add(chest);
+      } else if (mode === 'write') { // Along the line, then back to the start of the next
+        const u = (t * 0.45) % 1;
+        h.p.set(-0.02 - 0.1 * (u < 0.85 ? u / 0.85 : (1 - u) / 0.15), 0.01 + Math.sin(t * 21) * 0.004, 0.28).add(chest);
       } else if (mode) {
         h.p.set(...mode).add(chest);
         if (hold === 'point' || hold === 'warn') h.p.y += Math.sin(t * 4) * 0.035;

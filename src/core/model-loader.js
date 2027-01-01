@@ -10,9 +10,9 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { createTacticalSoldier, createShepherd, createMountainGoat, createYak } from './characters.js';
 import { createSkinnedSoldier, registerSoldierAsset, soldierReady } from './soldier-rig.js';
 import { createWeapon } from './weapon-models.js';
-import { createBunker, createCampfire, createSandbagWall, createTruck } from './scenery-props.js';
+import { createBunker, createCampfire, createSandbagWall, createStove, createTruck } from './scenery-props.js';
 
-const BUILT_PROPS = { bunker: createBunker, bonfire: createCampfire, sandbagWall: createSandbagWall, truck: createTruck };
+const BUILT_PROPS = { bunker: createBunker, bonfire: createCampfire, sandbagWall: createSandbagWall, stove: createStove, truck: createTruck };
 
 const gltfLoader = new GLTFLoader();
 gltfLoader.setMeshoptDecoder(MeshoptDecoder);

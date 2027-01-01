@@ -1,4 +1,4 @@
-/* Built props: trucks, howitzers, bunkers, sandbags, campfires and the Dras road furniture.
+/* Built props: trucks, howitzers, a mortar, bunkers, sandbags, campfires, stoves and the Dras road furniture.
    Each prop collects its pieces per material and merges them, so it costs a few draw calls.
    Units are metres, +Z is forward, y = 0 is the ground. */
 import { THREE } from './three-global.js';
@@ -290,6 +290,29 @@ export function createCampfire() {
   return g;
 }
 
+/* ------------------------------------------------------------------ kerosene stove with a pot on it, and its can */
+export function createStove() {
+  const kit = new Kit();
+  kit.add('galvanised', rod(0.115, 0.1, 20, 0.105), 0, 0.08, 0); // Tank
+  kit.add('galvanised', rod(0.014, 0.12, 8), 0, 0.18, 0);
+  kit.add('dark', rod(0.05, 0.035, 14, 0.035), 0, 0.245, 0); // Burner
+  kit.add('ember', new THREE.TorusGeometry(0.042, 0.008, 6, 18).rotateX(Math.PI / 2), 0, 0.27, 0);
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    kit.add('gunmetal', rod(0.006, 0.31, 6), Math.cos(a) * 0.115, 0.16, Math.sin(a) * 0.115);
+  }
+  kit.add('gunmetal', new THREE.TorusGeometry(0.115, 0.006, 6, 24).rotateX(Math.PI / 2), 0, 0.315, 0);
+  kit.add('dark', rod(0.1, 0.13, 20, 0.11), 0, 0.385, 0); // Pot
+  kit.add('galvanised', rod(0.112, 0.012, 20), 0, 0.455, 0);
+  kit.add('olive', panel(0.17, 0.27, 0.1, 0.012), 0.34, 0.135, 0.05);
+  const g = kit.build();
+  const flame = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.15).translate(0, 0.32, 0), getFlameMaterial());
+  flame.frustumCulled = false; // Turned in the shader
+  flame.renderOrder = 2;
+  g.add(flame);
+  return g;
+}
+
 /* ------------------------------------------------------------------ wheels */
 const WHEEL_R = 0.54;
 let wheelParts = null;
@@ -457,11 +480,33 @@ export function createHowitzer() {
   return g;
 }
 
+/* ------------------------------------------------------------------ heavy mortar, barrel leaning up towards +Z */
+const TUBE = { length: 1.7, lean: 0.42, z: -0.35 }; // Radians off the vertical
+export function createMortar() {
+  const up = (d) => [0, 0.06 + Math.cos(TUBE.lean) * d, TUBE.z + Math.sin(TUBE.lean) * d]; // A point d metres along the barrel
+  const lean = [TUBE.lean, 0, 0];
+  const kit = new Kit();
+  kit.add('gunmetal', rod(0.38, 0.07, 18), 0, 0.04, TUBE.z); // Base plate
+  kit.add('gunmetal', rod(0.08, TUBE.length, 16, 0.072), ...up(TUBE.length / 2), lean);
+  kit.add('dark', rod(0.092, 0.1, 16), ...up(TUBE.length - 0.05), lean);
+  kit.add('void', rod(0.062, 0.01, 12), ...up(TUBE.length + 0.001), lean);
+  kit.add('dark', rod(0.1, 0.09, 16), ...up(1.15), lean); // Collar for the two legs
+  for (const side of [-1, 1]) kit.add('gunmetal', rod(0.022, 1.37, 8), side * 0.21, 0.56, 0.46, [-0.55, 0, side * 0.312]);
+  kit.add('dark', rod(0.014, 0.5, 6), 0, 0.42, 0.63, along.x); // Chain between them
+  kit.add('olive', panel(0.7, 0.3, 0.42, 0.02), -1.05, 0.16, -0.7, [0, 0.3, 0]); // Box of bombs
+  for (let i = 0; i < 4; i++) kit.add('olive', rod(0.058, 0.4, 10, 0.02), -0.95 + i * 0.16, 0.22, 0.05 + (i % 2) * 0.1, [0.1, 0, 0.08]);
+  const g = kit.build();
+  g.add(groundShadow(2, 2.4));
+  g.userData.muzzle = new THREE.Vector3(...up(TUBE.length + 0.05));
+  g.userData.dir = new THREE.Vector3(0, Math.cos(TUBE.lean), Math.sin(TUBE.lean));
+  return g;
+}
+
 /* ------------------------------------------------------------------ Dras road */
 /* Concrete shelter, open to the east (+X). Walls match the colliders in chapter 2. */
 export function createCulvert(aidPost = false) {
   const kit = new Kit();
-  kit.add('concreteDark', box(6.2, 0.24, 11.4), 0, 0.02, 0);
+  kit.add('concreteDark', box(6.2, 0.24, 11.4), 0, -0.09, 0, [0.042, 0, 0]); // Floor, climbing with the road
   kit.add('concrete', panel(6.4, 0.72, 11.4, 0.05), 0, 4.35, 0);
   kit.add('concrete', box(0.75, 4.2, 11.4), -2.82, 2.1, 0);
   for (const z of [-5.1, 5.1]) kit.add('concrete', box(6.0, 4.15, 0.65), 0, 2.08, z);
@@ -482,7 +527,7 @@ export function createCulvert(aidPost = false) {
   return g;
 }
 
-/* Jersey barriers, 3.6 m long, 1.1 m high. spots: [{ x, y, z, ry }] */
+/* Low concrete road walls, 3.6 m long, 1.1 m high. spots: [{ x, y, z, ry }] */
 export function createBarriers(spots) {
   const outline = [[-0.42, 0], [0.42, 0], [0.42, 0.12], [0.24, 0.42], [0.13, 1.1], [-0.13, 1.1], [-0.24, 0.42], [-0.42, 0.12]];
   return instances(extrude(outline, 3.6, 0.03), material('concrete'), spots);

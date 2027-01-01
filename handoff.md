@@ -1,14 +1,15 @@
 # Handoff: Kargil War game
 
-Last updated: 31 December 2026. To continue after `/clear`, say: "Read handoff.md and continue", then add what you found while playing.
+Last updated: 1 January 2027. To continue after `/clear`, say: "Read handoff.md and continue", then add what you found while playing.
 
 ## Where things stand
+- **The story of all nine missions has been rewritten** (31 December and 1 January). `story-review.md` says what was wrong, what is new and what is real. Read "Story facts" below before changing a line.
 - The look and feel of the whole game has been rebuilt: picture, light, ground, effects, gun handling, soldier movement, sound and interface. See "Look and feel" below.
 - **The rebuilt game has never been run.** It passed syntax and type checks, a home-made shader checker (not a real shader compiler) and calculations. Effects, poses and the epilogue courtyard were looked at only as still pictures drawn outside the game. Nobody has heard the new sounds.
 - Two extra missions are written and listed in Chapter Select between Chapters 4 and 5.
 - **They have never been run either.** Only syntax, imports, some positions and the voice list were checked.
-- **Nothing is committed.** Everything since commit `6fdb06c` is only in the working folder, on `main`: the helicopters, both extra missions and their shared features, and the rebuilt look and feel. A git reset, checkout or stash would take it away.
-- The new dialogue has no recorded voices yet, so it uses the browser's voice.
+- **The story rewrite is not committed.** Commit `b894c55` holds the helicopters, the first version of the extra missions and the rebuilt look and feel. Everything after it is only in the working folder, on `main`. A git reset, checkout or stash would take it away.
+- 22 of the 393 spoken lines still have a recorded voice. The rest use the browser's voice until they are recorded.
 
 ## Rules for whoever continues
 - The user tests by hand. Do not run, playtest or screenshot the game. Syntax checks and calculations are fine. Say plainly that it was not run, and list what to look at.
@@ -28,19 +29,20 @@ Last updated: 31 December 2026. To continue after `/clear`, say: "Read handoff.m
 - Sound: all generated in `sound-bank.js`, in the background, while the page opens.
 - Interface: `hud.js`, `compass.js`, `settings.js`, `game.css`. The menu is a list of chapters with a details panel. Graphics, sound and full screen are now on the pause screen, and the frame rate shows only with `F3`.
 - Input: raw mouse is on by default. Losing the pointer pauses the game, except in cutscenes and the epilogue.
-- Chapter 2: the enemy gunship (`helicopter.js`) fires bursts that walk up to Arjun. It burns on the ground for 2 seconds before the story moves on, and a restart brings it back at full strength.
-- Epilogue: the courtyard is rebuilt. The story, lines, notebook and memorial are unchanged.
+- Chapter 2: the enemy gunship is gone. A machine gun and a mortar hold up the convoy instead (`strongpoint.js`, `launcher.js`).
+- Epilogue: the courtyard is rebuilt. The cutscene, notebook and memorial have new texts.
 
 **Helicopters:** Cheetah, Chetak, Mi-17 and Mi-26 in the cutscenes of Chapters 1, 2, 3, 4 and 6 (`src/core/aircraft.js`, `src/features/air-support.js`).
 
 **Extra 1, The Borrowed Uniform** (`src/chapters/extra1-borrowed-uniform.js`, bunker in `extra1-depot.js`)
 - Phases: intro → stalk → gate → yard → inside → armed → escape → ending.
-- Password: Chinar. The red telephone wire marks the right tunnel (east); the sign on it, GENERATOR, is meant to mislead.
-- Three papers, two charges, 50-second fuse, slow-motion blast.
+- Password: Chinar, overheard when the gate guard calls the sentry. The red telephone wire marks the right tunnel (east); the sign on it, GENERATOR, is meant to mislead.
+- He wears the enemy coat only in the phases gate and yard, and fights in his own uniform.
+- Three papers, two charges, 50-second fuse, slow-motion blast that throws him down.
 
 **Extra 2, The General's Cap** (`src/chapters/extra2-generals-cap.js`)
 - Phases: intro → shelter → gun → (council scene) → decoy → jeep cutscene → gully → stand → ending.
-- The plan stolen in Extra 1 is the attack in this mission. A dummy in the general's cap and coat is sent out in the staff car while he leaves dressed as the cook.
+- The plan stolen in Extra 1 is the attack in this mission. The general's car rolls down the road with the brake off, his cap and coat on the seat, while he leaves as a porter (outfit `asPorter`).
 
 **Shared features** (`src/features/`): `disguise.js`, `mission-timer.js`, `heavy-gun.js`, `vip-escort.js`, `big-blast.js`.
 
@@ -48,7 +50,7 @@ Last updated: 31 December 2026. To continue after `/clear`, say: "Read handoff.m
 - `cutscene.js`, `chapter-manager.js`: a shot can have `slow: 0.25` for slow motion.
 - `hud.js`, `registry.js`: an entry with `extra: true` never locks the chapter after it.
 - `player.js`: `rebuildMesh(outfit)` changes the player's clothes.
-- `soldier-rig.js`: outfits `major`, `general`, `cook`, `disguise`; pose `salute`.
+- `soldier-rig.js`: outfits `major`, `general`, `asPorter`, `porter`, `sepoy`, `disguise`; poses `salute`, `write`, `climb` and others.
 - `wave-defense.js`: `heldLabel` and `perimeterHint` options.
 - `voice.js`, `generate-voices.py`, `game.css`, `README.md`: new speakers, lines, panels and notes.
 
@@ -59,7 +61,7 @@ Look and feel first, because everything else depends on it:
 - [ ] Chapter 1: walk, stop, aim, fire, reload, throw, lie down, lean around cover
 - [ ] `Esc` in full screen, then Alt+Tab: the game pauses, and a click takes the pointer again
 - [ ] Die once: the slow-motion fall, then the restart from the checkpoint
-- [ ] Chapter 2: howitzers, the gunship fight, and a restart during it
+- [ ] Chapter 2: the convoy under fire, the machine gun and mortar, and a restart during that fight
 - [ ] Chapter 3: night vision with a flare in the sky, and dawn at the end
 - [ ] Chapter 5: enemies can still be made out in the storm
 - [ ] Listen to each gun, the echo, the wind, the kill sound and the heartbeat
@@ -75,12 +77,28 @@ Then the extra missions and helicopters:
 - [ ] Extra 2: heavy gun hands, aim, overheating, and hitting men behind the near boulders
 - [ ] Extra 2: `Y` Bofors calls land where you aim
 - [ ] Extra 2: the wave difficulty
-- [ ] Extra 2: dummy, staff car drive, explosion, flying cap
+- [ ] Extra 2: cap, sacks and car; the car rolling downhill, the explosion, the cap on the road
 - [ ] Extra 2: both gully fights, the landing ground, the Cheetah ending
 - [ ] Die once in each part of both missions: the restart is right
 - [ ] Skip each cutscene (Space or E; hold Enter in the scenes with choices): play continues properly
 - [ ] Helicopter scenes in Chapters 1, 2, 3, 4 and 6
 - [ ] Chapter 5 still unlocks after Chapter 4 without playing the extras
+
+Then the new story:
+- [ ] Every cutscene: the speaker is in the picture, and the map or notebook page does not cover them
+- [ ] Chapter 3: dark, but light enough to find the way
+- [ ] Chapters 4, 5 and 6: the others come up the ropes properly
+- [ ] Chapter 6: the difficulty of the three attacks, the box of belts, the rope, the two bunkers, the last scene with Thapa
+- [ ] Epilogue: five short scenes, then two names to write
+- [ ] Menu and loading screen: the history note fits on the screen
+
+## Story facts
+- Squad: Lt. Sameer Rao (new officer), Havildar Thapa (Arjun calls him "ustad"), Naik Joseph (medic, Alappuzha), Imran (radio, Malerkotla), Sepoy Arjun Singh (near Kharar; grandfather from Lahore). From Chapter 4 also Naik Negi (Uttarkashi) and Sepoy Rawat (Pauri).
+- They never win a peak alone: the real battalion does, and is named.
+- Joseph is wounded on 13 June and lives. Rao is hit in the leg on 20 June, stays at the base in both extras and climbs again on 3 July. Negi and Imran are killed on 4 July, Rawat and Thapa on 7 July.
+- The wedding is on 21 July. The bus from Dras is on the 18th. Arjun visits Imran's and Thapa's families first and is home on the 26th.
+- Lines that come back: "Never be alone up here", "Press first, then tie", the ten rupees Thapa owes Imran, Negi's rope, counting the men.
+- Real people may be named, but are never given invented words.
 
 ## Where to change the balance
 | What | Where |
@@ -122,6 +140,6 @@ Then the extra missions and helicopters:
 ## Next steps
 1. Play through the test list and note what is wrong.
 2. Fix those problems.
-3. Commit, when the user asks.
+3. Commit, when the user asks. The story rewrite is the part that is not saved in git yet.
 4. Record the new voices, when the user agrees.
 5. Delete the files the game no longer loads (listed in README.md), when the user agrees.

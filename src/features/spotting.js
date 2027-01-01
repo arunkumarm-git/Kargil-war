@@ -61,7 +61,7 @@ export class SpottingFeature {
           <div id="bino-lock-bar" class="hidden"><span id="bino-lock-fill"></span></div>
           <div id="bino-range">RNG ---m · 10×</div>
         </div>
-        <div id="bino-hint">Scan ridge for smoke, antenna &amp; glint · Toggle crouch (<kbd>C</kbd>) · Press <kbd>B</kbd> to lower</div>
+        <div id="bino-hint">Look for smoke, a mast, the flash of a lens · Crouch <kbd>C</kbd> · Lower <kbd>B</kbd></div>
       </div>
       <div id="exposure-hud" class="hidden">
         <div class="alt-row"><span>SPOTTED RISK</span><span id="exp-pct">0%</span></div>
@@ -293,7 +293,7 @@ export class SpottingFeature {
             this._flashTimer = 0.14;
           }
           this.hud.showToast(
-            `Photo Logged: ${lockingTarget.label} (${this.spottedCount()}/${this.targets.length})`,
+            `Marked: ${lockingTarget.label}`,
             2.2
           );
           if (this.spottedCount() === this.targets.length && !this.allFired) {

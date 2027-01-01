@@ -79,8 +79,8 @@ export const WEAPON_LIST = [
   {
     id: 'rl1',
     slot: 4,
-    name: 'RL-1 Launcher',
-    role: 'ANTI-ARMOR / AA',
+    name: 'Carl Gustaf 84mm',
+    role: 'ROCKET LAUNCHER',
     requiresPickup: true,
     isRocket: true,
     damage: 160,

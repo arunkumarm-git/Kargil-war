@@ -49,6 +49,16 @@ export const ATMOSPHERE_PRESETS = {
       grade: { ...NEUTRAL, slope: [1, 1, 0.99], offset: [-0.010, -0.002, 0.012], saturation: 1.05, vignette: 0.28 },
     },
   },
+  // Light enough to see by, the sun still behind the ridges
+  firstLight: {
+    elevation: 25, azimuth: 118, disc: 1.1, cover: 0.46,
+    mist: 26, snow: 650, drift: 14, dust: [1, 1, 1], ground: [0.33, 0.31, 0.28],
+    look: {
+      sun: [1.5, 1.42, 1.4], zenith: [0.060, 0.105, 0.215], horizon: [0.25, 0.305, 0.40], glow: [0.86, 0.60, 0.42], halo: [0.30, 0.20, 0.13],
+      disc: [0, 0, 0], valley: [0.27, 0.31, 0.38], density: 0.0036, thinning: 0.055, exposure: 1.3, shafts: 0.15, cloudShade: 0.3, stars: 0.1,
+      grade: { ...NEUTRAL, slope: [1, 1, 1.01], offset: [-0.010, -0.001, 0.014], saturation: 1.0, vignette: 0.30 },
+    },
+  },
   // Last light, with the first stars out
   dusk: {
     elevation: 17, azimuth: 274, disc: 1.15, cover: 0.48,
@@ -122,6 +132,7 @@ export class AtmosphereSystem {
     this.mist = this.snow = this.spindrift = null;
     this.reflections = null;
     this.gloom = 0; // 1 deep inside a tunnel
+    this.whiteout = 0; // 1 when the snow blows as thick as it can
 
     this.gustTime = 0;
     this.currentGust = 0.65;
@@ -136,10 +147,13 @@ export class AtmosphereSystem {
 
   /* A preset's look, with the skylight it gives when the sun stands where it does now. */
   _resolve(name, density = null) {
-    const { look, ground } = ATMOSPHERE_PRESETS[name];
-    return { ...look, density: density ?? look.density, ...projectSky(look, this.sunDir, ground) };
+    const { look, ground, moon } = ATMOSPHERE_PRESETS[name];
+    const seen = { ...look, density: density ?? look.density, ...projectSky(look, this.sunDir, ground) };
+    if (moon && this._request[1].moonless) Object.assign(seen, { disc: [0, 0, 0], halo: [0, 0, 0], sun: look.sun.map((c) => c * 0.8) });
+    return seen;
   }
 
+  /* moonless: a night lit by the stars alone. */
   apply(presetName = 'goldenHour', options = {}) {
     const { heightAt = () => 0, quality = 'high', snowOverride = null, fogDensityOverride = null, fogBaseY = 0 } = options;
     this.clear();
@@ -211,7 +225,8 @@ export class AtmosphereSystem {
       AIR[uniform].value.fromArray(look[key]);
     }
     AIR.uHaze.value.y = look.thinning;
-    AIR.uHaze.value.z = look.density;
+    this._density = look.density;
+    this.setWhiteout(this.whiteout);
     SUNLIGHT.uCloudShade.value.z = look.cloudShade;
     this._power = Math.max(...look.sun);
     this.sunLight.color.fromArray(look.sun).multiplyScalar(1 / this._power);
@@ -230,11 +245,12 @@ export class AtmosphereSystem {
     this.clouds?.material.uniforms.uTint.value.setRGB(...[0, 1, 2].map((i) => lit(look, i) / lit(this._base, i)));
   }
 
-  /* Turns the light part of the way (0 to 1) to another preset's, as when dawn breaks. The sun stays put. */
-  blendTo(presetName, share) {
+  /* Turns the light part of the way (0 to 1) to another preset's, as when dawn breaks: from the one the chapter
+     applied, or from `from`. The sun stays put. */
+  blendTo(presetName, share, from = null) {
     if (!this._base) return;
-    const to = (this._looks[presetName] ??= this._resolve(presetName));
-    this._show(blend(this._base, to, THREE.MathUtils.clamp(share, 0, 1)));
+    const look = (name) => (this._looks[name] ??= this._resolve(name));
+    this._show(blend(from ? look(from) : this._base, look(presetName), THREE.MathUtils.clamp(share, 0, 1)));
   }
 
   /* Shuts out daylight and weather as the viewer goes underground: 0 outside, 1 deep inside. */
@@ -243,6 +259,12 @@ export class AtmosphereSystem {
     this.sunLight.intensity = this._power * (1 - gloom * 0.6);
     this.skyLight.intensity = 1 - gloom * 0.7;
     for (const o of [this.snow, this.mist, this.spindrift]) if (o) o.visible = gloom < 0.5;
+  }
+
+  /* Snow blown so thick that a man sees twenty metres: 0 none, 1 the worst of it. The wind rises with it. */
+  setWhiteout(share) {
+    this.whiteout = share;
+    AIR.uHaze.value.z = this._density + share * share * 0.36;
   }
 
   /* Keeps the shadow map over what the camera sees: around the target and some way ahead. */
@@ -270,7 +292,7 @@ export class AtmosphereSystem {
   update(dt) {
     this.gustTime += dt;
     const t = this.gustTime;
-    this.currentGust = THREE.MathUtils.clamp(0.52 + 0.34 * Math.sin(t * 0.42) + 0.28 * Math.sin(t * 1.13) * Math.sin(t * 0.27), 0.18, 1.35);
+    this.currentGust = THREE.MathUtils.clamp(0.52 + 0.34 * Math.sin(t * 0.42) + 0.28 * Math.sin(t * 1.13) * Math.sin(t * 0.27), 0.18, 1.35) + this.whiteout * 0.6;
     this.currentWindX = 3.2 + this.currentGust * 8.4;
     this.currentWindZ = 0.8 + this.currentGust * 2.6;
     KargilGraphics.wind.value = 0.45 + this.currentGust * 0.9;
@@ -291,7 +313,7 @@ export class AtmosphereSystem {
     this.reflections = this.sunLight = this.skyLight = null;
     this.dome = this.stars = this.clouds = null;
     this.mist = this.snow = this.spindrift = null;
-    this.gloom = 0;
+    this.gloom = this.whiteout = 0;
     this._base = this._request = null;
   }
 

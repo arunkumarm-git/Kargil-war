@@ -1,7 +1,8 @@
 /* Chapter 1 v2: The Shepherd's Warning (May 1999)
-   Inspired respectfully by Tashi Namgyal's 3 May 1999 Batalik/Garkhon sighting
-   and the early-May reconnaissance patrols that uncovered entrenched ridge bunkers.
-   Fictional squad (Arjun, Thapa, Rao, Imran) per story.txt.
+   Based on what Tashi Namgyal saw above Garkhon, Batalik, on 3 May 1999 (men breaking stones and
+   clearing snow) and on the first patrols, which expected a handful of men and met dug-in soldiers.
+   The squad and the shepherd in the game are invented. Thapa and Arjun are the two scouts who go
+   ahead; Rao, Imran and the rest hold the outpost and the bridge behind them.
 
    5-Act Real-Scale Mission (340m x 510m mountain map):
    Act I   — Opening Cutscene: Shepherd with yak & goats arrives at valley outpost (zero enemies visible!)
@@ -23,10 +24,10 @@ import { SpottingFeature } from '../features/spotting.js';
 import { AltitudeStamina } from '../features/altitude.js';
 import { CarryFeature } from '../features/carry.js';
 import { BriefingMap } from '../features/briefing-map.js';
+import { NotebookCard } from '../features/notebook-card.js';
 import { RiverRescue } from '../features/river-rescue.js';
 import { AirSupport } from '../features/air-support.js';
 import { flicker } from '../core/flashes.js';
-import { linear } from '../core/particles.js';
 import { buildSheepfold, foldMask, playSheepfoldScene } from './ch01-sheepfold.js';
 
 function trailCenterX(z) {
@@ -418,11 +419,40 @@ function createBreathPool(world) {
 const BOUNDS = { minX: -66, maxX: 40, minZ: -120, maxZ: 249 }; // Where the player can go
 const nearStream = (x, z) => riverDistance(x, z) < 16;
 
+const ARJUN = 'Sepoy Arjun Singh';
+const THAPA = 'Havildar Thapa';
+
+/* What they talk about on the way up: [speaker, line, seconds]. Each part starts once, when Arjun passes z. */
+const WALK = [
+  { z: 222.5, lines: [
+    ['Imran (Radio)', 'Radio check. If you need anything, say my name. I am always listening.', 4],
+    [ARJUN, 'Why do you need the name of my village, ustad?', 3],
+    [THAPA, 'So that I know where to send the letter. Let us keep that page empty.', 4.4],
+  ] },
+  { z: 196, lines: [
+    [THAPA, 'Remember this bridge. It is the only way over the Jubbar.', 3.6],
+    [ARJUN, 'And if it goes, ustad?', 2.2],
+    [THAPA, 'Then you swim. I never learned.', 2.8],
+  ] },
+  { z: 130, lines: [
+    [ARJUN, 'My sister is getting married on the twenty-first of July, ustad. I have asked for leave.', 4.6],
+    [THAPA, 'July is a long way off. Do this properly and I will put you on the bus myself.', 4.4],
+  ] },
+  { z: 64, lines: [[THAPA, 'Pace your breathing up the switchbacks. Keep eyes on the snow.', 4.2]] },
+];
+
+/* Said as each position is found, whichever comes first. The fourth starts the retreat. */
+const FOUND = [
+  [ARJUN, 'There. A stone wall, and men behind it.', 3],
+  [THAPA, 'A second one. That is more than a few men with rifles. Keep looking.', 4],
+  [ARJUN, 'Another. Ustad, how many are there?', 3],
+];
+
 export default {
   id: 'ch01-shepherds-warning',
   label: 'CH 1',
   title: "The Shepherd's Warning",
-  date: 'May 1999',
+  date: '3 May 1999',
   atmosphere: 'dawn',
   fogDensityOverride: 0.0038,
   windLevel: 0.085,
@@ -430,7 +460,7 @@ export default {
   allowEnemyFire: false,
   endingLine: 'Havildar Thapa: "Those bunkers were not built in a day."',
   historicalNote:
-    'Historical Context: Inspired by the 3 May 1999 sighting in the Batalik/Garkhon sector by local shepherd Tashi Namgyal — who alerted an Indian Army outpost after spotting armed men building stone positions with no tracks from the Indian side — and the early May reconnaissance patrols that uncovered the fortified intrusion ahead of Operation Vijay. Light HAL Cheetah helicopters, able to work in the thin mountain air, flew reconnaissance, rescue and casualty evacuation sorties throughout the war. The squad shown here (Arjun, Thapa, Rao, Imran) is fictional.',
+    'What really happened: on 3 May 1999 Tashi Namgyal, a shepherd from Garkhon in the Batalik sector, was looking for a lost yak when he saw men breaking stones and clearing snow on the heights. He told the soldiers of 3 Punjab. Both armies used to leave their highest posts empty in winter, and about 130 of them had been occupied. The first patrols expected a handful of men. Captain Saurabh Kalia and five men of 4 Jat were captured on patrol near Kaksar in the middle of May. Their bodies were returned on 9 June. Invented for the game: Arjun and his squad, the shepherd shown here, the bridge and the fight on the way down.',
 
   surfaceAt(x, z) {
     const b = this._bridge;
@@ -584,6 +614,13 @@ export default {
     world.add(imran);
     this._imran = imran;
 
+    // The rest of the section, watching the valley from behind the sandbags
+    this._section = [[-4.6, 226.9], [-2.4, 227.0], [5.6, 226.6]].map(([x, z]) => {
+      const man = placeOnTerrain(createSoldier('sepoy', 'insas'), H, x, z, Math.PI);
+      world.add(man);
+      return man;
+    });
+
     // Herd: Quaternius Bull (tinted Yak) + Alpaca (mountain goats)!
     this._animals = [];
     const yak = placeOnTerrain(createYakAsset(), H, -6.2, 231.2, 1.1);
@@ -625,19 +662,19 @@ export default {
     this._clues = [
       {
         id: 'clue-tracks',
-        label: 'North-Only Boot Prints',
+        label: 'Boot prints',
         pos: new THREE.Vector3(trailCenterX(28) + 1.8, H(trailCenterX(28) + 1.8, 28), 28),
         inspected: false,
         mesh: createClueMarker('tracks'),
-        line: 'Fresh snow-cleared boot prints coming down from the north crest — none climbed from our side.',
+        line: 'Boot prints, down from the north crest. They turned west here, towards the old sheepfold. Not one set goes up from our side.',
       },
       {
         id: 'clue-ration',
-        label: 'Discarded Ration Tin & Rope Stake',
+        label: 'Ration tin and climbing stake',
         pos: new THREE.Vector3(trailCenterX(2) - 2.0, H(trailCenterX(2) - 2.0, 2), 2),
         inspected: false,
         mesh: createClueMarker('ration'),
-        line: 'Weathered tins and cut climbing stakes. They have been up here for weeks — not days.',
+        line: 'The tin has rusted through, and the stake has stood in old snow. They have been up here for weeks, not days.',
       },
     ];
     this._clues.forEach((c) => {
@@ -798,6 +835,7 @@ export default {
     this.spotting = new SpottingFeature(featureHud, camera, player, input, hud, audio);
     this.carry = new CarryFeature(world, player, input, hud, audio);
     this.briefingMap = new BriefingMap(featureHud, input, audio);
+    this.notebook = new NotebookCard(featureHud, audio);
     this.river = new RiverRescue({ mountEl: featureHud, world, player, input, hud, audio, water, rapidsX: RIVER.rapidsX });
     this.spotting.setTargets(
       [
@@ -819,10 +857,11 @@ export default {
     checkpoints.add({ id: 'cp-switchback', label: 'Switchback Cairns', x: trailCenterX(32), z: 32, radius: 4.5, heightAt: H });
     checkpoints.add({ id: 'cp-spur', label: 'High Recon Spur', x: 0, z: -12, radius: 4.5, heightAt: H });
     checkpoints.add({ id: 'cp-bridge', label: 'Jubbar Stream Bridge', x: trailCenterX(200), z: 200.5, radius: 4.5, heightAt: H });
-    checkpoints.captureSnapshot('cp-outpost', player, combat, this.getCheckpointData());
 
     // State
     this.phase = 'intro'; // intro | prep | climb | spot | ambush | retreat | ending | done
+    this.walked = 0; // Parts of WALK already said
+    this.found = 0; // Positions already talked about
     this.prepDone = { radio: false, kit: false };
     this.bridgeAmmoUsed = false;
     this.smokeDeployedOnEscape = false;
@@ -839,8 +878,9 @@ export default {
     this.mortarShoutCooldown = 0;
     this.coverFireTimer = 0.35;
     this.shepherdPose = 'warn';
+    checkpoints.captureSnapshot('cp-outpost', player, combat, { ...this.getCheckpointData(), phase: 'prep' });
 
-    hud.setChapterMeta('CH 1 · THE SHEPHERD\'S WARNING', 'Valley Outpost — 3 May 1999', '');
+    hud.setChapterMeta('CH 1 · THE SHEPHERD\'S WARNING', 'Outpost above Batalik, 3 May 1999', '');
 
     // === ACT I + ACT II: OPENING SHEPHERD + HQ RADIO ORDER CUTSCENES ===
     const sy = H(-1.6, 232.5);
@@ -855,7 +895,7 @@ export default {
           fromLook: new THREE.Vector3(-6.2, sy + 1.0, 231.2),
           toLook: new THREE.Vector3(-1.4, sy + 1.5, 232.5),
           speaker: 'Local Shepherd',
-          text: 'Sahib, listen! I went looking for my yak above the Jubbar stream — men are digging stone walls up in the snow.',
+          text: 'Sahib, I lost a yak. I climbed above the Jubbar stream to look for him, and there are men up there. Six of them, breaking stones and clearing the snow.',
           onStart: () => {
             this.shepherdPose = 'warn';
             audio.setWind(0.07, 360);
@@ -869,11 +909,23 @@ export default {
           fromLook: new THREE.Vector3(-1.6, sy + 1.5, 232.5),
           toLook: new THREE.Vector3(-1.6, sy + 2.5, 213.0),
           speaker: 'Local Shepherd',
-          text: 'They had heavy rifles and wore no army mark I know. And there are NO footprints leading up from our side.',
+          text: 'They carry rifles, and they are not your men. There is not one footprint going up from our side.',
           onStart: () => {
             this.shepherdPose = 'point';
             shepherd.rotation.y = Math.PI;
           },
+        },
+        {
+          // Thapa has done this for twenty years
+          duration: 4.6,
+          fov: 42,
+          fromPos: new THREE.Vector3(-0.7, sy + 1.72, 231.3),
+          toPos: new THREE.Vector3(-0.4, sy + 1.66, 231.5),
+          fromLook: new THREE.Vector3(1.5, sy + 1.45, 232.8),
+          toLook: new THREE.Vector3(1.5, sy + 1.45, 232.8),
+          speaker: THAPA,
+          text: 'Every winter both armies come down from the high posts. Every spring we go back up. This year somebody went up first.',
+          onUpdate: (_t, localT) => thapa.userData.setPose('idle', localT, 0.03),
         },
         {
           duration: 4.6,
@@ -883,7 +935,7 @@ export default {
           fromLook: new THREE.Vector3(-4.6, ry + 1.2, 234.9),
           toLook: new THREE.Vector3(-3.4, ry + 1.35, 234.5),
           speaker: 'Battalion HQ (Radio)',
-          text: '[STATIC] Copy your report. Expect 4 to 6 winter infiltrators. Send a light recon patrol to verify and log coordinates.',
+          text: '[STATIC] Understood. Most likely four or five men who crossed over in the winter. Send a patrol to find them and count them. Do not start a fight.',
           onStart: () => {
             audio.play('radioCall');
             imran.userData.setPose('radio', 0, 0.1);
@@ -891,12 +943,12 @@ export default {
             if (this.briefingMap) {
               this.briefingMap.showCutsceneOverlay({
                 kicker: 'BATALIK SECTOR · 3 MAY 1999',
-                title: 'RECON PATROL — MISSION PLAN',
+                title: 'PATROL TO THE JUBBAR SPUR',
                 steps: [
-                  'Inspect Radio Map & pick up Recon Kit at OP-1.',
-                  'Climb switchbacks past Jubbar Bridge (2 clues).',
-                  'Crouch/Prone at spur & spot <strong>4 bunkers [B]</strong>.',
-                  'Pop <strong>Smoke [T]</strong> under fire & bring every man home!',
+                  'Study the map and collect the binoculars.',
+                  'Cross the Jubbar and climb to the spur.',
+                  'Search the ridge across the gorge <strong>[B]</strong>.',
+                  'Come back and report. If they see you, use <strong>smoke [T]</strong>.',
                 ],
               });
             }
@@ -910,20 +962,41 @@ export default {
           fromLook: new THREE.Vector3(0.0, sy + 1.6, 223.0),
           toLook: new THREE.Vector3(0.0, sy + 7.5, 179.0),
           speaker: 'Lt. Sameer Rao',
-          text: 'Do NOT get pinned in a frontal fight. Check the radio map and kit crate, Arjun — then follow Thapa north.',
+          text: 'Thapa, take Arjun and go ahead. Two men are harder to see than ten. I will hold the outpost and the bridge with the rest.',
           onStart: () => {
+            this.briefingMap?.hideCutsceneOverlay();
             imran.userData.setPose('idle', 0, 0.1);
             rao.rotation.y = 0.2;
+          },
+        },
+        {
+          // Over Arjun's shoulder. The notebook goes through the whole story
+          duration: 3.8,
+          fov: 42,
+          fromPos: new THREE.Vector3(-0.2, sy + 1.74, 235.2),
+          toPos: new THREE.Vector3(0.1, sy + 1.68, 235.0),
+          fromLook: new THREE.Vector3(1.4, sy + 1.4, 232.9),
+          toLook: new THREE.Vector3(1.45, sy + 1.42, 232.85),
+          speaker: THAPA,
+          text: 'Blood group and village, Arjun. Every man I take up goes in this notebook.',
+          onStart: () => {
+            thapa.rotation.y = -0.98;
+            this.notebook.open('Lt. Rao’s men, May 1999', [['Nk Joseph', 'B+ · Alappuzha, Kerala'], ['Imran', 'O+ · Malerkotla, Punjab']]);
+          },
+          onUpdate: (_t, localT) => {
+            thapa.userData.setPose('idle', localT, 0.03);
+            this.notebook.writeOver([['Sep Arjun Singh', 'O+ · near Kharar, Punjab']], localT, 2.2);
           },
         },
       ],
       {
         onComplete: () => {
           if (this.briefingMap) this.briefingMap.hideCutsceneOverlay();
+          this.notebook.close();
           this.phase = 'prep';
           this.shepherdPose = 'idle';
           hud.showIntro('CH 1', "The Shepherd's Warning", '3 May 1999 · Batalik Sector');
-          hud.setObjective('Prepare at Outpost: inspect Radio/Map & pick up Recon Kit, then exit Gate.', 'PREP: 0 / 2');
+          hud.setObjective('Get ready: study the map at the radio, and collect your binoculars', 'READY: 0 / 2');
         },
       }
     );
@@ -953,10 +1026,10 @@ export default {
           toPos: new THREE.Vector3(-0.4, by + 4.8, -68.0),
           fromLook: new THREE.Vector3(0, by + 2.2, -91.0),
           toLook: new THREE.Vector3(0, by + 2.0, -91.0),
-          speaker: wasExposed ? 'Havildar Thapa' : 'Imran (Radio)',
+          speaker: THAPA,
           text: wasExposed
-            ? 'We are spotted! Red flare up — break contact and sprint back down to the outpost!'
-            : '[STATIC] Coordinates logged — WAIT, that is a full platoon! Break contact NOW!',
+            ? 'They have seen us. Down the hill, Arjun. Now!'
+            : 'Four positions, each one covering the next. These are soldiers, not a few raiders. We go down, now.',
           onStart: () => {
             audio.play('enemyShot', { pos: { x: 0, y: by, z: -90 } });
             combat.spawnFlare(new THREE.Vector3(0, by, -90));
@@ -975,8 +1048,8 @@ export default {
           this.smokeDeployedOnEscape = false;
           combat.blackboard.exposedDeadlyFire = true; // Deadly accurate ridge fire until you pop SMOKE [T]!
           this.mortarTimer = 2.4;
-          hud.showToast('EXPOSED! Press [T] to throw SMOKE or die on the ridge!', 4.5);
-          hud.queueSubtitle('Havildar Thapa', 'Heavy plunging fire! Throw smoke with T NOW to break their sightline and run!', 4.8);
+          hud.showToast('They can see you. Press [T] to throw smoke', 4.5);
+          hud.queueSubtitle(THAPA, 'Smoke, Arjun! Put it between us and the ridge, then run!', 4);
           ctx.input.requestPointerLock();
         },
       }
@@ -1021,41 +1094,36 @@ export default {
         this.mortarTimer = 5;
         combat.blackboard.exposedDeadlyFire = false;
         checkpoints.captureSnapshot('cp-sheepfold-clear', player, combat, this.getCheckpointData());
-        hud.showToast('The patrol is broken. It is a long way down the valley to the bridge. Run!', 3.5);
+        hud.showToast('The patrol has gone. Get down the valley to the bridge', 3.5);
+        hud.queueSubtitle('Imran (Radio)', 'I can hear the firing, ustad. Lieutenant sahib has every rifle on the bridge. Come home.', 4.8);
         ctx.input.requestPointerLock();
       },
     });
   },
 
+  /* One man at a time on the bridge, and Thapa goes first. A mortar shell lands on it. */
   _playThapaHitCutscene(ctx) {
     if (this.thapaHitTriggered) return;
     this.thapaHitTriggered = true;
-    const { world, cutscene, ballistics, audio, combat, checkpoints, player } = ctx;
+    const { cutscene, ballistics, audio, combat, checkpoints, player } = ctx;
     const water = this._water;
 
     const bx = trailCenterX(189);
     const bz = 187.5;
     const by = this._H(bx, bz);
-
-    // Freeze Thapa on the wooden bridge deck for the dramatic movie hit shot!
+    const thapa = this._thapa;
     if (this._thapaAlly) this._thapaAlly.active = false;
-    this._thapa.position.set(bx, by, bz);
-    this._thapa.rotation.set(0, Math.PI, 0);
-    this._thapa.userData.setPose('sprint', 0, 0.1);
+    thapa.position.set(bx, this._H(bx, 181.4), 181.4);
+    thapa.rotation.set(0, 0, 0); // Facing the river
+    thapa.userData.setPose('crouch', 0, 0.1);
 
-    // Track cinematic slow-mo bullet streak flying down from the distant heights!
-    const shotFrom = new THREE.Vector3(0, this._H(0, -88) + 3.0, -88);
-    const shotTo = new THREE.Vector3(bx + 0.1, by + 1.25, bz);
-    const tracer = { head: new THREE.Vector3(), tail: new THREE.Vector3() };
-    let impactTriggered = false;
-
-    // Arjun is still on the enemy side of the bridge when it goes
-    const north = new THREE.Vector3(bx + 1.0, this._H(bx + 1.0, 181.5), 181.5);
+    // Arjun waits on the enemy side for his turn
+    const north = new THREE.Vector3(bx + 1.0, this._H(bx + 1.0, 180.6), 180.6);
     const edge = new THREE.Vector3(bx + 1.2, this._bridge.deckY, 184.0);
     const arjun = player.mesh;
     const standArjun = (at, pose) => {
       arjun.position.copy(at);
-      arjun.rotation.set(0, 0, 0); // Facing the river
+      arjun.rotation.set(0, 0, 0);
       arjun.userData.setPose(pose, 0, 0.1);
     };
     standArjun(north, 'crouch');
@@ -1068,50 +1136,19 @@ export default {
     cutscene.play(
       [
         {
-          duration: 3.4,
+          duration: 3.8,
           fov: 40,
-          fromPos: new THREE.Vector3(bx - 4.2, by + 1.5, bz + 5.8),
-          toPos: new THREE.Vector3(bx - 2.6, by + 1.15, bz + 3.6),
-          fromLook: new THREE.Vector3(bx, by + 1.35, bz),
-          toLook: new THREE.Vector3(bx, by + 1.25, bz),
-          speaker: 'Havildar Thapa',
-          text: 'Bridge is covered — keep sprinting, Arjun! Go, go—',
-          onStart: () => {
-            audio.play('enemyShot');
-          },
+          fromPos: new THREE.Vector3(bx - 1.3, by + 1.6, 194.2),
+          toPos: new THREE.Vector3(bx - 1.1, by + 1.4, 192.6),
+          fromLook: new THREE.Vector3(bx + 0.2, by + 1.0, 181.8),
+          toLook: new THREE.Vector3(bx, by + 1.2, bz),
+          speaker: THAPA,
+          text: 'One man at a time on the bridge. I go first. Cover me.',
           onUpdate: (_total, localT) => {
-            // Animate slow-motion red tracer beam descending visibly from ridge into Thapa!
-            if (localT > 0.95 && localT < 1.85) {
-              const u = (localT - 0.95) / 0.9;
-              tracer.head.lerpVectors(shotFrom, shotTo, u);
-              tracer.tail.lerpVectors(shotFrom, shotTo, Math.max(0, u - 0.035));
-              ballistics.particles.streak(tracer.tail, tracer.head, 0.03, linear(0xff4632), 9);
-            }
-            if (!impactTriggered && localT > 1.85) {
-              impactTriggered = true;
-              audio.play('hurt');
-              audio.play('bulletWhiz');
-              ballistics.spawnImpact(shotTo, 'flesh');
-              this._thapa.userData.triggerFlinch(1.4);
-              this._thapa.userData.setPose('wounded', 0, 0.25);
-            }
-            if (impactTriggered) {
-              this._thapa.userData.setPose('wounded', localT, 0.04);
-              ctx.camera.position.x += Math.sin(localT * 60) * 0.06 * Math.max(0, 2.5 - localT);
-            }
-          },
-        },
-        {
-          duration: 3.4,
-          fov: 38,
-          fromPos: new THREE.Vector3(bx + 2.4, by + 0.9, bz + 2.6),
-          toPos: new THREE.Vector3(bx + 1.8, by + 0.78, bz + 2.1),
-          fromLook: new THREE.Vector3(bx, by + 0.65, bz),
-          toLook: new THREE.Vector3(bx, by + 0.75, bz),
-          speaker: 'Sepoy Arjun Singh',
-          text: 'THAPA!! Hold on, Havildar sahib — I am right here!',
-          onUpdate: (_total, localT) => {
-            this._thapa.userData.setPose('wounded', localT, 0.03);
+            const z = THREE.MathUtils.clamp(181.4 + (localT - 1.6) * 3.4, 181.4, bz);
+            thapa.position.set(bx, this._H(bx, z), z);
+            thapa.userData.setPose(z > 181.4 && z < bz ? 'sprint' : 'crouch', localT, 0.03);
+            arjun.userData.setPose('crouchAim', localT, 0.03);
           },
         },
         {
@@ -1122,9 +1159,13 @@ export default {
           toPos: new THREE.Vector3(bx + 11.5, water.level + 2.1, 193.4),
           fromLook: new THREE.Vector3(bx, by + 0.6, 187.5),
           toLook: new THREE.Vector3(bx + 1.5, by - 0.8, 188.2),
-          speaker: 'Havildar Thapa',
-          text: 'Shells! Stay off the bridge, Arjun! Stay back—',
-          onStart: () => audio.play('mortarWhistle'),
+          speaker: THAPA,
+          text: 'Shell! Stay back, Arjun!',
+          onStart: () => {
+            thapa.position.copy(shotGround);
+            thapa.rotation.y = Math.PI; // Towards Arjun
+            audio.play('mortarWhistle');
+          },
           onUpdate: (_total, localT) => {
             if (!shellLanded && localT > 1.5) {
               shellLanded = true;
@@ -1132,17 +1173,18 @@ export default {
               ballistics.splash(bx + 0.5, water.level, 190.5, 3);
               audio.play('grenadeBoom', { pos: { x: bx, y: by, z: 190 } });
               audio.play('crateBreak');
+              audio.play('hurt');
               this._breakBridge(ctx, true);
             }
             if (!shellLanded) {
-              this._thapa.userData.setPose('wounded', localT, 0.03);
+              thapa.userData.setPose('crouch', localT, 0.03);
               return;
             }
             const u = Math.min(1, (localT - 1.5) / 0.9);
-            this._thapa.position.lerpVectors(shotGround, fallTo, u);
-            this._thapa.position.y += Math.sin(u * Math.PI) * 1.6;
-            this._thapa.rotation.y += 0.05;
-            this._thapa.userData.setPose('drown', localT, 0.03);
+            thapa.position.lerpVectors(shotGround, fallTo, u);
+            thapa.position.y += Math.sin(u * Math.PI) * 1.6;
+            thapa.rotation.y += 0.05;
+            thapa.userData.setPose('drown', localT, 0.03);
             if (u >= 1) {
               if (!thapaHitWater) {
                 thapaHitWater = true;
@@ -1150,8 +1192,8 @@ export default {
                 audio.play('splash');
               }
               const t = localT - 2.4;
-              this._thapa.position.x = fallTo.x + t * RIVER.current;
-              this._thapa.position.y = water.level - 1.5 - Math.sin(Math.min(1, t) * Math.PI) * 0.6;
+              thapa.position.x = fallTo.x + t * RIVER.current;
+              thapa.position.y = water.level - 1.5 - Math.sin(Math.min(1, t) * Math.PI) * 0.6;
             }
             const shake = 0.16 * Math.max(0, 1 - (localT - 1.5));
             ctx.camera.position.x += Math.sin(localT * 61) * shake;
@@ -1166,13 +1208,13 @@ export default {
           toPos: new THREE.Vector3(bx + 16.5, water.level + 0.8, 192.6),
           fromLook: new THREE.Vector3(bx + 6, water.level + 0.1, 189.4),
           toLook: new THREE.Vector3(bx + 11.5, water.level + 0.1, 190.2),
-          speaker: 'Havildar Thapa',
-          text: 'My arm… the bullet… I cannot swim! Arjun!',
+          speaker: THAPA,
+          text: 'My arm… Arjun! I cannot swim!',
           onUpdate: (_total, localT) => {
             const x = bx + 6 + localT * RIVER.current;
-            this._thapa.position.set(x, water.level - 1.5 - Math.max(0, Math.sin(localT * 1.9)) * 0.28, riverZ(x));
-            this._thapa.rotation.y += 0.006;
-            this._thapa.userData.setPose('drown', localT, 0.02);
+            thapa.position.set(x, water.level - 1.5 - Math.max(0, Math.sin(localT * 1.9)) * 0.28, riverZ(x));
+            thapa.rotation.y += 0.006;
+            thapa.userData.setPose('drown', localT, 0.02);
           },
         },
         {
@@ -1183,8 +1225,8 @@ export default {
           toPos: new THREE.Vector3(bx + 7.5, water.level + 1.3, 190.4),
           fromLook: new THREE.Vector3(edge.x, edge.y + 0.8, edge.z),
           toLook: new THREE.Vector3(bx + 3, water.level + 0.2, 187.5),
-          speaker: 'Sepoy Arjun Singh',
-          text: 'Keep your head up, sahib! I am coming in!',
+          speaker: ARJUN,
+          text: 'Hold on, ustad! I am coming!',
           onStart: () => standArjun(edge, 'crouch'),
           onUpdate: (_total, localT) => {
             const u = THREE.MathUtils.clamp((localT - 0.9) / 0.75, 0, 1);
@@ -1245,13 +1287,13 @@ export default {
       z: riverZ(tx),
       easy: ctx.difficulty === 'standard',
       onGrab: () => {
-        hud.queueSubtitle('Sepoy Arjun Singh', 'I have you! Stop fighting me and breathe!', 3);
-        hud.showToast('Pull him to the SOUTH bank! Tap [SPACE] to keep his head up!', 4);
+        hud.queueSubtitle(ARJUN, 'I have you, ustad. Stop fighting me and breathe.', 3);
+        hud.showToast('Pull him to the south bank. Tap [SPACE] to keep his head up', 4);
       },
       onSaved: (sx) => this._playBankScene(ctx, sx),
       onLost: () => player.damage(9999, 0),
     });
-    hud.showToast('Swim! [W] towards Thapa, [Shift] for stronger strokes!', 4.5);
+    hud.showToast('Swim to Thapa with [W]. Hold [Shift] for stronger strokes', 4.5);
     ctx.input.requestPointerLock();
   },
 
@@ -1293,8 +1335,8 @@ export default {
           toPos: at(2.0, 2.1, 1.1),
           fromLook: at(-0.4, 0, 0.7),
           toLook: at(-0.4, 0, 0.6),
-          speaker: 'Sepoy Arjun Singh',
-          text: 'Breathe, sahib! Cough it up! You are on our side of the river now.',
+          speaker: ARJUN,
+          text: 'Breathe, ustad. Cough it out. We are on our side.',
           onStart: () => audio.play('gasp'),
           onUpdate: breathe,
         },
@@ -1305,8 +1347,8 @@ export default {
           toPos: at(1.2, 1.5, 0.9),
           fromLook: at(0, 0, 0.6),
           toLook: at(0, 0, 0.6),
-          speaker: 'Havildar Thapa',
-          text: 'You jumped in under shellfire… for one old man who cannot swim.',
+          speaker: THAPA,
+          text: 'I gave you an order. I said stay back.',
           onUpdate: breathe,
         },
         {
@@ -1317,7 +1359,7 @@ export default {
           fromLook: at(0, 0, 0.9),
           toLook: new THREE.Vector3(0, this._H(0, 225) + 1.6, 225),
           speaker: 'Lt. Sameer Rao',
-          text: 'Get him on your shoulder, Arjun! We are laying covering fire from the gate — GO!',
+          text: 'Arjun! Can you carry him? We will cover you from here. Go!',
           onStart: () => audio.play('radioCall'),
           onUpdate: breathe,
         },
@@ -1327,7 +1369,8 @@ export default {
         onComplete: () => {
           this._startThapaCarry(ctx);
           checkpoints.captureSnapshot('cp-bridge-rescue', player, combat, this.getCheckpointData());
-          hud.showToast('He is still bleeding! Hold [E] beside him (2s) to bandage & carry him!', 4.5);
+          hud.queueSubtitle(ARJUN, 'I did not hear it, ustad.', 2.4);
+          hud.showToast('He is bleeding. Hold [E] beside him to tie a dressing, then carry him', 4.5);
           ctx.input.requestPointerLock();
         },
       }
@@ -1349,9 +1392,9 @@ export default {
       dropoffRadius: 6.0,
       requireBandage: true,
       bandageDuration: 2.0,
-      onBandaged: () => hud.showToast('Field dressing tied — lifting Thapa!', 2.2),
+      onBandaged: () => hud.showToast('The dressing is tied', 2.2),
       onPickedUp: () => {
-        hud.queueSubtitle('Havildar Thapa', 'Move, Arjun… drop smoke if they pin us! Get us behind those sandbags!', 4.0);
+        hud.queueSubtitle(THAPA, 'Slowly. The stones are wet. Use smoke if they find the range.', 4.0);
       },
       onDelivered: () => {
         this.thapaRescued = true;
@@ -1361,19 +1404,29 @@ export default {
     });
   },
 
+  /* Arjun reports, Thapa asks for his notebook, and a Cheetah comes for him. */
   _playEndingScene(ctx) {
     if (this.phase === 'ending' || this.phase === 'done') return;
     this.phase = 'ending';
     this.allowEnemyFire = false;
-    const { cutscene, combat } = ctx;
+    const { cutscene, combat, player } = ctx;
     const ey = this._H(0, 227.5);
 
     this.carry.complete();
-    this._thapa.position.set(1.6, this._H(1.6, 227.5), 227.5);
-    this._thapa.rotation.set(0, Math.PI, 0);
-    this._thapa.userData.setPose('wounded', 0, 0.1);
-    const reconFrom = new THREE.Vector3(12, ey + 12, 252);
-    const reconTo = new THREE.Vector3(-4, ey + 34, 152);
+    const thapa = this._thapa;
+    thapa.position.set(1.6, this._H(1.6, 227.5), 227.5);
+    thapa.rotation.set(0, Math.PI, 0);
+    thapa.userData.setPose('wounded', 0, 0.1);
+    const arjun = player.mesh; // Kneeling beside him
+    arjun.position.set(2.9, this._H(2.9, 227.7), 227.7);
+    arjun.rotation.set(0, -1.72, 0);
+    arjun.userData.setPose('crouch', 0, 0.1);
+    const together = (_t, localT) => {
+      thapa.userData.setPose('wounded', localT, 0.03);
+      arjun.userData.setPose('crouch', localT, 0.03);
+    };
+    const flyIn = new THREE.Vector3(14, ey + 24, 262);
+    const hover = new THREE.Vector3(-1, this._H(-1, 214) + 1.2, 214);
 
     cutscene.play(
       [
@@ -1384,27 +1437,45 @@ export default {
           toPos: new THREE.Vector3(1.5, ey + 3.6, 236.0),
           fromLook: new THREE.Vector3(0, this._H(0, -91) + 2.0, -91),
           toLook: new THREE.Vector3(0, this._H(0, -91) + 5.0, -95),
-          speaker: 'Sepoy Arjun Singh',
-          text: 'The whole ridge is dug in… They were waiting for us. That was no patrol of five or six men.',
+          speaker: ARJUN,
+          text: 'Not six men, sir. Four bunkers that we could see, with machine guns, and a mortar behind the crest.',
           onStart: () => {
             combat.spawnFlare(new THREE.Vector3(0, this._H(0, -91), -91));
           },
-          onUpdate: (_t, localT) => {
-            this._thapa.userData.setPose('wounded', localT, 0.03);
-          },
+          onUpdate: together,
         },
         {
-          duration: 4.8,
+          duration: 3.2,
           fov: 42,
           fromPos: new THREE.Vector3(-0.2, ey + 1.5, 225.2),
-          toPos: new THREE.Vector3(0.4, ey + 1.45, 224.6),
-          fromLook: new THREE.Vector3(1.6, ey + 0.95, 227.5),
-          toLook: new THREE.Vector3(1.6, ey + 0.95, 227.5),
-          speaker: 'Havildar Thapa',
-          text: 'Those bunkers were not built in a day.',
-          onUpdate: (_t, localT) => {
-            this._thapa.userData.setPose('wounded', localT, 0.03);
-          },
+          toPos: new THREE.Vector3(0.1, ey + 1.45, 225.0),
+          fromLook: new THREE.Vector3(1.9, ey + 0.95, 227.5),
+          toLook: new THREE.Vector3(1.9, ey + 0.95, 227.5),
+          speaker: THAPA,
+          text: 'My notebook… is it ruined?',
+          onUpdate: together,
+        },
+        {
+          duration: 3.0,
+          fov: 36,
+          fromPos: new THREE.Vector3(0.6, ey + 1.35, 226.0),
+          toPos: new THREE.Vector3(0.7, ey + 1.3, 226.1),
+          fromLook: new THREE.Vector3(2.9, ey + 1.05, 227.7),
+          toLook: new THREE.Vector3(2.9, ey + 1.05, 227.7),
+          speaker: ARJUN,
+          text: 'Wet through, ustad. But I can read every name.',
+          onUpdate: together,
+        },
+        {
+          duration: 3.0,
+          fov: 38,
+          fromPos: new THREE.Vector3(0.4, ey + 1.2, 225.8),
+          toPos: new THREE.Vector3(0.5, ey + 1.15, 225.9),
+          fromLook: new THREE.Vector3(1.6, ey + 0.9, 227.5),
+          toLook: new THREE.Vector3(1.6, ey + 0.9, 227.5),
+          speaker: THAPA,
+          text: 'Pencil. Ink runs. Remember that.',
+          onUpdate: together,
         },
         {
           duration: 4.6,
@@ -1414,7 +1485,7 @@ export default {
           fromLook: new THREE.Vector3(-4.4, this._H(-4.4, 235.2) + 1.25, 235.2),
           toLook: new THREE.Vector3(-3.8, this._H(-4.4, 235.2) + 1.3, 234.8),
           speaker: 'Lt. Sameer Rao',
-          text: 'Battalion HQ, cancel routine patrol — Batalik is fortified! Alert the Dras convoy immediately!',
+          text: 'Battalion, this is Rao. They are dug in, with machine guns and mortars. These are soldiers, sir. Check every height we left for the winter.',
           onStart: () => {
             ctx.audio.play('radioCall');
             if (this._rao) {
@@ -1424,23 +1495,37 @@ export default {
           },
           onUpdate: (_t, localT) => {
             if (this._rao) this._rao.userData.setPose('radio', localT, 0.03);
-            this._thapa.userData.setPose('wounded', localT, 0.03);
+            together(_t, localT);
           },
         },
         {
-          // A Cheetah comes in over the outpost and heads for the ridge
+          // A Cheetah comes in over the outpost for Thapa
           duration: 7.0,
           fov: 52,
           fromPos: new THREE.Vector3(4.2, ey + 1.9, 235.0),
           toPos: new THREE.Vector3(3.4, ey + 2.2, 233.6),
-          fromLook: new THREE.Vector3(5, ey + 13, 218),
-          toLook: new THREE.Vector3(-3, ey + 30, 158),
+          fromLook: new THREE.Vector3(4, ey + 11, 218),
+          toLook: new THREE.Vector3(-0.5, ey + 3, 214),
           speaker: 'Cheetah Pilot (Radio)',
-          text: '[STATIC] Cheetah over the Jubbar ridge. I count bunkers on every crest, mile after mile. This is no raiding party. This is a whole front.',
+          text: '[STATIC] Cheetah for your wounded man, landing now. I came along the ridges. There are fresh stone walls on nearly every one.',
           onStart: () => ctx.audio.play('radioCall'),
           onUpdate: (_t, localT) => {
-            this._cheetah.fly(reconFrom, reconTo, localT, 7);
-            this._thapa.userData.setPose('wounded', localT, 0.03);
+            this._cheetah.fly(flyIn, hover, localT, 7, 'arrive');
+            together(_t, localT);
+          },
+        },
+        {
+          duration: 5.0,
+          fov: 42,
+          fromPos: new THREE.Vector3(-0.2, ey + 1.5, 225.2),
+          toPos: new THREE.Vector3(0.4, ey + 1.45, 224.6),
+          fromLook: new THREE.Vector3(1.6, ey + 0.95, 227.5),
+          toLook: new THREE.Vector3(1.6, ey + 0.95, 227.5),
+          speaker: THAPA,
+          text: 'Those bunkers were not built in a day.',
+          onUpdate: (_t, localT) => {
+            this._cheetah.fly(flyIn, hover, 7 + localT, 7, 'arrive');
+            together(_t, localT);
           },
         },
       ],
@@ -1476,6 +1561,7 @@ export default {
       this._imran.rotation.y = Math.PI * 0.88 + Math.cos(this.time * 0.35) * 0.25;
       this._imran.userData.setPose(this.phase === 'intro' || this.phase === 'spot' ? 'radio' : 'idle', this.time, dt);
     }
+    for (const m of this._section) m.userData.setPose(this.phase === 'retreat' ? 'crouchAim' : 'crouch', this.time, dt);
     for (const a of this._animals) a.mesh.userData.update(this.time, a.seed);
     for (const c of this._cairns) c.userData.update(this.time);
     const gustWave = 0.5 + 0.5 * Math.sin(this.time * 0.42 + Math.cos(this.time * 0.19) * 1.4);
@@ -1601,7 +1687,7 @@ export default {
       const dKit = Math.hypot(player.position.x - this._kitPos.x, player.position.z - this._kitPos.z);
       let prompt = '';
       if (!this.prepDone.radio && dRadio < 3.0) {
-        prompt = '[E] Inspect Tactical Contour Map & HQ Radio';
+        prompt = '[E] Study the map';
         if (input.consumeJustPressed('KeyE')) {
           this.prepDone.radio = true;
           audio.play('radioCall');
@@ -1610,68 +1696,67 @@ export default {
             this.briefingMap.show({
               onClose: () => {
                 player.canShoot = true;
-                hud.showToast('Map logged: Jubbar Spur north across the ravine', 2.6);
-                hud.queueSubtitle('Lt. Sameer Rao', 'Stay low on the spur. Log all four bearings if you spot more than a camp.', 4.0);
+                hud.showToast('The spur is north, across the Jubbar', 2.6);
+                hud.queueSubtitle('Lt. Sameer Rao', 'From the spur you can see the whole ridge across the gorge. Stay low, and mark everything you find.', 4.6);
               },
             });
           }
         }
       } else if (!this.prepDone.kit && dKit < 3.0) {
-        prompt = '[E] Collect Binoculars, +20 Ammo & +1 Grenade';
+        prompt = '[E] Take binoculars, 20 rounds and a grenade';
         if (input.consumeJustPressed('KeyE')) {
           this.prepDone.kit = true;
           player.addAmmo(20);
           player.grenades = Math.min(player.maxGrenades + 1, player.grenades + 1);
           audio.play('reload');
-          hud.showToast('Recon Kit collected (+20 rounds, +1 grenade)', 2.4);
+          hud.showToast('Binoculars, 20 rounds and a grenade', 2.4);
         }
       }
       hud.setPrompt(prompt);
       const doneCount = (this.prepDone.radio ? 1 : 0) + (this.prepDone.kit ? 1 : 0);
       hud.setObjective(
         doneCount < 2
-          ? 'Prepare at Outpost: check Radio/Map & pick up Recon Kit, then exit Gate.'
-          : 'Step past the Outpost sandbags to begin the climb with Thapa.',
-        `PREP: ${doneCount} / 2`
+          ? 'Get ready: study the map at the radio, and collect your binoculars'
+          : 'Go out past the sandbags with Thapa',
+        `READY: ${doneCount} / 2`
       );
       if (player.position.z < 222.5) {
         this.phase = 'climb';
         hud.setPrompt('');
-        hud.queueSubtitle('Havildar Thapa', 'Pace your breathing up the switchbacks. Keep eyes on the snow.', 4.2);
       }
       return;
     }
 
     // === ACT III: ASCENT & CLUES ===
     if (this.phase === 'climb') {
+      const next = WALK[this.walked];
+      if (next && player.position.z < next.z) {
+        this.walked += 1;
+        for (const line of next.lines) hud.queueSubtitle(...line);
+      }
       let prompt = '';
       for (const cl of this._clues) {
         if (!cl.inspected && Math.hypot(player.position.x - cl.pos.x, player.position.z - cl.pos.z) < 3.4) {
-          prompt = `[E] Inspect: ${cl.label}`;
+          prompt = `[E] Look at: ${cl.label}`;
           if (input.consumeJustPressed('KeyE')) {
             cl.inspected = true;
             cl.mesh.userData.ring.visible = false;
             audio.play('spotLock');
-            hud.showToast(`Clue found: ${cl.label}`, 2.6);
-            hud.queueSubtitle('Havildar Thapa', cl.line, 4.8);
+            hud.queueSubtitle(THAPA, cl.line, 4.8);
           }
         }
       }
       hud.setPrompt(prompt);
       const distSpur = Math.max(0, Math.round(player.position.z - -15));
       const found = this._clues.filter((c) => c.inspected).length;
-      hud.setObjective(`Climb with Thapa to the High Recon Spur. (Clues: ${found}/2)`, `SPUR: ${distSpur}m`);
+      hud.setObjective(`Climb to the spur with Thapa. Look for signs of who came this way (${found} of 2)`, `SPUR: ${distSpur}m`);
 
       if (player.position.z <= -10) {
         this.phase = 'spot';
         this.spotting.setEnabled(true);
         hud.setPrompt('');
-        hud.showToast('Press B for Binoculars · Crouch (C) behind rocks!', 3.8);
-        hud.queueSubtitle(
-          'Havildar Thapa',
-          'Stay crouched behind the stone ledge! Scan the ridge across the gorge for smoke, radio masts, and glint.',
-          5.2
-        );
+        hud.showToast('[B] Binoculars · [C] Crouch behind the stones', 3.8);
+        hud.queueSubtitle(THAPA, 'Down behind the stones. Look for smoke, a mast, the flash of a lens.', 4.4);
       }
       return;
     }
@@ -1681,10 +1766,8 @@ export default {
       this.spotting.update(dt, { isExposedZone: player.position.z < -15 });
       const count = this.spotting.spottedCount();
       if (ctx.stats) ctx.stats.positionsSpotted = Math.max(ctx.stats.positionsSpotted, count);
-      hud.setObjective(
-        'Press [B] for Binoculars. Locate all 4 hidden positions across the gorge (stay crouched!).',
-        `LOCATED: ${count} / 4`
-      );
+      while (this.found < Math.min(count, FOUND.length)) hud.queueSubtitle(...FOUND[this.found++]);
+      hud.setObjective('Search the ridge across the gorge with binoculars [B]. Stay crouched', `FOUND: ${count}`);
       if (combat.blackboard.squadAlerted && !this.spotting.allFired) {
         this.spotting.allFired = true;
         this._triggerAmbush(ctx, true);
@@ -1711,8 +1794,8 @@ export default {
         if (this.river.active) {
           hud.setObjective(
             this.river.towing
-              ? 'Pull Thapa to the SOUTH bank! Tap [SPACE] to keep his head above the water!'
-              : 'Thapa cannot swim! Reach him before the river takes him, then press [E]!',
+              ? 'Pull Thapa to the south bank. Tap [SPACE] to keep his head above water'
+              : 'Thapa cannot swim. Reach him and take hold with [E]',
             `RAPIDS: ${Math.max(0, Math.round(RIVER.rapidsX - this.river.pos.x))}m`
           );
         }
@@ -1729,8 +1812,7 @@ export default {
       if (inSmokeCover) {
         if (!this.smokeDeployedOnEscape) {
           this.smokeDeployedOnEscape = true;
-          hud.showToast('Smoke cover active! Sprint downhill to the bridge!', 3.0);
-          hud.queueSubtitle('Havildar Thapa', 'Good smoke! They lost visual — MOVE, down to the bridge now!', 3.8);
+          hud.queueSubtitle(THAPA, 'Good smoke. They have lost us. Down to the bridge.', 3.4);
         }
         combat.blackboard.exposedDeadlyFire = false;
       } else if (!this.smokeDeployedOnEscape && player.position.z < 18) {
@@ -1743,25 +1825,23 @@ export default {
       const carryPrompt = this.carry ? this.carry.update(dt, this._H) : '';
       if (this.carry && this.carry.bandaging && !this.bandageShoutPlayed) {
         this.bandageShoutPlayed = true;
-        hud.queueSubtitle('Sepoy Arjun Singh', this.foldDone
-          ? 'You came back for me, Havildar sahib. Now it is my turn.'
-          : 'Hold still, Thapa — tying the dressing now!', 3.2);
+        hud.queueSubtitle(ARJUN, this.foldDone ? 'You came back for me, ustad. Now it is my turn.' : 'Hold still, ustad. I am tying the dressing.', 3.2);
       }
 
       // Fallback ammo crate at Jubbar Stream Bridge
       let prompt = carryPrompt;
       if (!prompt && !this.smokeDeployedOnEscape && player.position.z < 10) {
-        prompt = '[T] THROW SMOKE COVER — Ridge fire is lethal in the open!';
+        prompt = '[T] Throw smoke. They can see you from the ridge';
       }
       if (!prompt && !this.bridgeAmmoUsed && Math.hypot(player.position.x - this._bridgeAmmoPos.x, player.position.z - this._bridgeAmmoPos.z) < 3.4) {
-        prompt = '[E] Emergency Ammo Cache (+40 rounds, +1 frag, +1 smoke)';
+        prompt = '[E] Take 40 rounds, a grenade and smoke';
         if (input.consumeJustPressed('KeyE')) {
           this.bridgeAmmoUsed = true;
           player.addAmmo(40);
           player.grenades += 1;
           player.smokeGrenades += 1;
           audio.play('reload');
-          hud.showToast('Resupplied at Bridge Cache!', 2.2);
+          hud.showToast('+40 rounds, a grenade and smoke', 2.2);
         }
       }
       hud.setPrompt(prompt);
@@ -1776,7 +1856,7 @@ export default {
         combat.spawnIncomingMortar(new THREE.Vector3(aheadX, 0, aheadZ), 2.15, player);
         if (this.mortarShoutCooldown <= 0) {
           this.mortarShoutCooldown = 8.5;
-          hud.queueSubtitle('Havildar Thapa', 'INCOMING — GET DOWN!', 2.4);
+          hud.queueSubtitle(THAPA, 'Shell! Get down!', 2.4);
         }
       }
 
@@ -1801,17 +1881,17 @@ export default {
       }
 
       const distOutpost = Math.max(0, Math.round(player.position.z < 224 ? 224 - player.position.z : 0));
-      let objText = 'FALL BACK under plunging fire to the Jubbar Bridge & Valley Outpost!';
+      let objText = 'Get back down the valley to the bridge';
       if (this.carry.active && !this.carry.carrying) {
-        objText = 'Havildar Thapa is bleeding! Hold [E] beside him on the river bank to bandage & carry him!';
+        objText = 'Thapa is bleeding. Hold [E] beside him to tie a dressing and lift him';
       } else if (this.carry.carrying) {
-        objText = 'CARRY THAPA to the Valley Outpost sandbags! (Rao & Imran are covering — [T] Smoke works!)';
+        objText = 'Carry Thapa to the outpost. Smoke [T] still works';
       } else if (!this.smokeDeployedOnEscape && player.position.z < 14) {
-        objText = 'EXPOSED! Press [T] to deploy SMOKE cover, then break contact downhill!';
+        objText = 'They can see you. Throw smoke [T], then get down the hill';
       } else if (player.position.z > 177) {
-        objText = 'Almost there! Rao & Imran are laying covering fire — dive behind the outpost wall!';
+        objText = 'Get behind the outpost wall';
       }
-      hud.setObjective(objText, `OUTPOST: ${distOutpost}m · HOSTILES: ${combat.aliveCount()}`);
+      hud.setObjective(objText, `OUTPOST: ${distOutpost}m`);
 
       if (player.position.z >= 223.5 && (!this.carry.active || this.thapaRescued)) {
         hud.setSmokeConcealed(false);
@@ -1823,6 +1903,8 @@ export default {
   getCheckpointData() {
     return {
       phase: this.phase,
+      walked: this.walked,
+      found: this.found,
       allowEnemyFire: this.allowEnemyFire,
       prepDone: { ...this.prepDone },
       bridgeAmmoUsed: this.bridgeAmmoUsed,
@@ -1839,7 +1921,10 @@ export default {
 
   restoreCheckpointData(data) {
     if (!data) return;
+    this.notebook.close();
     this.phase = data.phase || 'climb';
+    this.walked = data.walked ?? WALK.length;
+    this.found = data.found ?? FOUND.length;
     this.allowEnemyFire = !!data.allowEnemyFire || this.phase === 'retreat';
     this.prepDone = data.prepDone || { radio: false, kit: false };
     this.bridgeAmmoUsed = !!data.bridgeAmmoUsed;
@@ -1879,6 +1964,8 @@ export default {
       this.briefingMap.dispose();
       this.briefingMap = null;
     }
+    this.notebook?.dispose();
+    this.notebook = null;
     if (this.air) {
       this.air.dispose();
       this.air = null;
@@ -1901,6 +1988,7 @@ export default {
       this.altitude = null;
     }
     this._shepherd = null;
+    this._section = [];
     this._thapa = null;
     this._rao = null;
     this._imran = null;

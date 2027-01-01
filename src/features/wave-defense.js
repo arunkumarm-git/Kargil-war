@@ -1,7 +1,7 @@
-/* Reusable Wave Defence & Limited Supplies Feature (Ch 6: Point 4875).
-   - Spawns escalating counterattack waves via combat.spawnEnemy() and alerts them to the holdout line.
-   - Places finite single-use supply crates ([E]) with NO infinite respawns.
-   - Tracks inter-wave breather countdown, perimeter warning, and checkpoint snapshots. */
+/* Holding a position against several attacks with what is there (Chapter 6 and Extra 2).
+   - Each attack is a list of enemies who come down to a point near the line and fight from there.
+   - The boxes of supplies can be opened once ([E]). Nothing is brought up later.
+   - Counts the quiet time between two attacks, and warns when the player wanders off. */
 import { THREE } from '../core/three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
 import { createAsset, placeOnTerrain } from '../core/model-loader.js';
@@ -30,6 +30,7 @@ export class WaveDefenseFeature {
     this.waveActive = false;
     this.allDone = false;
     this.breatherTimer = 0;
+    this.breather = 10; // How long the quiet lasts
     this.activeEnemies = [];
     this._pendingSpawns = [];
     this._waveTotal = 0;
@@ -46,13 +47,13 @@ export class WaveDefenseFeature {
     this.el.className = 'hidden';
     this.el.innerHTML = `
       <div class="wave-row">
-        <span id="wave-lbl">WAVE 1 / 3</span>
+        <span id="wave-lbl">ATTACK 1 OF 3</span>
         <span id="wave-state">HOLD</span>
       </div>
       <div class="wave-bar"><div id="wave-fill"></div></div>
       <div class="wave-sub">
-        <span id="wave-rem">HOSTILES: 0</span>
-        <span id="wave-crates">CRATES: 0</span>
+        <span id="wave-rem">ENEMY: 0</span>
+        <span id="wave-crates">BOXES: 0</span>
       </div>
     `;
     this.mountEl.appendChild(this.el);
@@ -73,7 +74,7 @@ export class WaveDefenseFeature {
     onAllWavesClear = null,
     onCrateUsed = null,
     heldLabel = 'SADDLE HELD',
-    perimeterHint = 'Hold the sandbag line on the saddle!',
+    perimeterHint = 'Stay with the others at the sandbags',
   }) {
     this.heldLabel = heldLabel;
     this.perimeterHint = perimeterHint;
@@ -145,14 +146,19 @@ export class WaveDefenseFeature {
     this.el.classList.toggle('hidden', !this.enabled);
   }
 
-  start() {
+  /* quiet: seconds before the first attack. */
+  start(quiet = 0) {
     this.waveIndex = -1;
     this.waveActive = false;
     this.allDone = false;
-    this.breatherTimer = 0;
     this.activeEnemies = [];
     this.setEnabled(true);
-    this._launchNextWave();
+    this._rest(quiet);
+    if (!quiet) this._launchNextWave();
+  }
+
+  _rest(seconds) {
+    this.breatherTimer = this.breather = seconds;
   }
 
   _launchNextWave() {
@@ -161,9 +167,9 @@ export class WaveDefenseFeature {
       this.waveActive = false;
       this.allDone = true;
       this.lblEl.textContent = this.heldLabel;
-      this.stateEl.textContent = 'PUSH';
+      this.stateEl.textContent = 'CLEAR';
       this.fillEl.style.width = '100%';
-      this.remEl.textContent = 'HOSTILES: 0';
+      this.remEl.textContent = 'ENEMY: 0';
       if (this.onAllWavesClear) this.onAllWavesClear();
       return;
     }
@@ -177,7 +183,7 @@ export class WaveDefenseFeature {
       delay: Math.max(0, spec.delay || 0),
     }));
     this._waveTotal = w.enemies.length;
-    if (this.audio) this.audio.play('waveHorn');
+    if (this.audio) this.audio.play('officerWhistle');
 
     // Spawn immediate (delay === 0) enemies right away; staggered squads crest the ridges shortly after
     this._flushPendingSpawns(0);
@@ -276,7 +282,7 @@ export class WaveDefenseFeature {
       }
       if (c.used) continue;
       if (Math.hypot(px - c.x, pz - c.z) <= 3.1) {
-        prompt = `[E] Open Supply Crate — ${c.label || 'Supplies'} (single use)`;
+        prompt = `[E] Open the box: ${c.label || 'supplies'}`;
         if (this.input.consumeJustPressed('KeyE')) {
           c.used = true;
           this._refreshCrateVisuals();
@@ -284,7 +290,7 @@ export class WaveDefenseFeature {
           if (c.frag) this.player.grenades = Math.min(this.player.maxGrenades + 2, this.player.grenades + c.frag);
           if (c.smoke) this.player.smokeGrenades = Math.min(this.player.maxSmokeGrenades + 2, this.player.smokeGrenades + c.smoke);
           if (this.audio) this.audio.play('pickup');
-          this.hud.showToast(`Restocked: ${c.label} (${this.remainingCrates()} crates left)`, 2.8);
+          this.hud.showToast(`${c.label}. Boxes left: ${this.remainingCrates()}`, 2.8);
           if (this.onCrateUsed) this.onCrateUsed(c);
           prompt = '';
         }
@@ -299,7 +305,7 @@ export class WaveDefenseFeature {
     if (!this.enabled) return '';
 
     const cratePrompt = this._updateCrates();
-    this.cratesEl.textContent = `CRATES: ${this.remainingCrates()}`;
+    this.cratesEl.textContent = `BOXES: ${this.remainingCrates()}`;
 
     if (this.allDone) return cratePrompt;
 
@@ -319,9 +325,9 @@ export class WaveDefenseFeature {
       const aliveSpawned = this.activeEnemies.filter((e) => e.alive).length;
       const alive = aliveSpawned + this._pendingSpawns.length;
       const w = this.waves[this.waveIndex];
-      this.lblEl.textContent = `WAVE ${this.waveIndex + 1} / ${this.waves.length}`;
+      this.lblEl.textContent = `ATTACK ${this.waveIndex + 1} OF ${this.waves.length}`;
       this.stateEl.textContent = w?.label || 'HOLD';
-      this.remEl.textContent = `HOSTILES: ${alive}`;
+      this.remEl.textContent = `ENEMY: ${alive}`;
       const pct = this._waveTotal > 0 ? Math.max(0, Math.min(100, (alive / this._waveTotal) * 100)) : 0;
       this.fillEl.style.width = `${pct}%`;
       this.fillEl.style.background = '#e99a4d';
@@ -334,21 +340,21 @@ export class WaveDefenseFeature {
           this.lblEl.textContent = this.heldLabel;
           this.stateEl.textContent = 'CLEAR';
           this.fillEl.style.width = '100%';
-          this.remEl.textContent = 'HOSTILES: 0';
+          this.remEl.textContent = 'ENEMY: 0';
           if (this.onWaveClear) this.onWaveClear(clearedIdx, true);
           if (this.onAllWavesClear) this.onAllWavesClear();
         } else {
-          this.breatherTimer = w?.breather ?? 10;
+          this._rest(w?.breather ?? 10);
           if (this.onWaveClear) this.onWaveClear(clearedIdx, false);
         }
       }
     } else if (this.breatherTimer > 0) {
       this.breatherTimer = Math.max(0, this.breatherTimer - dt);
       const sec = Math.ceil(this.breatherTimer);
-      this.lblEl.textContent = `NEXT WAVE: ${sec}s`;
-      this.stateEl.textContent = 'RESUPPLY';
-      this.remEl.textContent = 'OPEN CRATES [E]';
-      this.fillEl.style.width = `${Math.min(100, (this.breatherTimer / 10) * 100)}%`;
+      this.lblEl.textContent = `QUIET FOR ${sec}s`;
+      this.stateEl.textContent = 'RELOAD';
+      this.remEl.textContent = 'AMMUNITION BOXES [E]';
+      this.fillEl.style.width = `${Math.min(100, (this.breatherTimer / this.breather) * 100)}%`;
       this.fillEl.style.background = '#87cc8d';
       if (this.breatherTimer <= 0) {
         this._launchNextWave();
@@ -380,14 +386,14 @@ export class WaveDefenseFeature {
       this.breatherTimer = 0;
       this.waveIndex = this.waves.length;
       this.lblEl.textContent = this.heldLabel;
-      this.stateEl.textContent = 'PUSH';
+      this.stateEl.textContent = 'CLEAR';
       this.fillEl.style.width = '100%';
     } else {
       // If snapshot was saved right after clearing wave N (waveActive:false), advance to N+1;
       // if saved mid-wave or at start, replay that wave cleanly.
       const savedIdx = data.waveIndex ?? -1;
       this.waveIndex = data.waveActive ? Math.max(-1, savedIdx - 1) : savedIdx;
-      this.breatherTimer = 3.5;
+      this._rest(3.5);
     }
   }
 

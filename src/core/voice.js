@@ -22,6 +22,11 @@ const SPEAKER_PROFILES = {
   'enemy operator': { pitch: 1.0, rate: 1.08, preferMale: true, lang: 'en-US' },
   'enemy hq (radio)': { pitch: 0.8, rate: 1.0, preferMale: true, lang: 'en-US' },
   'enemy observer (radio)': { pitch: 0.96, rate: 1.08, preferMale: true, lang: 'en-US' },
+  'naik negi': { pitch: 0.88, rate: 0.96, preferMale: true, lang: 'en-AU' },
+  'sepoy rawat': { pitch: 1.0, rate: 1.02, preferMale: true, lang: 'en-GB' },
+  'porter': { pitch: 0.86, rate: 0.9, preferMale: true, lang: 'en-IN' },
+  'gun position (radio)': { pitch: 0.9, rate: 1.04, preferMale: true, lang: 'en-GB' },
+  'enemy soldier': { pitch: 0.94, rate: 1.02, preferMale: true, lang: 'en-US' },
   'priya (note)': { pitch: 1.02, rate: 0.94, preferMale: false, lang: 'en-US' },
 };
 

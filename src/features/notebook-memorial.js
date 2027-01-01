@@ -1,8 +1,7 @@
-/* Interactive Notebook & Quiet Memorial Screen (Epilogue: 26 July 1999).
-   - Opens Thapa's cloth notebook showing earlier entries in his hand.
-   - Player writes in Imran & Havildar Thapa's names one line at a time (soft penWrite SFX).
-   - Transitions gently into the quiet glowing-diya memorial screen (Vijay Diwas),
-     with direct entry into the full 674-name Operation Vijay Roll of Honour credits. */
+/* Thapa's notebook and the memorial screen (epilogue, 26 July 1999).
+   - The names he wrote himself in Chapters 2, 5 and 6 are already in the book.
+   - The player adds the two he could not write: Imran's, and his own.
+   - Then the quiet memorial screen, and from there the roll of honour with all 674 names. */
 import { RollOfHonourOverlay } from './roll-of-honour.js';
 
 export class NotebookMemorialFeature {
@@ -21,13 +20,14 @@ export class NotebookMemorialFeature {
     this.isOpen = false;
     this.inMemorial = false;
 
-    this._existingEntries = [
-      { name: 'Naik R. Negi', note: 'Dras Sector · May 1999' },
-      { name: 'Sepoy H. Rawat', note: 'Tololing Spur · June 1999' },
+    this._existingEntries = [ // In Thapa's hand
+      { name: 'The crew of the Mi-17', note: 'Four men · Tololing, 28 May' },
+      { name: 'Nk R. Negi', note: 'Uttarkashi · Tiger Hill, 4 July · The rope held.' },
+      { name: 'Sep H. Rawat', note: 'Pauri, Garhwal · Point 4875, 7 July · He did not leave his place.' },
     ];
     this._newEntries = [
-      { name: 'Imran', note: 'Radio Operator · Tiger Hill, Early July 1999' },
-      { name: 'Havildar Thapa', note: 'Point 4875 · July 1999 — “Keep it going.”' },
+      { name: 'Imran', note: 'Malerkotla, Punjab · Tiger Hill, 4 July · He could see the flag.' },
+      { name: 'Havildar Thapa', note: 'Point 4875, 7 July · He was not alone.' },
     ];
 
     this._onKeyDown = (e) => {
@@ -50,11 +50,11 @@ export class NotebookMemorialFeature {
     this.notebookEl.id = 'notebook-overlay';
     this.notebookEl.innerHTML = `
       <div class="nb-book">
-        <div class="nb-kicker">Havildar Thapa’s Cloth Notebook · 26 July 1999</div>
-        <div class="nb-title">Names to Remember</div>
+        <div class="nb-kicker">Havildar Thapa’s notebook · 26 July 1999</div>
+        <div class="nb-title">May to July 1999</div>
         <div class="nb-pages" id="nb-pages"></div>
         <div class="nb-actions">
-          <span class="nb-hint" id="nb-hint">Press [E], Space, or click to write the first name</span>
+          <span class="nb-hint" id="nb-hint">[E] Write</span>
           <button type="button" class="nb-btn" id="nb-btn">Write Name</button>
         </div>
       </div>
@@ -80,19 +80,18 @@ export class NotebookMemorialFeature {
       if (idx < this.step) {
         html += `<div class="nb-line is-new"><span>${e.name}</span><span class="nb-note">${e.note}</span></div>`;
       } else {
-        html += `<div class="nb-line is-blank"><span>— blank line —</span><span class="nb-note"></span></div>`;
+        html += '<div class="nb-line is-blank"></div>';
       }
     });
-    html += `<div class="nb-line is-blank"><span>Lt. Sameer Rao · Naik Joseph</span><span class="nb-note">came home</span></div>`;
-    html += `<div class="nb-line is-blank"><span>&amp; every soldier of Operation Vijay</span><span class="nb-note">May–July 1999</span></div>`;
+    html += '<div class="nb-rupees"><span>10</span> TEN RUPEES</div>'; // Still between the pages
     pages.innerHTML = html;
 
     if (this.step < this._newEntries.length) {
-      hint.textContent = `Press [E], Space, or click to write ${this._newEntries[this.step].name}’s name`;
-      btn.textContent = this.step === 0 ? 'Write Imran’s Name' : 'Write Thapa’s Name';
+      hint.textContent = this.step === 0 ? '[E] Thapa could not write this one' : '[E] And his own';
+      btn.textContent = this.step === 0 ? 'Write Imran’s name' : 'Write Thapa’s name';
     } else {
-      hint.textContent = 'Close the notebook when you are ready';
-      btn.textContent = 'Close Notebook';
+      hint.textContent = 'The pages after this one are empty. Let us keep them empty.';
+      btn.textContent = 'Close the notebook';
     }
   }
 
@@ -137,21 +136,23 @@ export class NotebookMemorialFeature {
       <div class="mem-date">26 July 1999 · Vijay Diwas</div>
       <h1 class="mem-title">In Memory of Kargil</h1>
       <div class="mem-names">
-        <span>Imran — Tiger Hill</span>
-        <span>Havildar Thapa — Point 4875</span>
+        <span>Naik R. Negi · Tiger Hill</span>
+        <span>Imran · Tiger Hill</span>
+        <span>Sepoy H. Rawat · Point 4875</span>
+        <span>Havildar Thapa · Point 4875</span>
       </div>
       <p class="mem-quote">
-        The wedding was already over when Arjun reached home. His sister’s plate of sweets sat waiting on the veranda beside an open cloth notebook — and two names inked fresh inside.
+        The wedding was over when Arjun reached home, and Priya had kept a plate of sweets for him. Naik Joseph can walk again. Lieutenant Rao took the rope to Uttarkashi and gave it to Negi’s mother. She cuts grass on a cliff there.
       </p>
       <div class="mem-tribute">
-        In grateful remembrance of all <strong>674 bravehearts</strong> of <strong>Operation Vijay (1999)</strong> inscribed on the National War Memorial — thank you for giving your today for our tomorrow.<br>
-        <em>Roll of Honour sourced from nationalwarmemorial.gov.in. Note: Sepoy Arjun Singh, Havildar Thapa, Lt. Sameer Rao, Naik Joseph, Imran, and Priya are fictional story characters.</em><br>
+        The four names above are invented. These are not: <strong>674 soldiers</strong> of <strong>Operation Vijay (1999)</strong> are listed on the National War Memorial in New Delhi. Another memorial stands in Dras, at the foot of Tololing. Thank you for giving your today for our tomorrow.<br>
+        <em>Roll of Honour from nationalwarmemorial.gov.in. Arjun, Thapa, Rao, Joseph, Imran, Negi, Rawat and Priya are fictional.</em><br>
         <span style="opacity:.78;font-size:11px;letter-spacing:.06em;">♪ Vande Mataram — Raag Desh instrumental</span>
       </div>
       <div class="mem-actions">
-        <button type="button" class="nb-btn" id="mem-honour-btn">Roll of Honour · Credits (674)</button>
-        <button type="button" class="ghost-btn" id="mem-menu-btn">Return to Chapters</button>
-        <button type="button" class="ghost-btn" id="mem-replay-btn">Replay Epilogue</button>
+        <button type="button" class="nb-btn" id="mem-honour-btn">Read the 674 names</button>
+        <button type="button" class="ghost-btn" id="mem-menu-btn">Back to the chapters</button>
+        <button type="button" class="ghost-btn" id="mem-replay-btn">Play the epilogue again</button>
       </div>
     `;
     this.mountEl.appendChild(this.memorialEl);

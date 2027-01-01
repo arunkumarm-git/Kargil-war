@@ -1,10 +1,12 @@
-/* Reusable Tactical Squad Commands Feature (Ch 4 Point 5140, reusable in Ch 5/6).
-   Simple 3-order system (zero conflict with weapons 1-4 or crouch/prone/smoke/frag):
-   - [V] FOLLOW — squad moves tightly with Arjun (respecting stealth/prone/crouch).
-   - [X] HOLD & COVER — squad digs in at current ground & lays suppressing fire.
-   - [N] FLANK / ASSAULT — squad pushes aggressively toward target bunker/objective! */
+/* Hand signals (Chapters 4 and 5). Arjun is a sepoy and does not give his lieutenant orders. He goes in
+   front, so the two men behind him move when he signals:
+   - [V] COME UP: they keep close to him, and copy it when he crouches or lies down.
+   - [X] STAY: they take cover where they are and fire over his head.
+   - [N] GO ROUND: they work round the side of the post he is attacking. */
 import { THREE } from '../core/three-global.js';
 import { KargilGraphics } from '../kargil-graphics.js';
+
+const DOING = { follow: 'BEHIND YOU', hold: 'COVERING YOU', flank: 'GOING ROUND' };
 
 export class SquadOrdersFeature {
   constructor(mountEl, worldGroup, squad, input, hud, audio) {
@@ -17,6 +19,8 @@ export class SquadOrdersFeature {
 
     this.enabled = false;
     this.currentOrder = 'follow'; // follow | hold | flank
+    this.men = ['thapa', 'rao']; // Who moves on the signals
+    this.names = 'THAPA AND RAO';
     this.flankTarget = null; // THREE.Vector3
     this.ordersIssued = 0;
     this.pingRing = null;
@@ -30,17 +34,32 @@ export class SquadOrdersFeature {
     this.el.id = 'squad-orders-hud';
     this.el.className = 'hidden';
     this.el.innerHTML = `
-      <div class="ord-title">SQUAD ORDERS</div>
+      <div class="ord-title">HAND SIGNALS</div>
       <div class="ord-keys">
-        <span data-ord="follow" class="ord-pill is-active"><kbd>V</kbd> FOLLOW</span>
-        <span data-ord="hold" class="ord-pill"><kbd>X</kbd> HOLD</span>
-        <span data-ord="flank" class="ord-pill"><kbd>N</kbd> FLANK</span>
+        <span data-ord="follow" class="ord-pill is-active"><kbd>V</kbd> COME UP</span>
+        <span data-ord="hold" class="ord-pill"><kbd>X</kbd> STAY</span>
+        <span data-ord="flank" class="ord-pill"><kbd>N</kbd> GO ROUND</span>
       </div>
-      <div id="ord-status" class="ord-status">THAPA &amp; RAO: FOLLOWING</div>
+      <div id="ord-status" class="ord-status"></div>
     `;
     this.mountEl.appendChild(this.el);
     this.statusEl = this.el.querySelector('#ord-status');
     this.pills = [...this.el.querySelectorAll('.ord-pill')];
+    this._show();
+  }
+
+  _show() {
+    this.statusEl.textContent = `${this.names}: ${DOING[this.currentOrder]}`;
+    this.pills.forEach((p) => p.classList.toggle('is-active', p.dataset.ord === this.currentOrder));
+  }
+
+  /* ids: who moves on the signals from now on. names: what the box calls them. They start behind Arjun. */
+  setMen(ids, names) {
+    this.men = ids;
+    this.names = names;
+    this.currentOrder = 'follow';
+    for (const a of this.squad.allies) if (ids.includes(a.id)) a.mode = 'follow';
+    this._show();
   }
 
   setEnabled(flag) {
@@ -72,21 +91,19 @@ export class SquadOrdersFeature {
     this.ordersIssued += 1;
     if (this.audio) this.audio.play('orderPing');
 
-    const allies = this.squad.allies.filter((a) => a.active);
+    const allies = this.squad.allies.filter((a) => a.active && this.men.includes(a.id));
     if (order === 'follow') {
       allies.forEach((a) => {
         a.mode = 'follow';
       });
-      this.statusEl.textContent = 'SQUAD: FOLLOWING YOU';
-      this.hud.showToast('Order: Squad FOLLOW', 1.8);
+      this.hud.showToast('Signal: come up to me', 1.8);
     } else if (order === 'hold') {
       allies.forEach((a) => {
         a.mode = 'hold';
         a.holdTarget = { x: a.mesh.position.x, z: a.mesh.position.z };
       });
       if (player) this._spawnPing(player.position.x, player.position.z, heightAt, 0xf2c864);
-      this.statusEl.textContent = 'SQUAD: HOLDING & COVERING';
-      this.hud.showToast('Order: Squad HOLD & COVER', 1.8);
+      this.hud.showToast('Signal: stay there and cover me', 1.8);
     } else if (order === 'flank') {
       const tx = this.flankTarget ? this.flankTarget.x : player.position.x + 8;
       const tz = this.flankTarget ? this.flankTarget.z : player.position.z - 16;
@@ -95,11 +112,10 @@ export class SquadOrdersFeature {
         a.holdTarget = { x: tx + (idx === 0 ? -5.5 : 5.5), z: tz + 5.5 };
       });
       this._spawnPing(tx, tz, heightAt, 0xff7b4d);
-      this.statusEl.textContent = 'SQUAD: FLANKING TARGET';
-      this.hud.showToast('Order: Squad FLANK & SUPPRESS!', 2.0);
+      this.hud.showToast('Signal: go round the side', 2.0);
     }
 
-    this.pills.forEach((p) => p.classList.toggle('is-active', p.dataset.ord === order));
+    this._show();
   }
 
   update(dt, player, heightAt) {

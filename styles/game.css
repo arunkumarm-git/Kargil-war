@@ -1491,6 +1491,23 @@ kbd {
   line-height: 1.55;
 }
 
+/* What really happened, beside the story */
+#chapter-about .real-history,
+.loading-text .real-history {
+  padding-left: 0.9rem;
+  font-size: 0.98rem;
+  color: var(--soft);
+  border-left: 2px solid var(--hair);
+}
+
+.loading-text .real-history {
+  margin-top: 1rem;
+}
+
+.loading-text .real-history:empty {
+  display: none;
+}
+
 #chapter-about .about-feature,
 #chapter-about .about-locked {
   color: var(--soft);
@@ -2200,7 +2217,63 @@ kbd {
   font-weight: 600;
 }
 
-/* ---------------- last chapter: Thapa's notebook */
+/* ---------------- Thapa's notebook: a page beside a cutscene, and the whole book in the last chapter */
+
+#notebook-card {
+  position: fixed;
+  right: var(--edge);
+  top: calc(10vh + 1.4rem);
+  z-index: 7;
+  width: min(25rem, 36vw);
+  padding: 1rem 1.2rem 1.2rem;
+  font-family: var(--serif);
+  color: #2b2117;
+  background: linear-gradient(175deg, #f3e6ca, #e7d5af);
+  border-left: 0.8rem solid #4e3722;
+  border-radius: 4px 8px 8px 4px;
+  box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.5), inset 0 0 28px rgba(120, 86, 46, 0.18);
+  animation: map-in 0.6s var(--ease) both;
+}
+
+#notebook-card .nb-title {
+  margin: 0 0 0.4rem;
+  padding-bottom: 0.4rem;
+  font-size: 1.05rem;
+}
+
+#notebook-card .nb-line {
+  min-height: 0;
+  padding: 0.42rem 0.2rem;
+  font-size: 1rem;
+}
+
+#notebook-card .nb-note {
+  font-size: 0.86rem;
+}
+
+/* The ten rupees Thapa owed Imran */
+.nb-rupees {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: max-content;
+  margin: 1.1rem 0 0 auto;
+  padding: 0.55rem 1.3rem 0.55rem 0.8rem;
+  font: 600 0.68rem var(--font);
+  letter-spacing: 0.12em;
+  color: #57301f;
+  background: linear-gradient(100deg, #d9a383, #c98c78 45%, #dcb18f);
+  border: 1px solid rgba(87, 48, 31, 0.55);
+  outline: 1px solid rgba(255, 240, 220, 0.4);
+  outline-offset: -4px;
+  box-shadow: 0 3px 8px rgba(60, 36, 20, 0.35);
+  transform: rotate(-4deg);
+}
+
+.nb-rupees span {
+  font-size: 1.15rem;
+  letter-spacing: 0;
+}
 
 #notebook-overlay {
   position: fixed;
@@ -2264,7 +2337,7 @@ kbd {
 
 .nb-line.is-new {
   font-weight: 700;
-  color: #16182a;
+  color: #35322f;
   animation: nb-ink 0.9s both;
 }
 

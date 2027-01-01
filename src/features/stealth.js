@@ -1,8 +1,8 @@
-/* Reusable Night Stealth & Noise Meter Feature (Ch 3 Tololing, reusable in Ch 4/5).
-   - Live acoustic loudness bar driven by stance (Prone/Crouch/Walk/Sprint), scree gravel patches, & gunshots.
-   - Sweeping bunker searchlight cone detection & shadow concealment.
-   - Enemy awareness meter (HIDDEN / CAUTION / SPOTTED) + alert callback to launch illumination flare.
-   - Silent rear takedown [E] behind unaware sentries (quiet kill + ammo refill, zero alarm!). */
+/* Moving unseen at night (Chapter 3 and Extra 1).
+   - A loudness bar driven by stance, loose gravel and gunshots.
+   - Light: sweeping lamps, and parachute flares. Under a flare whoever moves is seen, whoever lies still is not.
+   - How far the enemy has noticed Arjun (HIDDEN / CAUTION / SPOTTED), with a callback once they have.
+   - [E] close behind a man who has not noticed him: a kill nobody hears. */
 import { THREE } from '../core/three-global.js';
 
 export class StealthFeature {
@@ -20,6 +20,7 @@ export class StealthFeature {
     this._noisePeak = 0;
     this._noiseHold = 0;
     this.inLight = false;
+    this.flare = false; // A parachute flare is burning. The chapter sets it
     this.onScree = false;
 
     this.searchlights = []; // { mesh, coneOrigin, baseYaw, sweepAmp, sweepSpeed, range, halfAngle, active }
@@ -80,6 +81,7 @@ export class StealthFeature {
     this._noisePeak = 0;
     this._noiseHold = 0;
     this.inLight = false;
+    this.flare = false;
     this.onScree = false;
   }
 
@@ -127,7 +129,9 @@ export class StealthFeature {
 
     // Check crunchy loose-gravel patches (louder footsteps if standing/sprinting!)
     this.onScree = this._checkOnScree();
-    this.inLight = !inSmoke && this._checkInSearchlight();
+    const inLamp = !inSmoke && this._checkInSearchlight();
+    const inFlare = this.flare && !inSmoke && enemies.some((e) => e.alive && e.canSee);
+    this.inLight = inLamp || inFlare;
 
     // Real gunshot noise spikes! Firing a rifle rockets noise to 100% immediately!
     if (this.player.muzzleTimer > 0) {
@@ -154,7 +158,7 @@ export class StealthFeature {
           this.player.position.z - e.mesh.position.z
         );
         if (d < 2.65 && (!this.compromised || !e.alerted)) {
-          prompt = '[E] Silent Takedown (+12 Rounds · No Alarm)';
+          prompt = '[E] Take him silently, from behind';
           if (this.input.consumeJustPressed('KeyE')) {
             this.audio.play('takedown');
             e.alive = false;
@@ -162,7 +166,7 @@ export class StealthFeature {
             e.mesh.rotation.x = Math.PI * 0.48;
             e.mesh.position.y -= 0.1;
             this.player.addAmmo(12);
-            this.hud.showToast('Silent takedown! +12 rounds scavenged', 2.2);
+            this.hud.showToast('He is down, and nobody heard. +12 rounds', 2.2);
             if (this.onTakedown) this.onTakedown(e);
             return '';
           }
@@ -177,7 +181,12 @@ export class StealthFeature {
       if (inSmoke) {
         delta = -24;
       } else {
-        if (this.inLight) delta += this.player.prone ? 18 : this.player.crouching ? 32 : 58;
+        if (inLamp) delta += this.player.prone ? 18 : this.player.crouching ? 32 : 58;
+        if (inFlare) {
+          const moving = Math.hypot(this.player.velocity.x, this.player.velocity.z) > 0.4;
+          if (moving) delta += this.player.prone ? 26 : this.player.crouching ? 44 : 70;
+          else delta += this.player.prone ? 2 : this.player.crouching ? 9 : 40;
+        }
         if (effNoise > 0.65) delta += 52 * effNoise;
         else if (effNoise > 0.4 && !this.player.crouching && !this.player.prone) delta += 16;
 
@@ -215,6 +224,7 @@ export class StealthFeature {
     this.detFill.style.background = this.compromised ? '#ff4433' : dPct > 45 ? '#f0a83c' : '#7fa8d8';
 
     this.lightTag.classList.toggle('hidden', !this.inLight);
+    this.lightTag.textContent = inFlare ? 'FLARE: LIE STILL' : 'IN LIGHT';
     this.screeTag.classList.toggle('hidden', !this.onScree);
 
     if (this.compromised) {

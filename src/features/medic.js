@@ -1,6 +1,6 @@
-/* Reusable Field Medic Kit Feature (Joseph's red-cross kit handed to Arjun at end of Ch 3!).
-   - Press [H] anytime to patch Arjun (+55 HP, clears low-HP dizziness!).
-   - Hold [E] (1.8s) beside a wounded comrade to stabilize & revive him back into combat!
+/* Reusable Field Medic Kit Feature (Joseph's red-cross bag, given to Arjun at the end of Ch 3).
+   - Press [H] anytime to dress Arjun's own wound (+55 health, clears the dizziness).
+   - Hold [E] (1.8s) beside a wounded comrade to dress his.
    - Reused across Ch 4, Ch 5, and Ch 6. */
 import { say } from '../core/dom.js';
 
@@ -14,7 +14,7 @@ export class MedicKitFeature {
 
     this.maxCharges = charges;
     this.charges = charges;
-    this.woundedAlly = null; // { mesh, pos, name, onRevived }
+    this.woundedAlly = null; // { mesh, pos, name, onRevived, quiet }
     this.reviveProg = 0;
     this.enabled = true;
 
@@ -52,16 +52,16 @@ export class MedicKitFeature {
     // Self-heal with [H]
     if (this.input.consumeJustPressed('KeyH')) {
       if (this.charges <= 0) {
-        this.hud.showToast('Medic kit empty!', 1.8);
+        this.hud.showToast('No dressings left', 1.8);
       } else if (this.player.health >= this.player.maxHealth - 2) {
-        this.hud.showToast('Health already full', 1.5);
+        this.hud.showToast('You are not hurt', 1.5);
       } else {
         this.charges -= 1;
         this.player.health = Math.min(this.player.maxHealth, this.player.health + 55);
         this.player.dizzyLevel = 0;
         this.player.suppression = 0;
         this.audio?.play('healKit');
-        this.hud.showToast(`Bandaged (+55 HP · ${this.charges} charges left)`, 2.2);
+        this.hud.showToast(`Wound dressed. Dressings left: ${this.charges}`, 2.2);
         say(this.countEl, `Medic kit [H] ${this.charges}`);
       }
     }
@@ -79,15 +79,17 @@ export class MedicKitFeature {
             const cb = wa.onRevived;
             this.woundedAlly = null;
             this.reviveProg = 0;
-            this.audio?.play('healKit');
-            this.hud.showToast(`${wa.name} patched up and back in the fight!`, 2.6);
+            if (!wa.quiet) {
+              this.audio?.play('healKit');
+              this.hud.showToast(`${wa.name}: wound dressed`, 2.6);
+            }
             if (cb) cb();
             return '';
           }
-          return `Treating ${wa.name}… ${Math.round(this.reviveProg * 100)}% (Hold [E])`;
+          return `Hold [E]. Tying the dressing… ${Math.round(this.reviveProg * 100)}%`;
         } else {
           this.reviveProg = Math.max(0, this.reviveProg - dt * 0.25);
-          return `Hold [E] (1.8s) to treat wounded ${wa.name}`;
+          return `Hold [E] to dress the wound: ${wa.name}`;
         }
       }
     }

@@ -1,7 +1,10 @@
-/* Reusable Cold / Frostbite Meter (Ch 5 Tiger Hill, reusable in Ch 6).
-   - Warmth drains continuously in exposed blizzard winds.
-   - Sheltered fire braziers & leeward bunkers rapidly restore warmth (+36%/s).
-   - Drives HUD frost screen vignette, mild chill slowdown (<30%), and frostbite HP drain (<10%). */
+/* The cold of a night storm (Chapter 5).
+   - Arjun loses warmth in the wind, and much less behind a rock.
+   - A small stove, always lit where the wind and the enemy do not reach, warms him again.
+   - Frost creeps in from the edges of the picture. Below 28% he is slower, below 8% it takes his health. */
+const WARMING = 30; // Per second beside a stove
+const LEE = 0.25; // Share of the loss that is left behind a rock
+
 export class ColdMeterFeature {
   constructor(mountEl, player, hud, audio) {
     this.mountEl = mountEl;
@@ -10,7 +13,9 @@ export class ColdMeterFeature {
     this.audio = audio;
 
     this.warmth = 100; // 0..100
-    this.heatSources = []; // [{ x, z, r }]
+    this.heatSources = []; // [{ x, z, r, lit }]
+    this.shelters = [];
+    this.loss = 1.4; // Per second, standing in the wind
     this.enabled = false;
     this._tick = 0;
     this._chilled = false;
@@ -32,8 +37,11 @@ export class ColdMeterFeature {
     this.fillEl = this.el.querySelector('#cold-fill');
   }
 
-  configure({ heatSources = [] }) {
+  /* shelters: the chapter's obstacles. Whatever is solid and tall enough keeps the wind off. */
+  configure({ heatSources = [], shelters = [], loss = 1.4 }) {
     this.heatSources = heatSources;
+    this.shelters = shelters.filter((o) => o.r && !o.isRoof && (o.h || 0) >= 1);
+    this.loss = loss;
   }
 
   setEnabled(flag) {
@@ -60,20 +68,27 @@ export class ColdMeterFeature {
   isNearFire() {
     const px = this.player.position.x;
     const pz = this.player.position.z;
-    for (const hs of this.heatSources) {
-      if (Math.hypot(px - hs.x, pz - hs.z) <= hs.r) return true;
-    }
-    return false;
+    return this.heatSources.some((hs) => hs.lit !== false && Math.hypot(px - hs.x, pz - hs.z) <= hs.r);
+  }
+
+  /* The wind blows towards +X (atmosphere.js), so he is out of it on that side of a rock. */
+  isInLee() {
+    const { x, y, z } = this.player.position;
+    return this.shelters.some((o) => {
+      const past = x - o.x;
+      return past > 0 && past < o.r + 2.2 && Math.abs(z - o.z - past * 0.2) < o.r + 0.2 && Math.abs((o.y ?? y) - y) < 2.5;
+    });
   }
 
   update(dt) {
     if (!this.enabled || this.player.dead) return;
     const nearFire = this.isNearFire();
+    const lee = !nearFire && this.isInLee();
     if (nearFire) {
-      this.warmth = Math.min(100, this.warmth + dt * 36);
+      this.warmth = Math.min(100, this.warmth + dt * WARMING);
     } else {
-      const drain = this.player.prone ? 2.4 : this.player.crouching ? 2.9 : 3.6;
-      this.warmth = Math.max(0, this.warmth - dt * drain);
+      const low = this.player.prone ? 0.7 : this.player.crouching ? 0.85 : 1;
+      this.warmth = Math.max(0, this.warmth - dt * this.loss * low * (lee ? LEE : 1));
     }
 
     const w = Math.round(this.warmth);
@@ -81,16 +96,16 @@ export class ColdMeterFeature {
     this.fillEl.style.width = `${w}%`;
 
     if (w <= 15) {
-      this.lblEl.textContent = 'FROSTBITE!';
+      this.lblEl.textContent = 'FROSTBITE';
       this.fillEl.style.background = '#55b8ff';
     } else if (w <= 35) {
       this.lblEl.textContent = 'FREEZING';
       this.fillEl.style.background = '#66c2e8';
     } else if (nearFire) {
-      this.lblEl.textContent = 'BY FIRE';
+      this.lblEl.textContent = 'BY THE STOVE';
       this.fillEl.style.background = '#ff9e44';
     } else {
-      this.lblEl.textContent = 'BODY WARMTH';
+      this.lblEl.textContent = lee ? 'OUT OF THE WIND' : 'BODY WARMTH';
       this.fillEl.style.background = '#8dd4f2';
     }
 

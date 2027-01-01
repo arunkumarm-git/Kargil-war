@@ -94,6 +94,7 @@ export class CombatSystem {
     windX = 0,
   }) {
     this._unseen = 0;
+    this.sight = Infinity; // Metres anybody can see. Less in thick snow (Chapter 5)
     this.heightAt = heightAt || (() => 0);
     this.obstacles = obstacles;
     this.reinforcementSpawns = reinforcementSpawns;
@@ -282,6 +283,7 @@ export class CombatSystem {
     const dz = b.z - a.z;
     const len = Math.hypot(dx, dz);
     if (len < 0.5) return true;
+    if (len > this.sight) return false;
     const nx = dx / len;
     const nz = dz / len;
     const steps = Math.min(48, Math.max(4, Math.floor(len / 1.5)));
@@ -364,6 +366,16 @@ export class CombatSystem {
       warningSec,
       player,
     });
+  }
+
+  /* Takes away the shells that are still on their way, as when a scene begins. */
+  clearMortars() {
+    for (const m of this.mortars) {
+      this.worldGroup.remove(m.ring);
+      m.ring.geometry.dispose();
+      m.ring.material.dispose();
+    }
+    this.mortars = [];
   }
 
   /* How many others are running between cover. */
@@ -567,7 +579,7 @@ export class CombatSystem {
         isReinforcement: true,
       });
       e.state = 'seekCover';
-      this._say(e, 'BACKUP HERE!', 2.2);
+      this._say(e, 'OVER HERE!', 2.2);
     }
     if (this.onReinforcementEvent) {
       this.onReinforcementEvent('arrived', { count, wave: this.blackboard.reinforcementWavesUsed, callerPos });
@@ -912,7 +924,7 @@ export class CombatSystem {
             e.state = 'callingBackup';
             e.radioTimer = e.radioDuration;
             this.blackboard.reinforcementActiveId = e.id;
-            this._say(e, 'CALLING BACKUP!', 3.0);
+            this._say(e, 'SEND MORE MEN!', 3.0);
             this.audio.play('radioCall', { pos: e.mesh.position });
             this.spawnFlare(e.mesh.position);
             if (this.onReinforcementEvent) this.onReinforcementEvent('calling', { enemy: e });
@@ -978,7 +990,7 @@ export class CombatSystem {
               this.physics
             ) {
               this.blackboard.grenadeThrowCooldown = 14 + Math.random() * 6;
-              this._say(e, 'FRAG OUT!', 2.0);
+              this._say(e, 'THROWING!', 2.0);
               const start = new THREE.Vector3(ex, e.mesh.position.y + 1.55, ez);
               const toP = new THREE.Vector3(pPos.x - ex, 0, pPos.z - ez);
               const vel = toP.multiplyScalar(0.55).add(new THREE.Vector3(0, 7.2, 0));
@@ -987,7 +999,7 @@ export class CombatSystem {
           }
 
           if (e.stateTimer <= 0 || e.ammo <= 0 || e.suppression > 0.78) {
-            if (e.suppression > 0.78) this._say(e, 'PINNED!', 1.4);
+            if (e.suppression > 0.78) this._say(e, 'STAY DOWN!', 1.4);
             e.state = 'inCover';
             e.stateTimer = 1.1 + Math.random() * 1.1;
             // Move only while others keep firing: when this cover no longer hides him, or now
@@ -1226,12 +1238,7 @@ export class CombatSystem {
     this.flares = [];
     this.smokeWisps = [];
     this.glintPoints = [];
-    for (const m of this.mortars) {
-      this.worldGroup.remove(m.ring);
-      m.ring.geometry.dispose();
-      m.ring.material.dispose();
-    }
-    this.mortars = [];
+    this.clearMortars();
     if (this.ballistics) this.ballistics.clear();
     if (this.tagsContainer) this.tagsContainer.innerHTML = '';
   }

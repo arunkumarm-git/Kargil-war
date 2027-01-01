@@ -1,4 +1,5 @@
-/* A belt-fed heavy machine gun on a tripod that the player can man (Extra 2).
+/* A belt-fed heavy machine gun on a tripod. The player can man it in Extra 2; in Chapter 2 the same gun is
+   the enemy's (strongpoint.js).
    [E] takes and leaves the grips. The barrel follows the camera inside a fixed arc and overheats
    if the trigger is held too long. Rounds go through the normal ballistics. */
 import { THREE } from '../core/three-global.js';
@@ -18,7 +19,9 @@ const PIVOT_Y = 1.32;
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-function buildGun() {
+/* Muzzle towards +Z. gun is the part that turns, GUN_MUZZLE is in its space. */
+export const GUN_MUZZLE = new THREE.Vector3(0, 0.02, 1.75);
+export function createHeavyGun() {
   const base = new Kit();
   for (const a of [0, 2.3, -2.3]) {
     base.add('gunmetal', rod(0.035, 1.45, 8), Math.sin(a) * 0.42, 0.6, Math.cos(a) * 0.42, [Math.cos(a) * -0.62, 0, Math.sin(a) * 0.62]);
@@ -49,7 +52,7 @@ export class HeavyGun {
   /* yaw: which way the middle of its arc faces, as a player yaw (0 looks along -Z). */
   constructor({ mountEl, world, player, input, hud, audio, x, y, z, yaw = 0 }) {
     Object.assign(this, { player, input, hud, audio, x, y, z, yaw });
-    const { root, gun } = buildGun();
+    const { root, gun } = createHeavyGun();
     this.gun = gun;
     root.position.set(x, y, z);
     root.rotation.y = yaw + Math.PI;
@@ -125,13 +128,13 @@ export class HeavyGun {
       this.heat = 1;
       this.jammed = true;
       this.audio.play('smokeHiss', { pos: this.root.position });
-      this.hud.showToast('Barrel overheated! Let it cool', 2);
+      this.hud.showToast('The barrel is too hot. Let it cool', 2);
     }
     const ray = p.getAimRay();
     for (const k of ['x', 'y', 'z']) ray.direction[k] += (Math.random() - 0.5) * SPREAD;
     ray.direction.normalize();
     this.gun.updateWorldMatrix(true, false);
-    this.gun.localToWorld(this._muzzle.set(0, 0.02, 1.75));
+    this.gun.localToWorld(this._muzzle.copy(GUN_MUZZLE));
     p.onShot?.(ray.origin, ray.direction, this._muzzle.clone(), ROUND);
     this._side.set(-1, 0, 0).transformDirection(this.gun.matrixWorld); // Empty cases go out to the right
     p.onShellEject?.(this.gun.localToWorld(this._muzzle.set(-0.12, 0, -0.05)), this._side);

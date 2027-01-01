@@ -149,7 +149,7 @@ export class PlayerController {
     this.speedMultiplier = 1;
     this.canShoot = true;
     this.onShot = null;
-    this.onRocketFire = null; // (origin, dir, weapon) => void for RL-1 Launcher!
+    this.onRocketFire = null; // (origin, dir, weapon) => void for Carl Gustaf launcher!
     this.onGrenadeThrow = null;
     this.onDamageTaken = null; // (attackerPos) => void for Hit-Direction Arc!
     this.onFootstep = null; // (x, z, yaw, isLeft) => void for snow footprints!
@@ -391,6 +391,7 @@ export class PlayerController {
     this.overrideHideMesh = false;
     this.lookSensScale = 1;
     this.cameraLock = false;
+    this.climb = null;
     this.arc.visible = false;
     this._glide.left = 0;
 
@@ -780,7 +781,7 @@ export class PlayerController {
       this.pitch += Math.cos(t * 1.7) * 0.012 * dt * swayMult;
     }
 
-    // Weapon switching (1: INSAS 5.56, 2: L1A1 SLR 7.62, 3: 9mm Carbine, 4: RL-1 Launcher once picked up!)
+    // Weapon switching (1: INSAS 5.56, 2: L1A1 SLR 7.62, 3: 9mm Carbine, 4: Carl Gustaf launcher once picked up!)
     if (this.input.consumeJustPressed('Digit1')) this.switchWeapon(0);
     if (this.input.consumeJustPressed('Digit2')) this.switchWeapon(1);
     if (this.input.consumeJustPressed('Digit3')) this.switchWeapon(2);
@@ -992,8 +993,9 @@ export class PlayerController {
 
     // Facing & articulated animation pose
     const facesTarget = this.shouldered || this.cookingGrenade || this.throwAnimTimer > 0;
-    const targetYaw =
-      facesTarget
+    const targetYaw = this.climb
+      ? this.climb.yaw
+      : facesTarget
         ? this.yaw + Math.PI
         : isMoving
         ? Math.atan2(this._move.x, this._move.z)
@@ -1010,7 +1012,8 @@ export class PlayerController {
     if (this.throwAnimTimer > 0) this.throwAnimTimer -= dt;
     const isRocket = !!this.getActiveWeapon().isRocket;
     let pose = 'idle';
-    if (this.swimming) pose = this.towing ? 'swimTow' : isMoving ? 'swim' : 'tread';
+    if (this.climb) pose = 'climb';
+    else if (this.swimming) pose = this.towing ? 'swimTow' : isMoving ? 'swim' : 'tread';
     else if (isRocket && !this.prone) pose = 'shoulderLauncher';
     else if (this.prone) pose = travelling ? 'proneCrawl' : 'prone'; // He throws and reloads lying down
     else if (this.throwAnimTimer > 0 || this.cookingGrenade) pose = 'throw';
@@ -1020,7 +1023,7 @@ export class PlayerController {
     else if (this.sprinting) pose = 'sprint';
     else if (travelling) pose = 'walk';
 
-    this.walkCycle += dt * (!travelling ? 0.5 : this.prone ? 0.52 : this.sprinting ? 1.5 : this.crouching ? 0.65 : 1.0);
+    this.walkCycle += dt * (this.climb ? (this.climb.moving ? 1 : 0) : !travelling ? 0.5 : this.prone ? 0.52 : this.sprinting ? 1.5 : this.crouching ? 0.65 : 1.0);
     const rig = this.mesh.userData;
     rig.aimPitch = this.recoilPitch - this.pitch; // The rifle kicks with the camera
     rig.lean = this.lean;
@@ -1050,7 +1053,7 @@ export class PlayerController {
         }
       }
     }
-    // Hard-enforce weapon visibility every frame so RL-1 Launcher ALWAYS replaces rifle on shoulder!
+    // Hard-enforce weapon visibility every frame so Carl Gustaf launcher ALWAYS replaces rifle on shoulder!
     const parts = this.mesh.userData.parts;
     if (parts?.launcher) {
       parts.launcher.visible = isRocket && !this.swimming;

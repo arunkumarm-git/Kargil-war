@@ -1,4 +1,5 @@
-/* Extra 1's enemy depot: a fuel and ammunition store dug into a hill, with connected tunnels.
+/* Extra 1's enemy depot: shells and fuel in connected tunnels. Indian engineers cut them years ago, for a road
+   that was never finished, and bombs cannot reach what is inside.
 
    The plan below is a grid of 1.5 m squares (column, row, width, height); row 0 is north.
    South door -> guardroom -> three tunnels that all end in the command room:
@@ -401,12 +402,16 @@ export function buildDepot({ world, H, obstacles, rockMat, quality }) {
   };
   yard('tent', -13, 19, 0.5, 1.9, 2.4);
   yard('tent', -17, 11.5, 0.9, 1.9, 2.4);
-  yard('bonfire', -8.6, 14.5, 0, 0.5, 0.5);
+  yard('stove', -8.6, 14.5, 0, 0.5, 0.5);
   for (const [x, z] of [[-8.6, 15.7], [-7.5, 14.1]]) yard('crate', x + 2.2, z + 2.4, x, 0.6, 0.8);
-  const trucks = [[12, 15, 2.7], [17, 9, 2.4]];
-  for (const [x, z, ry] of trucks) {
-    world.add(placeOnTerrain(createAsset('truck'), H, x, z, ry));
-    for (const k of [-2.1, 0, 2.1]) solid(x + Math.sin(ry) * k, z + Math.cos(ry) * k, 1.25, 2.6, { material: 'metal' });
+  // Stores under tarpaulins. No truck gets up here: men and mules have carried all of it
+  for (const [x, z, ry] of [[12, 15, 2.7], [17, 9, 2.4]]) {
+    const stack = new Kit();
+    stack.add('wood', box(2.3, 0.14, 4.7), 0, 0.07, 0);
+    stack.add('canvas_mail', panel(2.2, 1.45, 4.5, 0.16), 0, 0.86, 0).add('canvas_ammo', panel(1.5, 0.42, 2.7, 0.14), 0.1, 1.76, -0.5);
+    for (const along_ of [-1.5, 0, 1.5]) stack.pair('dark', rod(0.014, 1.5, 5), 1.13, 0.82, along_).add('dark', rod(0.014, 2.2, 5), 0, 1.6, along_, along.x);
+    world.add(placeOnTerrain(stack.build(), H, x, z, ry));
+    for (const k of [-1.7, 0, 1.7]) solid(x + Math.sin(ry) * k, z + Math.cos(ry) * k, 1.25, 1.8, { material: 'dirt' });
   }
   for (const [x, z, ry] of [[-4.6, 26.6, 0], [4.6, 26.6, 0]]) {
     world.add(placeOnTerrain(createAsset('sandbagWall', 6, 4), H, x, z, ry));
@@ -424,21 +429,22 @@ export function buildDepot({ world, H, obstacles, rockMat, quality }) {
   fence.add('log', rod(0.07, 2.2, 8), -3.1, FLOOR + 1.1, 28).add('log', rod(0.07, 2.2, 8), 3.1, FLOOR + 1.1, 28);
   world.add(fence.build());
   const bar = new Kit();
-  for (let i = 0; i < 6; i++) bar.add(i % 2 ? 'white' : 'red', rod(0.055, 1.0, 10), 0.5 + i, 0, 0, along.x);
+  bar.add('log', rod(0.05, 6.1, 9), 3.05, 0, 0, along.x);
   const barrier = bar.build();
   barrier.position.set(-3.1, FLOOR + 1.05, 28);
   world.add(barrier);
 
-  // Lamps on posts in the yard
+  // Two shaded lamps, at the gate and near the door. Since the air strikes nothing here shines upwards
   const posts = new Kit();
-  for (const [x, z] of [[-3.6, 25], [6.5, 6], [-11, 24]]) {
-    posts.add('log', rod(0.06, 3.6, 8), x, FLOOR + 1.8, z);
-    posts.add('lamp', new THREE.SphereGeometry(0.11, 12, 8), x, FLOOR + 3.55, z);
-    lamps.push(new THREE.Vector3(x, FLOOR + 3.3, z));
+  for (const [x, z] of [[-3.6, 25], [6.5, 6]]) {
+    posts.add('log', rod(0.06, 2.6, 8), x, FLOOR + 1.3, z);
+    posts.add('dark', rod(0.2, 0.16, 14, 0.07), x, FLOOR + 2.62, z);
+    posts.add('lamp', new THREE.SphereGeometry(0.07, 12, 8), x, FLOOR + 2.53, z);
+    lamps.push(new THREE.Vector3(x, FLOOR + 2.35, z));
   }
   world.add(posts.build());
 
-  /* A few real lights that move to the lamps nearest the player */
+  /* A few real lights that move to the lamps nearest the player. power: weaker for the shaded ones outside */
   const lights = Array.from({ length: quality === 'low' ? 2 : 4 }, () => {
     const l = new THREE.PointLight(0xffc27a, 0, 15, 1.5);
     world.add(l);
