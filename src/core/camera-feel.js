@@ -1,4 +1,4 @@
-/* What the camera feels: the kick of a shot, blasts, landings, hits and his own footsteps.
+/* What the camera feels: the kick of a shot, blasts, landings, hits, his own footsteps and his racing heart.
    Shots only push it back, roll it and widen the view, so they never spoil the aim: bullets go exactly
    where the camera points. Only heavy shaking turns it a little. */
 const STEP = 0.008; // Springs move in small steps, so they feel the same at any frame rate
@@ -28,7 +28,8 @@ class Spring {
   }
 }
 
-/* Restless motion between -1 and 1. */
+/* Restless motion between -1 and 1. tremble: shaking hands. jitter: a blast. */
+export const tremble = (t, seed) => sin(t * 53 + seed) * 0.45 + sin(t * 31 + seed * 1.7) * 0.35 + sin(t * 9 + seed * 3.1) * 0.2;
 const jitter = (t, seed) => sin(t * 41 + seed) * 0.5 + sin(t * 67 + seed * 2.3) * 0.32 + sin(t * 101 + seed * 4.1) * 0.18;
 const eitherSide = () => (random() < 0.5 ? -1 : 1);
 
@@ -79,8 +80,8 @@ export class CameraFeel {
   }
 
   /* gait: his walk cycle, a foot lands at 0 and 0.5. pace: metres per second over the ground, 0 in the air.
-     strafe: metres per second to the right. aim: 0 to 1. shake: 0 to 1. */
-  update(dt, { gait, pace, strafe, aim, shake }) {
+     strafe: metres per second to the right. aim, shake, tremor and beat (see heart.js): 0 to 1. */
+  update(dt, { gait, pace, strafe, aim, shake, tremor, beat }) {
     for (const s of [this._roll, this._back, this._zoom, this._dip]) s.update(dt);
     this.time += dt;
     const t = this.time;
@@ -94,10 +95,13 @@ export class CameraFeel {
     const s = Math.min(1, shake) ** 2; // Small knocks stay small, a near miss from a shell throws the view about
     this.x = stride * Math.min(0.035, walk * 0.0042) + jitter(t, 1) * s * 0.13;
     this.y = fall * Math.min(0.045, walk * 0.005) + sin(t * 1.7) * 0.007 * rest - this._dip.x + jitter(t, 7) * s * 0.13;
+    const hands = tremor * (1 - aim * 0.6); // Less while he aims, so that he can still hit something
+    this.x += tremble(t, 3) * hands * 0.014;
+    this.y += tremble(t, 11) * hands * 0.012 - beat * hands * 0.01;
     this.back = this._back.x;
     this.pitch = jitter(t, 13) * s * 0.012;
     this.yaw = jitter(t, 19) * s * 0.01;
-    this.roll = this._roll.x - this.tilt + stride * walk * 0.0004 + jitter(t, 23) * s * 0.035;
-    this.fov = this._zoom.x;
+    this.roll = this._roll.x - this.tilt + stride * walk * 0.0004 + jitter(t, 23) * s * 0.035 + tremble(t, 29) * hands * 0.0035;
+    this.fov = this._zoom.x - beat * (1 - aim * 0.5) * 0.7;
   }
 }

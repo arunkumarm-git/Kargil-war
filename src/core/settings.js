@@ -4,6 +4,7 @@ const SLIDERS = [
   { key: 'sens', label: 'Mouse sensitivity', group: 'Controls', min: 0.2, max: 3, step: 0.05 },
   { key: 'aimSens', label: 'Aiming sensitivity', group: 'Controls', min: 0.2, max: 3, step: 0.05 },
   { key: 'fov', label: 'Field of view', group: 'Picture', min: 75, max: 110, step: 1, normal: 90, show: (v) => `${v}°` },
+  { key: 'shake', label: 'Camera shake', group: 'Picture', min: 0, max: 1, step: 0.05 },
   { key: 'master', label: 'Master', group: 'Volume', min: 0, max: 1, step: 0.05 },
   { key: 'sfx', label: 'Effects', group: 'Volume', min: 0, max: 1, step: 0.05 },
   { key: 'music', label: 'Music', group: 'Volume', min: 0, max: 1, step: 0.05 },
@@ -16,6 +17,7 @@ export function sanitizeSettings(raw) {
   const out = {
     invertY: src.invertY === true,
     rawMouse: src.rawMouse !== false, // Without the pointer acceleration of Windows
+    headphones: src.headphones !== false, // 3D sound through a model of the head. Loudspeakers sound better without it
   };
   for (const s of SLIDERS) {
     const v = src[s.key];
@@ -50,6 +52,7 @@ export class SettingsPanel {
         ${tick('invertY', 'Invert vertical look')}
         ${rows('Picture')}
         ${rows('Volume')}
+        ${tick('headphones', '3D sound for headphones')}
         <div class="card-actions">
           <button type="button" class="primary-btn" data-act="close">Done</button>
           <button type="button" class="ghost-btn" data-act="reset">Reset to defaults</button>

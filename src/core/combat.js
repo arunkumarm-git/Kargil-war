@@ -1,7 +1,8 @@
 /* COD-style Tactical Squad AI + Physics Ragdolls + Ballistics Combat System.
    Supports:
+   - Men on watch (features/stealth.js): they look about, go and see what they noticed, then return
    - Cover node graph (low crouch cover vs high peek cover, capacity-limited)
-   - States: patrol, idle, seekCover, inCover (crouched!), peek (burst fire),
+   - States: patrol, guard, search, goBack, seekCover, inCover (crouched!), peek (burst fire),
              flank, evadeGrenade, callingBackup (kneeling radio + 8s flare!), dead (ragdoll!)
    - Roles: rifleman, flanker, caller (radio operator), gunner
    - Shared squad blackboard (lastKnownPlayerPos, grenade threats, reinforcement waves)
@@ -14,6 +15,9 @@ import { hitCover } from './hitbox.js';
 import { writer } from './dom.js';
 
 const EYE_HEIGHT = 1.45;
+const CALM = new Set(['guard', 'patrol', 'search', 'goBack']); // Not fighting
+const CLOSE = 15; // Metres at which he shoots at once instead of running for cover
+const LEASH = 12; // How far a man on watch strays from his post
 
 const ENEMY_SHOT = { gunner: 'shotSlr', flanker: 'shotSmg' };
 
@@ -81,8 +85,8 @@ export class CombatSystem {
 
   getDifficultyScale() {
     return this.difficulty === 'kargil'
-      ? { dmg: 1.45, spread: 0.72, speed: 1.18, grenadeCd: 0.78 }
-      : { dmg: 1.0, spread: 1.0, speed: 1.0, grenadeCd: 1.0 };
+      ? { dmg: 1.45, spread: 0.72, speed: 1.18, grenadeCd: 0.78, senses: 1 }
+      : { dmg: 1.0, spread: 1.0, speed: 1.0, grenadeCd: 1.0, senses: 0.65 };
   }
 
   configure({
@@ -401,6 +405,53 @@ export class CombatSystem {
     );
   }
 
+  /* A man on watch: he looks about, and his post is where he comes back to. */
+  putOnWatch(e) {
+    const { x, z } = e.mesh.position;
+    e.watch = { x, z, yaw: e.mesh.rotation.y, look: e.mesh.rotation.y, next: 1 + Math.random() * 3, pause: 0 };
+  }
+
+  /* He has seen or heard something there: he turns to it, waits, and goes to look. hunting: in a fight, after
+     they have lost sight of Arjun. */
+  goLook(e, x, z, { shout = '', hunting = false } = {}) {
+    const from = e.mesh.position;
+    if (!hunting && e.watch) { // Somebody stays at the gun; the others do not stray far
+      const far = Math.hypot(x - e.watch.x, z - e.watch.z);
+      const most = e.role === 'gunner' ? 0 : LEASH;
+      if (e.role === 'gunner' || far > most) {
+        e.search = { x: e.watch.x + ((x - e.watch.x) / (far || 1)) * most, z: e.watch.z + ((z - e.watch.z) / (far || 1)) * most };
+      } else e.search = { x, z };
+    } else e.search = { x, z };
+    Object.assign(e.search, { yaw: Math.atan2(x - from.x, z - from.z), wait: hunting ? 0.2 : 1.3, look: 4, time: 0, there: false, hunting });
+    this._releaseCover(e);
+    e.state = 'search';
+    e.route = null;
+    if (shout) this._say(e, shout, 2.2);
+  }
+
+  /* He shoots from where he stands. wait: until the first round. */
+  _standAndFire(e, wait = 0.45 + Math.random() * 0.3) {
+    this._releaseCover(e);
+    e.state = 'peek';
+    e.stateTimer = 2.2;
+    e.burstLeft = e.role === 'gunner' ? 6 : 4;
+    e.burstCooldown = wait;
+    e.closeCd = 5;
+    e.seekTimer = 0;
+    e.flanking = false;
+  }
+
+  /* He has just learned that they are here. */
+  _wake(e, playerPos, shout = 'CONTACT!') {
+    e.alerted = true;
+    e.awareness = 1;
+    e.search = null;
+    const away = Math.hypot(playerPos.x - e.mesh.position.x, playerPos.z - e.mesh.position.z);
+    if (e.canSee && away < CLOSE && e.ammo > 0) this._standAndFire(e);
+    else e.state = 'seekCover';
+    this._say(e, shout, 1.9);
+  }
+
   sendInterceptOrder(enemy, tx, tz) {
     if (!enemy || !enemy.alive) return;
     this._releaseCover(enemy);
@@ -540,10 +591,7 @@ export class CombatSystem {
     for (const e of this.enemies) {
       if (!e.alive || e.alerted || e.ignoreGlobalAlert) continue;
       if (e.mesh.position.distanceTo(pos) <= radius) {
-        e.alerted = true;
-        e.awareness = 1;
-        e.state = 'seekCover';
-        this._say(e, 'CONTACT!', 1.9);
+        this._wake(e, playerPos);
         alertedAny = true;
       }
     }
@@ -556,12 +604,9 @@ export class CombatSystem {
     this._unseen = 0;
     for (const e of this.enemies) {
       if (!e.alive || e.ignoreGlobalAlert || e._waveApproach) continue;
+      if (CALM.has(e.state)) this._wake(e, playerPos);
       e.alerted = true;
       e.awareness = 1;
-      if (e.state === 'patrol' || e.state === 'guard') {
-        e.state = 'seekCover';
-        this._say(e, 'CONTACT!', 1.8);
-      }
     }
   }
 
@@ -661,6 +706,7 @@ export class CombatSystem {
       if (e.stuckTimer > 1.05) {
         // Break out of infinite run: dig into cover/peek & engage instead of running in place!
         e.stuckTimer = 0;
+        if (CALM.has(e.state)) return true; // Nobody to hide from: he goes no further
         e.state = 'inCover';
         e.stateTimer = 1.6;
         e.mesh.position.y = this.heightAt(e.mesh.position.x, e.mesh.position.z);
@@ -679,6 +725,17 @@ export class CombatSystem {
       this.audio.step(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, { vol: speed > 4 ? 0.9 : 0.6 });
     }
     return false;
+  }
+
+  /* On watch he never stares at one spot: every few seconds he looks somewhere else. */
+  _lookAbout(e, dt) {
+    const w = e.watch;
+    w.next -= dt;
+    if (w.next <= 0) {
+      w.next = 2.5 + Math.random() * 3.5;
+      w.look = w.yaw + (Math.random() * 2 - 1) * (e.role === 'gunner' ? 0.45 : 0.75);
+    }
+    turnTo(e.mesh, w.look, dt, 2.2);
   }
 
   _fireEnemyRound(e, pPos) {
@@ -781,6 +838,9 @@ export class CombatSystem {
           this.alertAll(pPos);
         }
       }
+      // Hit or shot at before anybody saw where it came from
+      if (e.alerted && allowEnemyFire && CALM.has(e.state) && !e.search?.hunting && !e.ignoreGlobalAlert && !e._waveApproach) this._wake(e, pPos);
+      e.closeCd = Math.max(0, (e.closeCd || 0) - dt);
 
       // Check incoming player grenade threat -> evade & sprint!
       let dangerGrenade = null;
@@ -813,14 +873,68 @@ export class CombatSystem {
         case 'guard': {
           pose = e.role === 'gunner' ? 'crouchAim' : 'idle';
           targetCrouch = e.role === 'gunner' ? 1 : 0;
+          if (e.watch) this._lookAbout(e, dt);
+          break;
+        }
+        case 'search': {
+          const s = e.search;
+          if (!s) { // From a saved game
+            e.state = 'goBack';
+            break;
+          }
+          pose = 'aim';
+          e.walkCycle += dt;
+          if (s.hunting && allowEnemyFire && los) {
+            this._standAndFire(e, 0.3);
+            break;
+          }
+          if (s.hunting && e.suppression > 0.6) {
+            e.state = 'seekCover';
+            break;
+          }
+          s.time += dt;
+          if (s.wait > 0) {
+            s.wait -= dt;
+            turnTo(e.mesh, s.yaw, dt, 6);
+          } else if (!s.there) {
+            s.there = s.time > 15 || Math.hypot(s.x - ex, s.z - ez) < 1.6 || this.stepToward(e, s.x, s.z, s.hunting ? 3 : 1.7, dt);
+            if (s.there && Math.hypot(s.x - ex, s.z - ez) > 1) s.yaw = e.mesh.rotation.y;
+          } else {
+            s.look -= dt;
+            turnTo(e.mesh, s.yaw + Math.sin((4 - s.look) * 1.6) * 1.1, dt, 4);
+            if (s.look <= 0) {
+              e.state = s.hunting ? 'seekCover' : 'goBack';
+              e.search = null;
+            }
+          }
+          break;
+        }
+        case 'goBack': {
+          pose = 'walk';
+          e.walkCycle += dt;
+          e.backTimer = (e.backTimer || 0) + dt;
+          if (e.patrolPoints?.length > 1) e.state = 'patrol';
+          else if (!e.watch || e.backTimer > 14 || this.stepToward(e, e.watch.x, e.watch.z, 1.7, dt)) e.state = 'guard';
+          if (e.state !== 'goBack') e.backTimer = 0;
           break;
         }
         case 'patrol': {
           pose = 'walk';
+          if (e.watch?.pause > 0) { // At each end of his round he stops and looks out
+            pose = 'idle';
+            e.watch.pause -= dt;
+            this._lookAbout(e, dt);
+            break;
+          }
           if (e.patrolPoints && e.patrolPoints.length > 1) {
             const pt = e.patrolPoints[e.patrolIdx];
             if (this.stepToward(e, pt.x, pt.z, 1.9, dt)) {
               e.patrolIdx = (e.patrolIdx + 1) % e.patrolPoints.length;
+              if (e.watch) {
+                e.watch.pause = 2 + Math.random() * 2.5;
+                e.watch.yaw = e.outlook ?? e.mesh.rotation.y;
+                e.watch.next = 0;
+              }
             }
             e.walkCycle += dt;
           }
@@ -859,6 +973,11 @@ export class CombatSystem {
           pose = 'sprint';
           e.walkCycle += dt * 1.3;
           e.seekTimer = (e.seekTimer || 0) + dt;
+          // Arjun turns up right in front of him: no more running
+          if (los && allowEnemyFire && distToPlayer < CLOSE * 0.65 && e.closeCd <= 0 && e.ammo > 0) {
+            this._standAndFire(e, 0.35);
+            break;
+          }
           if (!e.coverNode) {
             const node = this._pickBestCover(
               e,
@@ -937,7 +1056,12 @@ export class CombatSystem {
             // Lost sight of the player: riflemen and flankers go looking, one at a time
             if (this._unseen > 7 && allowEnemyFire && (e.role === 'rifleman' || e.role === 'flanker') && this._runners(e) === 0) {
               this._unseen = 3;
-              this._relocate(e, true);
+              const last = this.blackboard.lastKnownPlayerPos;
+              const walk = last ? Math.hypot(last.x - ex, last.z - ez) : Infinity;
+              const climb = last ? Math.abs(this.heightAt(last.x, last.z) - e.mesh.position.y) : 0;
+              if (walk < 38 && climb < 7 && Math.random() < 0.5 && !this.enemies.some((o) => o.alive && o.state === 'search')) {
+                this.goLook(e, last.x, last.z, { hunting: true, shout: 'GO AND LOOK!' });
+              } else this._relocate(e, true);
               break;
             }
             e.state = 'peek';
@@ -1165,6 +1289,13 @@ export class CombatSystem {
         z: e.mesh.position.z,
         ry: e.mesh.rotation.y,
         isReinforcement: e.isReinforcement,
+        maxHp: e.maxHp,
+        range: e.range,
+        damage: e.damage,
+        accuracy: e.accuracy,
+        patrolPoints: e.patrolPoints,
+        moveTarget: e.moveTarget,
+        ignoreGlobalAlert: !!e.ignoreGlobalAlert,
       })),
       blackboard: {
         ...this.blackboard,
@@ -1191,6 +1322,10 @@ export class CombatSystem {
       }
     }
 
+    // In a saved game: men who only turn up later in the chapter. The dead too, because a gun falls silent with its crew
+    const here = new Set(this.enemies.map((e) => e.id));
+    for (const s of list) if (!here.has(s.id)) this.spawnEnemy({ ...s, hp: s.maxHp });
+
     for (const e of this.enemies) {
       const s = byId.get(e.id);
       if (!s) continue;
@@ -1198,7 +1333,11 @@ export class CombatSystem {
       e.hp = s.hp;
       e.alive = s.alive;
       e.alerted = s.alerted;
-      e.state = s.alive ? (s.state === 'callingBackup' ? 'inCover' : s.state || 'guard') : 'dead';
+      e.awareness = s.alerted ? 1 : 0;
+      e.watch = e.search = null; // stealth.js puts him on watch again
+      e.bodyFound = 0;
+      const state = s.state === 'callingBackup' ? 'inCover' : s.state === 'search' ? (s.alerted ? 'seekCover' : 'goBack') : s.state || 'guard';
+      e.state = s.alive ? state : 'dead';
       e.mesh.visible = e.alive;
       if (e.alive && e.mesh.userData.rig) { // He may have fallen since the snapshot
         e.mesh.userData.ragdolled = false;
@@ -1206,6 +1345,8 @@ export class CombatSystem {
       }
       e.mesh.position.set(s.x, s.y, s.z);
       e.mesh.rotation.set(0, s.ry, 0);
+      e.moveTarget = s.moveTarget ? { ...s.moveTarget } : null; // Where he was sent
+      e.ignoreGlobalAlert = s.ignoreGlobalAlert;
       e.radioTimer = 0;
       e.suppression = 0;
       e.barkTimer = 0;

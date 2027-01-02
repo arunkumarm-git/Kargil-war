@@ -1411,8 +1411,7 @@ export default {
     this.cold.reset();
     // A post whose men were not there yet when the checkpoint was saved is empty again
     const { up, phase } = this;
-    const before = (nest) => combat.enemies.some((e) => e === nest.crew[0]?.man);
-    for (const nest of this._posts) if (!before(nest)) nest.crew = [];
+    for (const nest of this._posts) nest.bindCrew(combat);
     this._ledgeGun.restore(up === 0 || phase === 'ledge', combat);
     this._edgeGun.restore(up < 2 || phase === 'edge', combat);
     this._peakGun.restore(true, combat);

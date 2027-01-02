@@ -1,7 +1,9 @@
-/* A countdown panel. start(seconds, label) runs it; onExpire is called once at zero. */
+/* A countdown panel. start(seconds, label) runs it; onExpire is called once at zero.
+   In the last half minute Arjun's heart races. */
 export class MissionTimer {
-  constructor(mountEl, audio) {
+  constructor(mountEl, audio, player) {
     this.audio = audio;
+    this.player = player;
     this.left = 0;
     this.running = false;
     this.onExpire = null;
@@ -37,6 +39,7 @@ export class MissionTimer {
     if (!this.running) return;
     const before = Math.ceil(this.left);
     this.left -= dt;
+    if (this.left < 30) this.player.heart.raise(0.85 - this.left * 0.018);
     if (Math.ceil(this.left) !== before) {
       this._draw();
       if (this.left < 10.5) this.audio.play('spotTick');

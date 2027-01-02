@@ -46,9 +46,9 @@ export class ObstacleGrid {
     }
   }
 
-  /* Returns reusable array of unique obstacles overlapping segment [x0,z0] -> [x1,z1]. Zero GC! */
-  querySegment(x0, z0, x1, z1) {
-    const out = this._result;
+  /* Returns reusable array of unique obstacles overlapping segment [x0,z0] -> [x1,z1]. Zero GC!
+     Whoever may ask while another loop is still reading the last answer brings an array of his own. */
+  querySegment(x0, z0, x1, z1, out = this._result) {
     out.length = 0;
     if (this.all.length === 0) return out;
     if (this._seen.length < this.all.length) {

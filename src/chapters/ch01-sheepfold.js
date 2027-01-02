@@ -366,6 +366,7 @@ export function playSheepfoldScene(ctx, { H, thapaMesh, trailX, onDone }) {
 
   async function script() {
     /* --- Cut off on the trail --- */
+    s.tension = 0.55;
     patrol.forEach((e, i) => { e.pose = 'aim'; e.place(...PATROL[i], at(trailX, 14, 1)); });
     arjun.pose = thapa.pose = 'crouch';
     arjun.place(trailX, 9, at(trailX, 30, 1)).run([[trailX - 1, 15.5]], 5);
@@ -386,6 +387,7 @@ export function playSheepfoldScene(ctx, { H, thapaMesh, trailX, onDone }) {
     thapa.place(-40.3, 7, at(-41, 55, 1));
     patrol.forEach((e, i) => { e.look = at(-42, 8, 1); e.place(...PATROL[i]); });
     shelledAt = at(-41.5, 8.4, 0.8);
+    s.tension = 0.25;
     s.view({ from: at(-38, 3, 2.6), to: at(-38.4, 3.4, 2.5), look: at(-46, 24, 1), time: 9, fov: 55 });
     s.playAs('ARJUN', 'Look around before you move');
     await s.fade(0, 0.6);
@@ -452,6 +454,7 @@ export function playSheepfoldScene(ctx, { H, thapaMesh, trailX, onDone }) {
 
     /* --- Arjun covers, Thapa runs --- */
     shelledAt = null;
+    s.tension = 0.4;
     patrol.forEach((e) => { e.pose = 'crouch'; });
     arjun.look = at(-41, 55, 1);
     thapa.look = at(-34, 19, 1);
@@ -481,6 +484,7 @@ export function playSheepfoldScene(ctx, { H, thapaMesh, trailX, onDone }) {
     arjun.pose = 'crouchAim';
     thapa.pose = 'crouch';
     s.playAs('THAPA', 'Run. Press the key as it appears');
+    s.tension = 0.55;
     s.line(ARJUN, 'Go, ustad!');
     s.view({ from: () => thapa.pos.clone().add(new THREE.Vector3(3.1, 2.6, -4)), look: () => thapa.pos.clone().add(new THREE.Vector3(-0.8, 0.6, 4)), fov: 52 });
     await s.wait(0.7);
@@ -495,6 +499,7 @@ export function playSheepfoldScene(ctx, { H, thapaMesh, trailX, onDone }) {
     await s.say(THAPA, 'One more run and we are at their wall. Keep them down, Arjun.');
 
     /* --- The gully --- */
+    s.tension = 0.45;
     s.view({ from: at(-44.6, 24.6, 2.3), look: at(-42, 48, 1), fov: 40 });
     s.playAs('ARJUN', 'Keep them pinned');
     const e = patrol[1];
@@ -511,6 +516,7 @@ export function playSheepfoldScene(ctx, { H, thapaMesh, trailX, onDone }) {
     knife.place(-62, 26, arjun.pos).run([[-58.5, 26.8]], 3.2);
     rifles[0].place(-64, 27.5, arjun.pos).run([[-61, 26.5], [-56, 26.2]], 3.4);
     rifles[1].place(-65, 25.5, arjun.pos).run([[-61.2, 25.6], [-58, 25.4], [-54.5, 22.5]], 3.8);
+    s.tension = 0.65;
     s.view({ from: at(-51.5, 28.6, 1.1), to: at(-52.4, 28.2, 1.0), look: at(-60.5, 26.3, 1), time: 3, fov: 40 });
     await s.wait(2.3);
 
@@ -526,6 +532,7 @@ export function playSheepfoldScene(ctx, { H, thapaMesh, trailX, onDone }) {
     if (warned === 'shout') s.line(ARJUN, 'Thapa! The gully!');
 
     /* --- The knife --- */
+    s.tension = 0.85;
     knife.run([[-48.3, 28]], 7);
     arjun.look = knife.pos;
     arjun.pose = warned === 'turn' ? 'aim' : 'crouch';
@@ -597,7 +604,8 @@ export function playSheepfoldScene(ctx, { H, thapaMesh, trailX, onDone }) {
     kill(knife, thapa);
     await s.wait(0.9);
 
-    /* --- Afterwards --- */
+    /* --- Afterwards: it takes a while for his heart to slow down --- */
+    s.tension = 0.4;
     thapa.pose = 'crouch';
     thapa.run([[-45.9, 27.3]], 4.5);
     thapa.look = arjun.pos;
@@ -622,7 +630,9 @@ export function playSheepfoldScene(ctx, { H, thapaMesh, trailX, onDone }) {
       fine: 'You are not fine. But you are standing, and that will do.',
       quiet: 'Say nothing, then. I shook too, my first time.',
     }[thanks]);
+    s.tension = 0.2;
     await s.say(THAPA, 'They had two rifles on you and did not fire. They wanted a prisoner. Never be alone up here.');
+    s.tension = 0;
     s.view({ from: at(-44.5, 25.4, 2.5), look: at(-41, 55, 1), fov: 30 });
     patrol.forEach((p, i) => { p.pose = 'crouch'; p.run([[PATROL[i][0] - 14, PATROL[i][1] + 1]], 5); });
     await s.say(THAPA, 'The others are pulling back. Down to the bridge, quickly.');

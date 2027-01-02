@@ -1018,11 +1018,10 @@ export default {
     this.altitude.reset();
     const later = this.phase === 'rao' || this.phase === 'gun';
     this._first.restore(!later, combat);
+    // Before the first post falls nobody is at the second
+    this._second.bindCrew(combat);
     this._second.restore(true, combat);
-    if (!later) {
-      this._second.crew = []; // They show themselves again when the first post falls
-      this._secondMen = [];
-    }
+    this._secondMen = combat.enemies.filter((e) => e.id.startsWith('p51-b'));
     if (this.phase === 'rao') this._startRao();
     else this._setStage();
     if (this.phase === 'gun') {

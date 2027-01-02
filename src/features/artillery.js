@@ -213,6 +213,7 @@ export class ArtillerySystem {
         if (this.audio) this.audio.play('mortarWhistle', { pos: s });
       }
       s.age += dt;
+      if (Math.hypot(this.player.position.x - s.x, this.player.position.z - s.z) < s.radius + 2) this.player.heart.raise(this.isPlayerSheltered().hard ? 0.45 : 0.9);
       const u = Math.min(1, s.age / Math.max(0.05, s.fuse));
       s.outer.material.opacity = 0.4 + u * 0.45;
       s.inner.material.opacity = 0.3 + u * 0.65;

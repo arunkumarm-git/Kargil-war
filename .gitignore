@@ -12,6 +12,7 @@ desktop.ini
 # Environment / secrets
 .env
 .env.*
+.secrets/
 
 # Node / web caches
 node_modules/

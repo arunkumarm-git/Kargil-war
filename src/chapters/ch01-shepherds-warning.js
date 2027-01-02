@@ -38,6 +38,7 @@ function trailCenterX(z) {
 /* The Jubbar, in spring flood. It runs towards +X, under the bridge and on to the rapids. */
 const RIVER = { level: 3.0, half: 6.8, depth: 2.6, current: 1.1, rapidsX: 38 };
 const RIVER_BEND = 0.06;
+const THAPA_ON_SPUR = { x: 2.4, z: -16.5 }; // Where he waits while Arjun searches the ridge
 const BRIDGE_X = trailCenterX(189);
 const BRIDGE_GAP = 4.4; // Half the length of deck the shell brings down
 const riverZ = (x) => 189 + Math.sin((x - BRIDGE_X) * RIVER_BEND) * 2.2;
@@ -471,6 +472,7 @@ export default {
 
   init(ctx) {
     const { world, player, combat, squad, compass, physics, checkpoints, hud, atmosphere, quality, cutscene, featureHud, camera, input, audio } = ctx;
+    this._lastCtx = ctx;
     const water = createRiverWater(ctx.ballistics);
     this._water = water;
 
@@ -1643,7 +1645,7 @@ export default {
         this._thapaAlly.mode = 'follow';
       } else if (this.phase === 'spot') {
         this._thapaAlly.mode = 'hold';
-        this._thapaAlly.holdTarget = { x: 2.4, z: -16.5 };
+        this._thapaAlly.holdTarget = THAPA_ON_SPUR;
       }
     }
 
@@ -1945,6 +1947,9 @@ export default {
       ctx.squad.nav?.build(ctx.player);
       if (this._thapaAlly) this._thapaAlly.active = true;
     }
+    this._thapaAlly.mode = this.phase === 'climb' || this.phase === 'retreat' ? 'follow' : 'hold';
+    if (this.phase === 'spot') this._thapaAlly.holdTarget = THAPA_ON_SPUR;
+    this.shepherdPose = 'idle';
     if (Array.isArray(data.clues) && this._clues) {
       this._clues.forEach((c, idx) => {
         c.inspected = !!data.clues[idx];

@@ -329,7 +329,10 @@ export default {
     physics.configure({
       heightAt: H,
       obstacles,
-      onExplosion: (pos, radius, dmg) => combat.applyExplosionDamage(pos, radius, dmg, player),
+      onExplosion: (pos, radius, dmg) => {
+        combat.applyExplosionDamage(pos, radius, dmg, player);
+        if (this.phase === 'climb' || this.phase === 'guns') combat.alertInRadius(pos, 70, player.position); // Nobody sleeps through a grenade
+      },
     });
     combat.configure({
       heightAt: H,
@@ -346,14 +349,15 @@ export default {
     // Two sentries on the bends below the ledge
     for (const [id, z] of [['t-s1', 64], ['t-s2', 36]]) {
       const x = trailX(z);
-      combat.spawnEnemy({ id, role: 'rifleman', x, z, range: 85, patrolPoints: [{ x: x - 4, z }, { x: x + 4, z }] });
+      const man = combat.spawnEnemy({ id, role: 'rifleman', x, z, range: 85, patrolPoints: [{ x: x - 4, z }, { x: x + 4, z }] });
+      man.outlook = 0; // At each end he looks down the slope
     }
-    // The men at each gun
+    // The men at each gun. One looks down the slope, the others to the sides: nobody watches the way from the top
     this._crews = [
-      [['t-b1a', 'rifleman', -24, -15.5, 105], ['t-b1b', 'flanker', -21.2, -19.5, 100]],
-      [['t-b2a', 'gunner', 24, -19.5, 115], ['t-b2b', 'caller', 21.2, -23.5, 105]],
-      [['t-b3a', 'gunner', 0, -61.5, 120], ['t-b3b', 'rifleman', -4.2, -65, 110], ['t-b3c', 'flanker', 4.5, -65, 105]],
-    ].map((crew) => crew.map(([id, role, x, z, range]) => combat.spawnEnemy({ id, role, x, z, range })));
+      [['t-b1a', 'rifleman', -24, -15.5, 105, 0.35], ['t-b1b', 'flanker', -21.2, -19.5, 100, 1.2]],
+      [['t-b2a', 'gunner', 24, -19.5, 115, -0.35], ['t-b2b', 'caller', 21.2, -23.5, 105, -1.2]],
+      [['t-b3a', 'gunner', 0, -61.5, 120, 0], ['t-b3b', 'rifleman', -4.2, -65, 110, -1.2], ['t-b3c', 'flanker', 4.5, -65, 105, 1.2]],
+    ].map((crew) => crew.map(([id, role, x, z, range, ry]) => combat.spawnEnemy({ id, role, x, z, range, ry })));
 
     // Their shots are noise too
     this._onEnemyShot = combat.onEnemyShot;
@@ -363,7 +367,7 @@ export default {
       this.stealth?.addNoiseSpike(clamp(1 - away / 145, 0.28, 0.95), 1.1);
     };
 
-    this.stealth = new StealthFeature(featureHud, player, input, hud, audio);
+    this.stealth = new StealthFeature(featureHud, player, input, hud, audio, combat);
     this.stealth.configure({
       screeZones: this._screeZones,
       onSpotted: () => this._alarm(),
@@ -1022,6 +1026,7 @@ export default {
     if (!this.platoonUp && z < 34) this._bringUpPlatoon();
     if (this.phase === 'climb' && z < 26) {
       this.phase = 'guns';
+      if (!this.allowEnemyFire) hud.showToast('They watch the slope below them. Go round and come from behind. Close by, lying down does not hide you', 6);
       if (!this.allowEnemyFire) hud.queueSubtitle(THAPA, 'See that glow? A stove, behind their wall. They think nobody comes up here in the dark.', 4.8);
     }
   },

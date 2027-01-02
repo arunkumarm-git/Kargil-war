@@ -88,6 +88,7 @@ export class RiverRescue {
       return '';
     }
 
+    this.player.heart.raise(0.9 - this.air * 0.006);
     this._dangers(dt);
     if (this.player.dead) return '';
     const prompt = this.towing ? this._tow(dt) : this._drift(dt);

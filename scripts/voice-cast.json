@@ -1,0 +1,32 @@
+{
+  "about": "One voice per person, for Voicebox (Qwen VoiceDesign). 'speakers' are the names used in the game. When two people share a name, 'lines' picks out the lines that belong to this one; the other keeps the rest.",
+  "accent": "Speaks English with a natural Indian accent, like an ordinary conversation, not a news reader.",
+  "enemyAccent": "Speaks English with a natural Pakistani Punjabi accent, like an ordinary conversation, not a news reader.",
+  "voices": {
+    "thapa": { "speakers": ["Havildar Thapa"], "design": "A man in his mid forties, a veteran Gorkha sergeant. Deep, gravelly, calm voice with a light Nepali lilt. Unhurried, dry and fatherly. Never shouts unless he must." },
+    "arjun": { "speakers": ["Sepoy Arjun Singh"], "design": "A man of twenty-one, a young soldier from Punjab. Clear, medium-high, warm voice with a soft Punjabi lilt. Sincere and a little breathless." },
+    "rao": { "speakers": ["Lt. Sameer Rao"], "design": "A man of twenty-five, a new army officer from South India. Smooth, crisp, medium voice, well educated. Quick, precise and trying to sound surer than he feels." },
+    "imran": { "speakers": ["Imran", "Imran (Radio)"], "design": "A man in his late twenties, a radio operator from Punjab. Bright, light, lively tenor voice. Talks fast, with a smile in the voice." },
+    "joseph": { "speakers": ["Naik Joseph"], "design": "A man in his mid thirties, an army medic from Kerala. Soft, gentle, rounded baritone with a Malayalam lilt. Slow and reassuring." },
+    "negi": { "speakers": ["Naik Negi"], "design": "A man in his late thirties, a mountain climber from a Garhwal village. Rough, low, slightly nasal voice. Few words, plain and steady." },
+    "rawat": { "speakers": ["Sepoy Rawat"], "design": "A man of nineteen from a Garhwal village. Thin, high, boyish voice, shy and quiet. Speaks softly and simply." },
+    "shepherd": { "speakers": ["Local Shepherd"], "design": "A man in his sixties, a mountain shepherd. Dry, cracked, weathered voice, rather high. Worried, with pauses for breath." },
+    "driver": { "speakers": ["Convoy Driver"], "design": "A heavy man of about forty, a truck driver. Loud, hoarse, throaty voice, in pain and speaking through his teeth." },
+    "porter": { "speakers": ["Porter"], "lines": ["Three boxes, sahib. Five of us started."], "design": "A man of about fifty, an exhausted mountain porter. Breathy, low, worn voice. Very tired, flat and slow." },
+    "stanzin": { "speakers": ["Porter"], "design": "A man of about thirty from Ladakh, a porter. Quiet, mild, husky medium voice with a Ladakhi lilt. Humble, even and direct." },
+    "sen": { "speakers": ["Major Kabir Sen"], "design": "A man in his late thirties, an intelligence officer from Bengal. Low, velvety, close voice. Slow, thoughtful and secretive." },
+    "khanna": { "speakers": ["Major General Khanna"], "design": "A man in his mid fifties, a senior general. Rich, full, resonant bass voice. Dignified, warm and used to being listened to." },
+    "hq": { "speakers": ["Battalion HQ (Radio)"], "design": "A man in his late forties, a headquarters officer. Hard, flat, dry baritone. Brisk and formal, without emotion." },
+    "guns": { "speakers": ["Gun Position (Radio)"], "design": "A burly man in his mid thirties, an artillery gunner. Big, rough, booming chest voice. Short, hearty sentences." },
+    "cheetah": { "speakers": ["Cheetah Pilot (Radio)"], "design": "A man in his early thirties, a helicopter pilot. Relaxed, cool, smooth medium-low voice. Lightly amused, never hurried." },
+    "chetak": { "speakers": ["Chetak Pilot (Radio)"], "design": "A man in his mid forties, a helicopter pilot. Nasal, clipped, raspy medium-high voice. Businesslike and strained." },
+    "priya": { "speakers": ["Priya (Note)"], "design": "A woman of twenty-four from Punjab. Clear, warm, gentle voice. Reads her own letter slowly, holding back tears." },
+    "enemySentry": { "speakers": ["Enemy Sentry"], "enemy": true, "design": "A man of twenty-two, a lonely sentry. Soft, tired, slightly husky tenor voice. Cold and bored." },
+    "enemyDoorGuard": { "speakers": ["Enemy Guard"], "enemy": true, "design": "A stocky man of about forty, a guard at a door. Thick, growling, low voice. Gruff, suspicious and sarcastic." },
+    "enemyBrother": { "speakers": ["Enemy Guard"], "enemy": true, "lines": ["Rashid! Shut the door, you are letting the cold in.", "Wait. That is my brother’s scarf. Where is my brother?", "Our mother made that scarf. He does not give it to anybody."], "design": "A man in his late twenties, a soldier looking for his brother. Open, clear medium voice, friendly at first and then uneasy." },
+    "enemyOperator": { "speakers": ["Enemy Operator"], "enemy": true, "design": "A thin man of about thirty, a telephone operator. Sharp, high, reedy voice. Panicking and shouting into a telephone." },
+    "enemyHq": { "speakers": ["Enemy HQ (Radio)"], "enemy": true, "design": "A man in his fifties, a commanding officer. Cold, very deep, slow voice. Controlled and threatening." },
+    "enemyObserver": { "speakers": ["Enemy Observer (Radio)"], "enemy": true, "design": "A man in his mid thirties, an artillery observer. Dry, whispery, tight medium voice. Fast, exact and tense." },
+    "enemySoldier": { "speakers": ["Enemy Soldier"], "enemy": true, "design": "A strong man of about thirty, a soldier giving orders in a fight. Loud, harsh, barking voice." }
+  }
+}

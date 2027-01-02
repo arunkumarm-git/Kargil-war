@@ -6,8 +6,12 @@
      const answer = await s.choice({ prompt, options, time: 6 });
      if (await s.qte({ key: 'KeyA', label: 'DODGE', time: 1.2 })) ...
    CutscenePlayer.runScene() drives update(). If the scene is stopped part-way (death, menu,
-   skip) the step being awaited never finishes, so the rest of the function does not run. */
+   skip) the step being awaited never finishes, so the rest of the function does not run.
+
+   The heart beats faster and the picture trembles while a key or a target is waited for, more so as the time
+   runs out. s.tension says how tight the whole passage is, from 0 (the default) to 1. */
 import { THREE } from '../core/three-global.js';
+import { tremble } from '../core/camera-feel.js';
 
 const KEY_NAMES = { Space: 'SPACE', KeyW: 'W', KeyA: 'A', KeyS: 'S', KeyD: 'D', KeyE: 'E', KeyC: 'C' };
 const HOLD_TO_SKIP = 1; // Seconds
@@ -21,6 +25,7 @@ export class InteractiveScene {
     this.patience = patience; // Multiplies every time limit
     this.time = 0;
     this.timeScale = 1; // Slow motion for the actors; time limits still run in real time
+    this.tension = 0;
     this.running = false;
     this.onTick = null; // (scaled dt) => void, every frame
     this.onDispose = null; // (completed) => void
@@ -86,6 +91,7 @@ export class InteractiveScene {
     p.damageFlash = Math.max(0, p.damageFlash - dt * 1.8);
     p.suppression = Math.max(0, p.suppression - dt * 0.5);
     p.screenShake = Math.max(0, p.screenShake - dt * 1.4);
+    p.heart.raise(Math.max(this.tension, this._task?.tension?.() || 0, Math.min(0.9, (45 - p.health) / 30)));
 
     this.onTick?.(dt * this.timeScale);
     if (!this.running) return;
@@ -122,19 +128,17 @@ export class InteractiveScene {
     this.onDispose?.(completed);
   }
 
-  /* update(dt) returns undefined until the step is over, then its result. */
-  _step(update, cleanup) {
+  /* update(dt) returns undefined until the step is over, then its result. tension(): how tight it is now, 0 to 1. */
+  _step(update, cleanup, tension) {
     if (!this.running) return NEVER();
-    return new Promise((resolve) => { this._task = { update, cleanup, resolve }; });
+    return new Promise((resolve) => { this._task = { update, cleanup, tension, resolve }; });
   }
 
   /* ---------------- camera and presentation */
 
   /* from/to and look/lookTo are Vector3s, or functions returning one to follow someone. */
   view({ from, to = from, look, lookTo = look, time = 4, fov = 45 }) {
-    this._view = { from, to, look, lookTo, time, age: 0 };
-    this.camera.fov = fov;
-    this.camera.updateProjectionMatrix();
+    this._view = { from, to, look, lookTo, time, fov, age: 0 };
     this._updateCamera(0);
   }
 
@@ -146,11 +150,18 @@ export class InteractiveScene {
     const pos = this.camera.position.copy(value(v.from)).lerp(_p.copy(value(v.to)), u);
     this._look.copy(value(v.look)).lerp(_p.copy(value(v.lookTo)), u);
     const t = this.time;
-    const shake = this.player.screenShake * 0.09;
-    pos.x += Math.sin(t * 0.9) * 0.015 + Math.sin(t * 43) * shake;
-    pos.y += Math.sin(t * 1.3) * 0.012 + Math.sin(t * 37) * shake;
+    const { heart, screenShake, lookSettings } = this.player;
+    const shake = screenShake * lookSettings.shake * 0.09;
+    const hands = heart.tremor * lookSettings.shake;
+    const beat = heart.beat * hands;
+    const close = Math.min(1, pos.distanceTo(this._look) / 12) * 0.035; // So that it looks the same near and far
+    pos.x += Math.sin(t * 0.9) * 0.015 + Math.sin(t * 43) * shake + tremble(t, 3) * hands * close;
+    pos.y += Math.sin(t * 1.3) * 0.012 + Math.sin(t * 37) * shake + tremble(t, 11) * hands * close - beat * close;
+    this.camera.fov = v.fov * (1 - beat * 0.022); // The picture closes in at each beat
+    this.camera.updateProjectionMatrix();
     pos.y = Math.max(pos.y, this.heightAt(pos.x, pos.z) + 0.45);
     this.camera.lookAt(this._look);
+    this.camera.rotateZ(tremble(t, 29) * hands * 0.005);
     this.camera.updateMatrixWorld();
   }
 
@@ -251,7 +262,7 @@ export class InteractiveScene {
       bar.style.width = `${Math.max(0, left / limit) * 100}%`;
       options.forEach((o, i) => { if (this.input.consumeJustPressed(`Digit${i + 1}`)) picked = o.id; });
       return picked !== undefined ? picked : left <= 0 ? silent : undefined;
-    }, () => this._closePanel());
+    }, () => this._closePanel(), () => (this.tension ? 0.8 - (left / limit) * 1.2 : 0)); // In a calm talk nobody is hurried
     this.audio.play('uiClick');
     return result;
   }
@@ -285,7 +296,7 @@ export class InteractiveScene {
       ring.style.setProperty('--left', count > 1 ? done / count : Math.max(0, left / limit));
       if (done >= count) return true;
       return left <= 0 ? false : undefined;
-    }, () => this._closePanel());
+    }, () => this._closePanel(), () => 1 - (left / limit) * 0.3);
     this.audio.play(ok ? 'hit' : 'dryFire');
     return ok;
   }
@@ -309,7 +320,7 @@ export class InteractiveScene {
       m.el.style.setProperty('--left', Math.max(0, left / limit));
       if (clicked) return safe ? 'hit' : 'blocked';
       return left <= 0 ? 'late' : undefined;
-    }, () => this._clearMarkers());
+    }, () => this._clearMarkers(), () => 0.95 - (left / limit) * 0.45);
   }
 
   /* ---------------- on-screen elements */

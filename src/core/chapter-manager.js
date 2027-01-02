@@ -16,6 +16,7 @@ import { NavGrid } from './nav.js';
 import { CompassBar } from './compass.js';
 import { DecalSystem } from './decals.js';
 import { OcclusionCuller } from './culling.js';
+import { hitCover } from './hitbox.js';
 import { StatsTracker } from './stats.js';
 import { CutscenePlayer } from './cutscene.js';
 import { RollOfHonourOverlay } from '../features/roll-of-honour.js';
@@ -79,9 +80,10 @@ export class ChapterManager {
     this._menuTarget = new THREE.Vector3();
     this.stats = new StatsTracker();
     this.checkpoints = new CheckpointSystem(this.engine.worldGroup, this.audio);
+    this.checkpoints.onCapture = (save) => this._keepSave(save);
 
     this.hud = new HudSystem(hudRoot, {
-      onSelectChapter: (id) => this.startChapter(id),
+      onSelectChapter: (id, resume) => this.startChapter(id, { resume }),
       onCycleQuality: () => this.cycleQuality(),
       onToggleMute: () => this.toggleMute(),
       onToggleFullscreen: () => this.toggleFullscreen(),
@@ -107,9 +109,13 @@ export class ChapterManager {
     this.compass.setVisible(false);
     this.honourOverlay = new RollOfHonourOverlay(hudRoot, this.audio);
     this.player.lookSettings = this.progress.settings;
-    this.audio.setVolumes(this.progress.settings);
-    this.settingsPanel = new SettingsPanel(hudRoot, this.progress.settings, (s) => {
+    const useSound = (s) => {
       this.audio.setVolumes(s);
+      this.audio.headphones = s.headphones;
+    };
+    useSound(this.progress.settings);
+    this.settingsPanel = new SettingsPanel(hudRoot, this.progress.settings, (s) => {
+      useSound(s);
       this.input.wantRaw = s.rawMouse;
       saveProgress(this.progress);
     });
@@ -137,13 +143,16 @@ export class ChapterManager {
       const snow = ground === 'snow';
       this.engine.particles.scuff(x, z, Math.sin(yaw) * pace * 0.22, Math.cos(yaw) * pace * 0.22, snow ? 0xeef3f8 : 0x9c8a70, snow ? 0.34 : 0.2, 0.1, snow ? 0.7 : 0.9);
     };
-    this.audio.isBlocked = (pos) => {
-      const cam = this.engine.camera.position;
+    // A ridge takes more of a sound away than a wall or a rock, which it gets round
+    const between = []; // Of its own, because a bullet may be looking for its target when it makes a sound
+    this.audio.isBlocked = (pos, ear) => {
       for (let t = 0.2; t < 0.95; t += 0.15) {
-        const ground = this.player.heightAt(cam.x + (pos.x - cam.x) * t, cam.z + (pos.z - cam.z) * t);
-        if (ground > cam.y + (pos.y - cam.y) * t + 0.6) return true;
+        const ground = this.player.heightAt(ear.x + (pos.x - ear.x) * t, ear.z + (pos.z - ear.z) * t);
+        if (ground > ear.y + (pos.y - ear.y) * t + 0.6) return 1;
       }
-      return false;
+      // Not what the sound itself comes from, such as a bullet hitting a rock
+      const wall = (o) => o.blocksLOS && hitCover(o, ear, pos) < 0.94;
+      return this.ballistics.grid.querySegment(ear.x, ear.z, pos.x, pos.z, between).some(wall) ? 0.6 : 0;
     };
     this.squad.onAutoSmoke = ({ origin, velocity, fuse, kind }) => {
       this.physics.spawnGrenade({ origin, velocity, fuse, owner: 'friendly', kind });
@@ -376,7 +385,8 @@ export class ChapterManager {
     else goFullscreen();
   }
 
-  async startChapter(id) {
+  /* resume: go on from the last saved checkpoint. */
+  async startChapter(id, { resume = false } = {}) {
     if (this.loading) return;
     const meta = CHAPTER_REGISTRY.find((c) => c.id === id);
     if (!meta || !meta.playable || !meta.loader) return;
@@ -414,6 +424,12 @@ export class ChapterManager {
       this.audio.surfaceAt = this.ballistics.surfaceAt = (x, z) =>
         chapter.surfaceAt?.(x, z) || land?.userData.surfaceAt(x, z) || 'gravel';
       this._registerOccluded();
+      if (resume && !this._openSave(id)) {
+        this.loading = false;
+        await this.startChapter(id);
+        this.hud.showToast('The saved game could not be opened. Starting the chapter from the beginning', 5);
+        return;
+      }
 
       this.hud.setLoading(0.85);
       await KargilGraphics.texturesReady();
@@ -458,24 +474,55 @@ export class ChapterManager {
     this.startChapter(this.activeMeta.id);
   }
 
+  /* Every checkpoint is kept in the browser, except the one a chapter sets while it is being built: opening a
+     chapter must not replace what was saved in it. */
+  _keepSave(save) {
+    if (this.loading || !this.activeMeta) return;
+    this.progress.saves[this.activeMeta.id] = { ...save, stats: { ...this.stats } };
+    if (saveProgress(this.progress)) this.hud.showSaved();
+  }
+
+  _dropSave(id) {
+    delete this.progress.saves[id];
+    saveProgress(this.progress);
+  }
+
+  /* Takes a chapter that has just been built to where it was saved. Returns false when that fails. */
+  _openSave(id) {
+    const save = this.progress.saves[id];
+    if (!save) return false;
+    try {
+      this.cutscene.stop(false); // The opening
+      this.checkpoints.adopt(save);
+      this._toCheckpoint();
+      this.stats.restore(save.stats);
+      this.squad.gather(this.player);
+      return true;
+    } catch (err) {
+      console.error('Saved game:', err);
+      this._dropSave(id);
+      return false;
+    }
+  }
+
+  /* Returns false when there is no checkpoint yet. */
+  _toCheckpoint() {
+    const restored = this.checkpoints.restore(this.player, this.combat, (data) => this.activeChapter.restoreCheckpointData?.(data));
+    if (!restored) return false;
+    this.player.grenades = Math.max(2, this.checkpoints.activeSnapshot.player.grenades ?? 2);
+    this.squad.resetAutoSmoke();
+    this.decals.clear();
+    return true;
+  }
+
   restartCheckpoint() {
     if (!this.activeChapter) return;
     this.audio.play('uiClick');
     this.cutscene.stop(false);
-    const restored = this.checkpoints.restore(this.player, this.combat, (data) => {
-      if (this.activeChapter.restoreCheckpointData) {
-        this.activeChapter.restoreCheckpointData(data);
-      }
-    });
-    if (!restored) {
+    if (!this._toCheckpoint()) {
       this.restartChapter();
       return;
     }
-    if (this.checkpoints.activeSnapshot?.player?.grenades !== undefined) {
-      this.player.grenades = Math.max(2, this.checkpoints.activeSnapshot.player.grenades);
-    }
-    this.squad.resetAutoSmoke();
-    this.decals.clear();
     this.mode = 'playing';
     this.input.setEnabled(true);
     this.hud.showScreen('playing');
@@ -505,10 +552,8 @@ export class ChapterManager {
 
   markChapterCompleted(id) {
     if (!id) return;
-    if (!this.progress.completed.includes(id)) {
-      this.progress.completed.push(id);
-      saveProgress(this.progress);
-    }
+    if (!this.progress.completed.includes(id)) this.progress.completed.push(id);
+    this._dropSave(id); // Nothing left to continue
   }
 
   completeChapter(endingLine, historicalNote = '') {
@@ -517,10 +562,7 @@ export class ChapterManager {
     this.mode = 'complete';
     this.input.setEnabled(false);
     this.input.exitPointerLock();
-    if (this.activeMeta && !this.progress.completed.includes(this.activeMeta.id)) {
-      this.progress.completed.push(this.activeMeta.id);
-      saveProgress(this.progress);
-    }
+    this.markChapterCompleted(this.activeMeta?.id);
     this.audio.play('checkpoint');
     const hasNext = !!this._findNextPlayable();
     const title = this.activeMeta ? `${this.activeMeta.label}: ${this.activeMeta.title}` : 'Complete';
@@ -628,7 +670,7 @@ export class ChapterManager {
       engine.body.multiplyScalar(Math.exp(-dt * 5));
     }
     engine.focus = cutscene.focus;
-    this.audio.setListener(engine.camera);
+    this.audio.setListener(engine.camera, playing && !cutscene.active ? player.ear : null);
     this.audio.updateGust(engine.atmosphere.currentGust);
     const paused = this.mode === 'pause';
     const pace = this.mode === 'death' ? player.fallSpeed : playing ? cutscene.worldSpeed : 1;
@@ -650,6 +692,20 @@ export class ChapterManager {
     atmosphere.followTarget(this._menuTarget.set(0, cy, Z));
   }
 
+  /* What makes Arjun's heart race in any chapter. The features add their own: a river, a countdown, a guard who
+     is about to notice him. */
+  _feelDanger() {
+    const { player, combat, physics } = this;
+    const { heart, position: p } = player;
+    const near = (o, reach) => Math.hypot(o.x - p.x, o.z - p.z) < reach;
+    if (player.dizzyLevel > 0.1) heart.raise(0.3 + player.dizzyLevel * 0.6);
+    if (player.suppression > 0.55) heart.raise(player.suppression * 0.8);
+    if (combat.blackboard.exposedDeadlyFire) heart.raise(0.6); // In the open, and they can see him
+    if (player.carrying && combat.enemies.some((e) => e.alive && e.alerted)) heart.raise(0.45);
+    const live = (g) => g.kind !== 'smoke' && (g.owner === 'enemy' || g.age > 0.8) && near(g.body.position, 8); // His own count once they should be gone
+    if (combat.mortars.some((m) => near(m.pos, 9)) || physics.grenades.some(live)) heart.raise(0.95);
+  }
+
   _updateChapter(dt, chapter) {
     const { player, engine, cutscene, hud, combat, compass } = this;
     const { atmosphere, camera } = engine;
@@ -659,6 +715,8 @@ export class ChapterManager {
     const worldDt = dt * cutscene.worldSpeed; // Slow-motion shots
     if (!peaceful) this.physics.step(worldDt);
     this.nav.update(dt);
+    if (!cutscene.active && !peaceful) this._feelDanger();
+    player.heart.update(dt);
 
     if (cutscene.active) {
       compass.setVisible(false);

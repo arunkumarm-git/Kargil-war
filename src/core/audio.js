@@ -1,6 +1,8 @@
 /* Gesture-safe Web Audio: gunfire, impacts, footsteps, radio, wind and music.
-   Sounds given a position are placed in 3D: they pan, fade and dull with distance, arrive
-   late when far away, and are muffled behind a ridge. Loud ones echo off the mountains. */
+   Sounds given a position are placed in 3D. With headphones (the default, see settings.js) each goes through
+   the browser's model of a human head (HRTF), so front, back, above and below can be told apart, not only left
+   and right. They fade and dull with distance, arrive late when far away, and are muffled behind a ridge, a wall
+   or a rock. Loud ones echo off the mountains. */
 import { loadSounds } from './sound-bank.js';
 
 /* ref: metres at which a sound has full volume. max: metres beyond which it is not played.
@@ -10,7 +12,7 @@ const RANGES = {
   smg: { ref: 9, max: 180, echo: 0.35 },
   blast: { ref: 22, max: 500, echo: 0.8 },
   impact: { ref: 3.5, max: 60, echo: 0.05 },
-  step: { ref: 2, max: 24, echo: 0 },
+  step: { ref: 3, max: 34, echo: 0 }, // Steps give a man away before he is seen
   far: { ref: 25, max: 350, echo: 0.15 },
   voice: { ref: 6, max: 80, echo: 0.05 },
 };
@@ -30,6 +32,8 @@ const ALIAS = { shot: 'shotInsas', enemyShot: 'shotInsas', step: 'stepGravel' };
 const STEP_SOUND = { snow: 'stepSnow', gravel: 'stepGravel', rock: 'stepRock', road: 'stepRock', wood: 'stepWood', water: 'swimStroke' };
 const SPEED_OF_SOUND = 343;
 const MAX_VOICES = 36;
+const MAX_HEAD_VOICES = 28; // The head model is work for the processor, so in a big fight the rest only go left and right
+const BEHIND = 0.6; // How much of the treble is lost directly behind him. Helps to tell back from front
 const ECHO_LEVEL = 2.4;
 
 export class AudioSystem {
@@ -57,10 +61,12 @@ export class AudioSystem {
     this.onChange = null;
     this.samples = new Map(); // name -> interchangeable AudioBuffers, from sound-bank.js
     this.recordings = new Map(); // The same, from RECORDINGS; these come first
-    this.isBlocked = null; // (pos) => true when a ridge is between the listener and pos
+    this.isBlocked = null; // (pos, ear) => how much of a sound something between them takes away: 0 nothing, 1 a ridge
+    this.headphones = true;
     this.surfaceAt = null; // (x, z) => 'snow' | 'gravel' | 'rock' | 'road' | 'wood'
-    this._listener = { x: 0, y: 0, z: 0 };
-    this._voices = []; // End times of positioned sounds
+    this._listener = { x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: -1 }; // Where his head is, and which way it faces
+    this._voices = []; // Positioned sounds: { pos, air, clear, head, busy, end }
+    this._voice = null; // The one being started
     this._out = null; // Set by play(): where the sound being started connects, and its delay
     this._when = 0;
     this._rate = 1;
@@ -116,6 +122,10 @@ export class AudioSystem {
     const hiss = this._hiss.getChannelData(0);
     for (let i = 0; i < hiss.length; i++) hiss[i] = Math.random() * 2 - 1;
 
+    // The browser reads its head model when it is first asked for. Until then such sounds would be silent
+    this._headModel = this.ctx.createPanner();
+    this._headModel.panningModel = 'HRTF';
+
     this._echo = this.ctx.createConvolver();
     const echoOut = mk(this.buses.sfx);
     echoOut.gain.value = ECHO_LEVEL;
@@ -154,6 +164,7 @@ export class AudioSystem {
       g.gain.value = vol;
       src.connect(g).connect(this._out || this.buses.sfx);
       src.start(this.ctx.currentTime + this._when);
+      if (this._voice) this._voice.end = this.ctx.currentTime + this._when + src.buffer.duration / src.playbackRate.value;
       return true;
     } catch {
       return false;
@@ -591,29 +602,46 @@ export class AudioSystem {
     osc.stop(t + dur);
   }
 
-  /* Call every frame; sounds are placed relative to the camera. */
-  setListener(camera) {
+  /* Call every frame. Sounds are heard the way the camera faces, from `ear`: Arjun's head while he is played,
+     so that whoever stands beside him is heard beside him. Without it, from the camera itself. */
+  setListener(camera, ear = null) {
     const m = camera.matrixWorld.elements;
-    this._listener.x = m[12];
-    this._listener.y = m[13];
-    this._listener.z = m[14];
+    const at = this._listener;
+    at.x = ear ? ear.x : m[12];
+    at.y = ear ? ear.y : m[13];
+    at.z = ear ? ear.z : m[14];
+    at.fx = -m[8];
+    at.fy = -m[9];
+    at.fz = -m[10];
     if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this._voices = this._voices.filter((v) => v.end > now);
+    for (const v of this._voices) v.air.frequency.setTargetAtTime(this._treble(v), now, 0.04); // He may have turned round
     const l = this.ctx.listener;
     if (l.positionX) {
       const set = (param, v) => { if (param.value !== v) param.value = v; };
-      set(l.positionX, m[12]); set(l.positionY, m[13]); set(l.positionZ, m[14]);
+      set(l.positionX, at.x); set(l.positionY, at.y); set(l.positionZ, at.z);
       set(l.forwardX, -m[8]); set(l.forwardY, -m[9]); set(l.forwardZ, -m[10]);
       set(l.upX, m[4]); set(l.upY, m[5]); set(l.upZ, m[6]);
     } else { // Firefox
-      l.setPosition(m[12], m[13], m[14]);
+      l.setPosition(at.x, at.y, at.z);
       l.setOrientation(-m[8], -m[9], -m[10], m[4], m[5], m[6]);
     }
+  }
+
+  /* Up to which frequency a positioned sound is heard now. */
+  _treble({ pos, clear }) {
+    const l = this._listener;
+    const dx = pos.x - l.x, dy = pos.y - l.y, dz = pos.z - l.z;
+    const ahead = (dx * l.fx + dy * l.fy + dz * l.fz) / Math.max(0.5, Math.hypot(dx, dy, dz));
+    return Math.max(450, clear * (1 - Math.max(0, -ahead) * BEHIND));
   }
 
   /* Builds the chain a sound plays through. Returns false if it would not be heard. */
   _route(name, pos, vol) {
     const range = RANGES[SOUND_RANGE[name]];
     this._out = null;
+    this._voice = null;
     this._when = 0;
     if (!pos && vol === 1 && !range?.echo) return true;
     const ac = this.ctx;
@@ -626,20 +654,34 @@ export class AudioSystem {
       const l = this._listener;
       distance = Math.hypot(pos.x - l.x, pos.y - l.y, pos.z - l.z);
       if (!(distance < max)) return false;
-      this._voices = this._voices.filter((end) => end > now);
-      if (this._voices.length >= MAX_VOICES && distance > ref) return false;
+      let busy = 0, heads = 0;
+      for (const v of this._voices) {
+        if (v.busy > now) busy += 1;
+        if (v.head && v.end > now) heads += 1;
+      }
+      if (busy >= MAX_VOICES && distance > ref) return false;
       this._when = Math.min(0.5, distance / SPEED_OF_SOUND);
-      this._voices.push(now + this._when + 0.5);
       level *= Math.min(1, (max - distance) / (max * 0.3)); // Fade out before the cut-off
+      const blocked = (distance > 2 && this.isBlocked?.(pos, l)) || 0;
+      level *= 1 - blocked * 0.35;
       const air = ac.createBiquadFilter();
       air.type = 'lowpass';
-      air.frequency.value = Math.max(900, 20000 * Math.exp(-distance / 70));
-      if (distance > 6 && this.isBlocked?.(pos)) {
-        air.frequency.value = Math.max(450, air.frequency.value * 0.3);
-        level *= 0.65;
-      }
+      const head = this.headphones && (heads < MAX_HEAD_VOICES || distance < ref);
+      const start = now + this._when;
+      const voice = this._voice = {
+        pos: { x: pos.x, y: pos.y, z: pos.z },
+        air,
+        clear: Math.max(900, 20000 * Math.exp(-distance / 70)) * (1 - blocked * 0.7), // Before he turns his back on it
+        head,
+        busy: start + 0.5,
+        end: start + 2.5, // _playSample knows better
+      };
+      this._voices.push(voice);
+      air.frequency.value = this._treble(voice);
       const panner = ac.createPanner();
-      panner.panningModel = 'equalpower';
+      panner.panningModel = head ? 'HRTF' : 'equalpower';
+      panner.channelCount = 1; // A sound from one place. The stereo takes of guns and blasts would blur where that is
+      panner.channelCountMode = 'explicit';
       panner.distanceModel = 'inverse';
       panner.refDistance = ref;
       panner.positionX.value = pos.x;
@@ -692,6 +734,7 @@ export class AudioSystem {
       if (!this._playSample(name)) this._synth(name);
     }
     this._out = null;
+    this._voice = null;
     this._when = 0;
     this._rate = 1;
   }

@@ -14,11 +14,11 @@ Run `python -m http.server` in this folder, then open:
   - Picture: `engine.js`, `post-fx.js` (occlusion, bloom, sun shafts, film curve, colour grade), `frame-governor.js` (picks the size the scene is drawn at, to hold 60 frames a second)
   - Land and light: `atmosphere.js` (a preset for each time of day), `sky.js` (sky, haze, skylight), `sunlight.js` (shadows), `ground.js` (rock, scree, snow, tarmac), `weather.js`
   - Effects: `particles.js`, `flashes.js` (light from shots and blasts), `decals.js` (boot prints, bullet holes, craters), `camera-feel.js` (recoil and shake)
-  - Soldiers and combat: `player.js`, `soldier-rig.js`, `ragdoll.js`, `weapons.js`, `weapon-models.js`, `ballistics.js`, `combat.js`, `squad-ai.js`, `nav.js` (route finding), `physics.js` (`cannon-es`)
+  - Soldiers and combat: `player.js`, `soldier-rig.js`, `ragdoll.js`, `weapons.js`, `weapon-models.js`, `ballistics.js`, `combat.js`, `senses.js` (what a guard sees and hears), `squad-ai.js`, `nav.js` (route finding), `physics.js` (`cannon-es`)
   - Built props (`scenery-props.js`) and Indian helicopters (`aircraft.js`)
-  - Sound: `sound-bank.js` (generates the sounds), `audio.js`, `voice.js`
+  - Sound: `sound-bank.js` (generates the sounds), `audio.js`, `voice.js` (plays the recorded lines in `assets/voice/`, made by `scripts/generate-voices-google.py`)
   - Interface: `hud.js`, `compass.js`, `settings.js`, `screen-art.js`
-  - Flow: `chapter-manager.js`, `cutscene.js`, `checkpoints.js`, `input.js`
+  - Flow: `chapter-manager.js`, `cutscene.js`, `checkpoints.js` (also the saved games), `input.js`, `heart.js` (heartbeat and trembling)
 - `src/features/` opt-in per-chapter mechanics (`strongpoint.js` a machine gun in a bunker, `launcher.js` a mortar or rocket launcher, `far-battle.js` the real battalion's fight in the distance, `parachute-flare.js`, `notebook-card.js` a page of Thapa's notebook beside a cutscene; `spotting.js` binoculars, `interactive-scene.js` interactive movies: exploring, timed choices, quick-time events; `river-rescue.js` saving a drowning man from a river; `air-support.js` Cheetah, Chetak, Mi-17 and Mi-26 flights in cutscenes; `disguise.js` walking past enemies in their uniform; `mission-timer.js` countdowns; `heavy-gun.js` a machine gun to man; `vip-escort.js` keeping someone alive; `big-blast.js` cinematic explosions)
 - `src/chapters/` isolated chapter registry & modules (`ch01-shepherds-warning.js` through `epilogue-memorial.js`; `ch01-sheepfold.js` is Chapter 1's interactive movie). `extra1-borrowed-uniform.js` (its bunker is in `extra1-depot.js`) and `extra2-generals-cap.js` are extra missions between Chapters 4 and 5; an entry marked `extra: true` in `registry.js` never locks the chapter after it
 - `story-review.md` what was wrong in the old story, what is real and what is invented, with sources
@@ -31,7 +31,14 @@ The game no longer loads these older files: `assets/hdri/`, the `.jpg` and `armh
 
 The pause screen shows the controls too. In Chrome and Edge, `Esc` pauses without leaving full screen; hold it to leave.
 
-Mouse and aiming sensitivity, raw mouse input, invert look, field of view and volumes are under **Settings** in the main menu and the pause screen. Raw mouse input is on by default and ignores the pointer acceleration of Windows.
+Mouse and aiming sensitivity, raw mouse input, invert look, field of view, camera shake, volumes and 3D sound are under **Settings** in the main menu and the pause screen. Raw mouse input is on by default and ignores the pointer acceleration of Windows.
+
+**3D sound for headphones** is on by default: steps and shots can be told apart in front, behind, above and below. It needs headphones. Turn it off for loudspeakers.
+
+## Saved games
+The game saves by itself at every checkpoint ("Progress saved", top right). In the menu, **Continue** goes on from the last checkpoint of a chapter, and **Start from the beginning** plays it anew; the old save is then replaced at the next checkpoint. There is one save for each chapter, and it goes away when the chapter is finished.
+
+Saves, finished chapters and settings are kept in this browser, for the address the game is opened at. Another browser, a private window or cleared site data starts from nothing.
 
 ## Graphics settings
 | Setting | Largest size of the 3D scene | What it draws |

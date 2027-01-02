@@ -74,6 +74,7 @@ export class DisguiseFeature {
     }
     this.suspicion = THREE.MathUtils.clamp(this.suspicion + (worst || -15) * dt, 0, 100);
     if (worst) this.reason = reason;
+    if (this.suspicion > 20) p.heart.raise(0.25 + this.suspicion * 0.007);
 
     const s = Math.round(this.suspicion);
     this.pct.textContent = `${s}%`;

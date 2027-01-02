@@ -6,6 +6,7 @@
    and footsteps is in camera-feel.js. */
 import { THREE } from './three-global.js';
 import { CameraFeel } from './camera-feel.js';
+import { Heart } from './heart.js';
 import { createSoldier } from './model-loader.js';
 import { Ragdoll } from './ragdoll.js';
 import { WEAPON_LIST } from './weapons.js';
@@ -49,6 +50,7 @@ export class PlayerController {
 
     this.particles = null; // Set by the chapter manager
     this.feel = new CameraFeel();
+    this.heart = new Heart(audio); // Run by the chapter manager, because it beats in scenes too
 
     // Where a grenade would go: a row of dots that keep their size on screen
     this.arc = new THREE.InstancedMesh(
@@ -106,7 +108,6 @@ export class PlayerController {
     this.dead = false;
     this.dizzyLevel = 0;
     this._limpPhase = 0;
-    this._heartbeatTimer = 0;
     this.magSize = this.weapons[0].def.magSize;
     this.ammo = this.weapons[0].ammo;
     this.reserve = this.weapons[0].reserve;
@@ -138,7 +139,7 @@ export class PlayerController {
     this.overrideFov = null;
     this.overrideHideMesh = false;
     this.lookSensScale = 1;
-    this.lookSettings = { sens: 1, aimSens: 1, fov: 90, invertY: false }; // Player preferences (settings.js)
+    this.lookSettings = { sens: 1, aimSens: 1, fov: 90, shake: 1, invertY: false }; // Player preferences (settings.js)
     this.cameraLock = false; // True during cutscenes
 
     // World hooks
@@ -163,6 +164,7 @@ export class PlayerController {
     this._camTarget = new THREE.Vector3();
     this._camPos = new THREE.Vector3();
     this._camHead = new THREE.Vector3();
+    this._ear = new THREE.Vector3();
     this._pivot = new THREE.Vector3(); // Smoothed point the camera orbits
     this._cam = { eye: 1.64, dist: 4, shoulder: 1, clear: 1, sideClear: 1, lift: 0, run: 0, fixed: 0, fixedFov: 58 }; // Smoothed values
     this._glide = { left: 0, fresh: false, position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), fov: 58 }; // Out of a cutscene
@@ -221,6 +223,11 @@ export class PlayerController {
       * (1 + this.bloom * 1.5)
       * (this.prone ? 0.6 : this.crouching ? 0.8 : 1)
       * (1 + 0.4 * clamp(pace - 0.5, 0, 1));
+  }
+
+  /* Where he hears from. */
+  get ear() {
+    return this._ear.set(this.position.x, this.position.y + this._cam.eye, this.position.z);
   }
 
   /* Rifle shouldered: while he aims and for a moment after each shot. */
@@ -360,7 +367,7 @@ export class PlayerController {
     this._standUp();
     this.dizzyLevel = 0;
     this._limpPhase = 0;
-    this._heartbeatTimer = 0;
+    this.heart.reset();
     this.weaponIndex = 0;
     this.weapons.forEach((slot, i) => {
       slot.ammo = i === 0 ? ammo : slot.def.magSize;
@@ -829,18 +836,11 @@ export class PlayerController {
     this._move.addScaledVector(this._fwd, axes.z);
     this._move.addScaledVector(this._right, axes.x);
 
-    // Low-health dizziness, heartbeat & struggle to walk!
+    // Low-health dizziness & struggle to walk!
     const lowHpTarget = !this.dead && this.health > 0 && this.health < 38
       ? THREE.MathUtils.clamp((38 - this.health) / 28, 0, 1)
       : 0;
     this.dizzyLevel += (lowHpTarget - this.dizzyLevel) * Math.min(1, dt * 3.5);
-    if (this.dizzyLevel > 0.12 && !this.dead) {
-      this._heartbeatTimer -= dt;
-      if (this._heartbeatTimer <= 0) {
-        this.audio.play('heartbeat');
-        this._heartbeatTimer = THREE.MathUtils.lerp(1.35, 0.72, this.dizzyLevel);
-      }
-    }
 
     const isMoving = this._move.lengthSq() > 0.01;
     this.sprinting =
@@ -1271,7 +1271,9 @@ export class PlayerController {
       pace: this.grounded && !this.swimming ? Math.hypot(vx, vz) : 0,
       strafe: vx * Math.cos(this.yaw) - vz * Math.sin(this.yaw),
       aim: this.aim,
-      shake: this.screenShake,
+      shake: this.screenShake * this.lookSettings.shake,
+      tremor: this.heart.tremor * this.lookSettings.shake,
+      beat: this.heart.beat * this.lookSettings.shake,
     });
     const head = this._camHead.set(this._pivot.x, this._pivot.y + cam.eye, this._pivot.z);
 

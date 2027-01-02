@@ -6,36 +6,41 @@ import { sanitizeSettings } from './settings.js';
 
 const STORAGE_KEY = 'kargil-war-progress-v1';
 
-export function loadProgress() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return {
-        completed: [],
-        quality: 'high',
-        muted: false,
-        difficulty: 'kargil',
-        settings: sanitizeSettings(null),
-      };
-    }
-    const parsed = JSON.parse(raw);
-    return {
-      completed: Array.isArray(parsed.completed) ? parsed.completed : [],
-      quality: ['low', 'medium', 'high'].includes(parsed.quality) ? parsed.quality : 'high',
-      muted: !!parsed.muted,
-      difficulty: parsed.difficulty === 'standard' ? 'standard' : 'kargil',
-      settings: sanitizeSettings(parsed.settings),
-    };
-  } catch {
-    return { completed: [], quality: 'high', muted: false, difficulty: 'kargil', settings: sanitizeSettings(null) };
-  }
+const SAVE_VERSION = 1; // Raise it when a change to a chapter makes its old saves useless
+
+/* Saved games that can still be opened: { [chapterId]: { snapshot, activated, stats, at } } */
+function readSaves(raw) {
+  const ok = (s) => s?.v === SAVE_VERSION && Number.isFinite(s.at) && Array.isArray(s.activated) && s.snapshot?.chapter
+    && ['x', 'y', 'z', 'yaw'].every((k) => Number.isFinite(s.snapshot.player?.[k])) && Array.isArray(s.snapshot.combat?.enemies);
+  return Object.fromEntries(Object.entries(raw && typeof raw === 'object' ? raw : {}).filter(([, s]) => ok(s)));
 }
 
+/* Always complete, whatever was stored. */
+export function loadProgress() {
+  let stored = null;
+  try {
+    stored = JSON.parse(localStorage.getItem(STORAGE_KEY));
+  } catch {
+    /* Storage unavailable or damaged */
+  }
+  const p = stored && typeof stored === 'object' ? stored : {};
+  return {
+    completed: Array.isArray(p.completed) ? p.completed : [],
+    quality: ['low', 'medium', 'high'].includes(p.quality) ? p.quality : 'high',
+    muted: !!p.muted,
+    difficulty: p.difficulty === 'standard' ? 'standard' : 'kargil',
+    settings: sanitizeSettings(p.settings),
+    saves: readSaves(p.saves),
+  };
+}
+
+/* Returns false when the browser would not keep it. */
 export function saveProgress(progress) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+    return true;
   } catch {
-    /* Storage unavailable */
+    return false;
   }
 }
 
@@ -47,6 +52,7 @@ export class CheckpointSystem {
     this.activeSnapshot = null;
     this.activeId = null;
     this.pulseTime = 0;
+    this.onCapture = null; // (save) => void, after every checkpoint
   }
 
   add({ id, label, x, z, y = null, radius = 3.2, yaw = 0, heightAt = () => 0, isStart = false }) {
@@ -98,6 +104,25 @@ export class CheckpointSystem {
       combat: combat.getSnapshot(),
       chapter: chapterData ? JSON.parse(JSON.stringify(chapterData)) : null,
     };
+    this.onCapture?.({
+      v: SAVE_VERSION,
+      at: Date.now(),
+      snapshot: this.activeSnapshot,
+      activated: this.checkpoints.filter((cp) => cp.activated).map((cp) => cp.id),
+    });
+  }
+
+  /* Takes over a saved game. restore() then puts everything where it was. */
+  adopt({ snapshot, activated }) {
+    this.activeId = snapshot.id;
+    this.activeSnapshot = JSON.parse(JSON.stringify(snapshot));
+    for (const cp of this.checkpoints) if (activated.includes(cp.id)) this._light(cp);
+  }
+
+  _light(cp) {
+    cp.activated = true;
+    cp.ring.material.color.setHex(0x8be09e);
+    cp.ring.material.opacity = 0.16;
   }
 
   update(dt, player, combat, { getChapterData, onActivated } = {}) {
@@ -108,9 +133,7 @@ export class CheckpointSystem {
         cp.ring.scale.set(s, s, 1);
         const dist = Math.hypot(player.position.x - cp.x, player.position.z - cp.z);
         if (!player.dead && dist <= cp.radius) {
-          cp.activated = true;
-          cp.ring.material.color.setHex(0x8be09e);
-          cp.ring.material.opacity = 0.16;
+          this._light(cp);
           const data = getChapterData ? getChapterData() : null;
           this.captureSnapshot(cp.id, player, combat, data);
           this.audio.play('checkpoint');

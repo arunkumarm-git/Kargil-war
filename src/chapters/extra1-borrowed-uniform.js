@@ -155,14 +155,15 @@ export default {
     this._spawnEnemies(combat);
 
     /* Features */
-    this.stealth = new StealthFeature(featureHud, player, input, hud, audio);
+    this.stealth = new StealthFeature(featureHud, player, input, hud, audio, combat);
     this.stealth.configure({
+      alertness: 0.65, // Alone in the cold for three hours
       onSpotted: () => this._fail(ctx, 'The sentry shouted. The whole depot is awake.'),
       onTakedown: () => this._takeUniform(ctx),
     });
     this.disguise = new DisguiseFeature(featureHud, player, combat, audio);
     this.disguise.onBlown = () => this._fail(ctx, 'They saw through the disguise.');
-    this.timer = new MissionTimer(featureHud, audio);
+    this.timer = new MissionTimer(featureHud, audio, player);
     this.timer.onExpire = () => {
       if (this.phase === 'escape') this._blownUp(ctx);
       else this._fail(ctx, 'Their company reached the depot and closed the tunnels.');
@@ -418,6 +419,7 @@ export default {
     me.gait = 'walk';
     let answer = null;
     this._play(ctx, async (s) => {
+      s.tension = 0.3; // One wrong word and he is dead
       me.place(-0.4, 31.4, v(-1.4, FLOOR + 1.4, 27)).run([[-0.6, 29.3]], 1.5);
       s.view({ from: v(3.4, FLOOR + 1.9, 31.6), to: v(2.7, FLOOR + 1.8, 31), look: v(-1.2, FLOOR + 1.4, 27.8), time: 5, fov: 44 });
       await s.say(GUARD, 'Halt. You are early, Rashid. What is the word?');
@@ -488,6 +490,7 @@ export default {
 
     this._play(ctx, async (s) => {
       this.depot.frontDoor.visible = false;
+      s.tension = 0.3;
       const gx = colX(20.6), gz = rowZ(30.6);
       const ox = colX(24.4), oz = rowZ(29.7);
       me.place(0, rowZ(37), v(gx, F + 1.4, gz)).run([[0, rowZ(33.4)]], 1.5);
@@ -518,6 +521,7 @@ export default {
         await s.wait(1.6);
       }
       guard.pose = 'aim';
+      s.tension = 0.7;
 
       s.playAs('ARJUN', 'Reach him before he shouts');
       me.gait = 'sprint';
@@ -553,6 +557,7 @@ export default {
       guns.burst(me, operator.point(1.1), { rounds: 3, spread: 0.2, sound: 'shotInsas' });
       await s.wait(0.25);
       down(operator, me);
+      s.tension = 0.3;
       await s.wait(0.9);
       s.view({ from: v(ox - 1.3, F + 1.5, oz + 1.9), to: v(ox - 1.1, F + 1.35, oz + 1.3), look: v(ox, F + 0.9, rowZ(28.6)), time: 5, fov: 38 });
       audio.play('radioCall');

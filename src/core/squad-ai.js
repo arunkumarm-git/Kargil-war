@@ -71,6 +71,23 @@ export class SquadAISystem {
     for (const a of this.allies) a.autoSmokeUsed = false;
   }
 
+  /* A saved game begins with everybody at the start of the chapter. Whoever belongs beside Arjun or at a post is there at once. */
+  gather(player) {
+    for (const a of this.allies) {
+      if (!a.active) continue;
+      const { x, z } = player.position;
+      const goal = a.mode === 'follow' ? { x: x + a.followOffset.x, z: z + a.followOffset.z } : a.holdTarget;
+      const p = a.mesh.position;
+      if (!goal || Math.hypot(goal.x - p.x, goal.z - p.z) < 25) continue;
+      p.set(goal.x, 0, goal.z);
+      this.nav.pushOut(p, ALLY_RADIUS);
+      p.y = this.heightAt(p.x, p.z);
+      a.lastX = p.x;
+      a.lastZ = p.z;
+      a.route = null;
+    }
+  }
+
   getAlly(id) {
     return this.allies.find((a) => a.id === id) || null;
   }

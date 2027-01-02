@@ -49,6 +49,14 @@ class Strongpoint {
     });
   }
 
+  /* Finds the crew among the enemies after a restart or in a saved game. Nobody, if they had not shown themselves yet. */
+  bindCrew(combat) {
+    this.crew = this._posts.flatMap(({ id, side, back }) => {
+      const man = combat.enemies.find((e) => e.id === id);
+      return man ? [{ man, post: this.at(side, -back), freed: false }] : [];
+    });
+  }
+
   /* Keeps the crew at the weapon, whatever combat.js would have them do. Returns how many serve it. */
   _holdCrew(dt, pose) {
     let serving = 0;
@@ -178,6 +186,7 @@ export class MachineGunNest extends Strongpoint {
   restore(alive, combat) {
     super.restore(alive, combat);
     this._showRifle(false);
+    this.gun.rotation.x = alive ? 0 : 0.34;
   }
 
   /* While `firing`, it shoots at the player whenever it can see him: a burst, then a rest. The first rounds

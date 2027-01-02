@@ -1653,7 +1653,7 @@ export default {
     this.cold.reset();
     // A bunker whose men were not there yet when the checkpoint was saved is empty again
     this._bunkers.forEach((nest, i) => {
-      if (!combat.enemies.some((e) => e === nest.crew[0]?.man)) nest.crew = [];
+      nest.bindCrew(combat);
       nest.restore(data.bunkers?.[i] ?? true, combat);
       nest.ring.visible = false;
     });

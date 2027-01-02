@@ -350,7 +350,7 @@ export default {
     this.pill.className = 'hidden';
     featureHud.appendChild(this.pill);
     this.gun = new HeavyGun({ mountEl: featureHud, world, player, input, hud, audio, x: GUN.x, y: H(GUN.x, GUN.z), z: GUN.z });
-    this.timer = new MissionTimer(featureHud, audio);
+    this.timer = new MissionTimer(featureHud, audio, player);
     this.vip = new VipEscort({ mountEl: featureHud, player, combat, nav: squad.nav, heightAt: H, audio, name: 'GENERAL KHANNA', easy: this._easy });
     this.vip.onLost = () => this._fail('The general was hit.');
     this.blast = new BigBlast(world, combat, audio, H, { chunks: 20 });

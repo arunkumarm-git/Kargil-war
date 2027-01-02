@@ -16,6 +16,11 @@ export class StatsTracker {
     this.elapsedSec = 0;
   }
 
+  /* From a saved game. */
+  restore(saved) {
+    for (const key of Object.keys(this)) if (Number.isFinite(saved?.[key])) this[key] = saved[key];
+  }
+
   tick(dt) {
     this.elapsedSec += dt;
   }

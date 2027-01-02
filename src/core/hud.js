@@ -57,18 +57,19 @@ const FRAG = '<svg viewBox="0 0 24 24"><path d="M9 3h5l5 5-1.6 1.4L14 6.6V8.6a7 
 const SMOKE = '<svg viewBox="0 0 24 24"><path d="M9.5 2.5h5l3.6 4.2-1.5 1.3L14 5.4V7.6h2.6v14H7.4v-14H10V5h-.5z"/></svg>';
 
 const IDS = [
-  'frost-vignette', 'ai-tags-layer', 'feature-hud', 'cutscene-bars', 'cs-skip-hint', 'gameplay-hud',
+  'heart-edge', 'frost-vignette', 'ai-tags-layer', 'feature-hud', 'cutscene-bars', 'cs-skip-hint', 'gameplay-hud',
   'hud-top-left', 'hud-chapter-tag', 'hud-objective', 'hud-counter',
   'crosshair', 'ch-t', 'ch-b', 'ch-l', 'ch-r', 'hit-marker', 'hit-arcs', 'grenade-marks', 'reload-bar', 'reload-fill', 'ammo-note',
   'hud-prompt', 'lock-hint', 'hud-bottom-left', 'stance', 'status-words', 'hp-fill', 'hp-loss',
   'hud-bottom-right', 'weapon-slots', 'weapon-icon', 'weapon-name', 'ammo-mag', 'ammo-res', 'frags', 'frag-count', 'smokes', 'smoke-count',
-  'hud-toast', 'hud-subtitles', 'sub-speaker', 'sub-text', 'intro-card', 'intro-label', 'intro-title', 'intro-date',
+  'hud-toast', 'save-note', 'hud-subtitles', 'sub-speaker', 'sub-text', 'intro-card', 'intro-label', 'intro-title', 'intro-date',
   'menu-overlay', 'chapter-grid', 'chapter-about', 'pause-overlay', 'pause-title', 'pause-goal', 'death-overlay',
   'complete-overlay', 'complete-title', 'complete-line', 'complete-stats', 'complete-note', 'btn-next-chapter',
   'loading-screen', 'loading-lines', 'loading-tag', 'loading-title', 'loading-text', 'loading-history', 'loading-tip', 'loading-fill',
 ];
 
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
+const savedOn = (at) => new Date(at ?? 0).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const properLabel = (label) => label.replace(/^CH /, 'Chapter ').replace(/^EXTRA/, 'Extra').replace(/^EPILOGUE/, 'Epilogue');
 
 export class HudSystem {
@@ -101,6 +102,7 @@ export class HudSystem {
 
   _buildDom() {
     this.root.innerHTML = `
+      <div id="heart-edge"></div>
       <canvas id="frost-vignette" class="hidden" width="1280" height="720"></canvas>
       <div id="ai-tags-layer"></div>
       <div id="feature-hud"></div>
@@ -225,6 +227,7 @@ export class HudSystem {
       </div>
 
       <div id="hud-toast" role="status"></div>
+      <div id="save-note">Progress saved</div>
 
       <div id="loading-screen" class="hidden">
         <canvas id="loading-lines" width="1280" height="720"></canvas>
@@ -295,6 +298,7 @@ export class HudSystem {
     dom.show('gameplay-hud', fighting);
     dom.show('ai-tags-layer', fighting);
     dom.show('hud-toast', fighting || screen === 'menu');
+    dom.show('save-note', screen === 'playing');
     dom.toggle('cutscene-bars', 'is-on', inCutscene && screen !== 'menu');
     this.root.classList.toggle('show-panels', fighting);
   }
@@ -344,9 +348,12 @@ export class HudSystem {
     const rows = chapters.map((ch, i) => {
       // Extra chapters never lock the main story: everything waits only for the main chapter before it
       const before = chapters.slice(0, i).reverse().find((c) => !c.extra);
-      return { ch, before, done: done.has(ch.id), open: !!ch.playable && (!before || done.has(before.id)) };
+      const open = !!ch.playable && (!before || done.has(before.id));
+      return { ch, before, done: done.has(ch.id), open, save: open ? progress.saves[ch.id] : null };
     });
-    const next = rows.find((r) => r.open && !r.done) || rows[0];
+    // The game he left last, otherwise the first chapter still to be played
+    const saved = rows.filter((r) => r.save).sort((a, b) => b.save.at - a.save.at);
+    const next = saved[0] || rows.find((r) => r.open && !r.done) || rows[0];
     this.els['chapter-grid'].replaceChildren(...rows.map((row) => {
       const el = document.createElement('button');
       el.className = `chapter-row${row.open ? '' : ' is-locked'}${row.done ? ' is-done' : ''}${row === next ? ' is-next' : ''}`;
@@ -354,25 +361,31 @@ export class HudSystem {
       el.innerHTML = `
         <span class="ch-num">${properLabel(row.ch.label)}</span>
         <span class="ch-title">${escapeHtml(row.ch.title)}</span>
-        <span class="ch-state">${row.done ? 'Done' : row.open ? '' : 'Locked'}</span>`;
+        <span class="ch-state">${row.save ? 'Continue' : row.done ? 'Done' : row.open ? '' : 'Locked'}</span>`;
       el.onpointerenter = el.onfocus = () => this._describe(row);
-      if (row.open) el.onclick = () => this.cb.onSelectChapter?.(row.ch.id);
+      if (row.open) el.onclick = () => this.cb.onSelectChapter?.(row.ch.id, !!row.save);
       return el;
     }));
     this._describe(next);
   }
 
-  _describe({ ch, before, done, open }) {
+  _describe({ ch, before, done, open, save }) {
     const about = this.els['chapter-about'];
+    const start = `<button class="primary-btn">${done ? 'Play again' : 'Start'}</button>`;
+    const go = `
+      <p class="about-feature">Your game is saved at a checkpoint (${savedOn(save?.at)}).</p>
+      <button class="primary-btn" data-resume>Continue</button>
+      <button class="ghost-btn">Start from the beginning</button>`;
     about.innerHTML = `
       <div class="kicker">${properLabel(ch.label)} · ${escapeHtml(ch.date)}</div>
       <h2>${escapeHtml(ch.title)}</h2>
       <p>${withKeys(ch.synopsis)}</p>
       ${ch.history ? `<p class="real-history">${escapeHtml(ch.history)}</p>` : ''}
       ${ch.feature ? `<p class="about-feature">${escapeHtml(ch.feature)}</p>` : ''}
-      ${open ? `<button class="primary-btn">${done ? 'Play again' : 'Start'}</button>` : `<p class="about-locked">Finish ${before ? properLabel(before.label) : 'the chapter before'} first.</p>`}`;
-    const start = about.querySelector('button');
-    if (start) start.onclick = () => this.cb.onSelectChapter?.(ch.id);
+      ${open ? (save ? go : start) : `<p class="about-locked">Finish ${before ? properLabel(before.label) : 'the chapter before'} first.</p>`}`;
+    for (const button of about.querySelectorAll('button')) {
+      button.onclick = () => this.cb.onSelectChapter?.(ch.id, 'resume' in button.dataset);
+    }
   }
 
   showPause(title) {
@@ -476,6 +489,13 @@ export class HudSystem {
     this._toastOff = setTimeout(() => this.dom.toggle('hud-toast', 'is-on', false), seconds * 1000);
   }
 
+  /* A checkpoint has been written to the browser. */
+  showSaved() {
+    this.dom.toggle('save-note', 'is-on', true);
+    clearTimeout(this._savedOff);
+    this._savedOff = setTimeout(() => this.dom.toggle('save-note', 'is-on', false), 2400);
+  }
+
   queueSubtitle(speaker, text, duration = 4.0) {
     this.subtitleQueue.push({ speaker, text, duration });
   }
@@ -541,6 +561,8 @@ export class HudSystem {
       this._layoutPanels();
     }
     this._updateSubtitles(dt);
+    // The edges of the picture darken with each beat of a racing heart
+    this.dom.style('heart-edge', 'opacity', this.screen === 'playing' ? (player.heart.beat * player.heart.tremor * 0.6).toFixed(2) : '0');
     if (this.screen !== 'playing' || this.inCutscene) return;
     this._goalAge += dt;
     this.dom.toggle('hud-top-left', 'is-calm', this._goalAge > 10);

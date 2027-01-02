@@ -1,5 +1,5 @@
 /* Natural Neural Voice Acting System with runtime Military Radio EQ + strict Male-Only fallback.
-   Primary path: plays pre-generated edge-tts neural male MP3 clips from assets/voice/manifest.json
+   Primary path: plays the recorded MP3 clips (scripts/generate-voices-google.py) from assets/voice/manifest.json
    via Web Audio API (with realistic radio bandpass + static for "(Radio)" speakers).
    Fallback path: Web Speech API with strict gender filtering so male characters NEVER get female voices. */
 const SPEAKER_PROFILES = {
@@ -29,6 +29,9 @@ const SPEAKER_PROFILES = {
   'enemy soldier': { pitch: 0.94, rate: 1.02, preferMale: true, lang: 'en-US' },
   'priya (note)': { pitch: 1.02, rate: 0.94, preferMale: false, lang: 'en-US' },
 };
+
+/* Unpacked clips kept ready. All of them together would take several hundred MB. */
+const KEEP_DECODED = 12;
 
 const FEMALE_VOICE_RE =
   /\b(zira|samantha|victoria|karen|moira|tessa|fiona|heera|neerja|priya|veena|susan|hazel|libby|sonia|aria|jenny|ava|emma|michelle|eva|linda|catherine|martha|female|woman|girl|siri|cortana|swara|ananya|kavya)\b/i;
@@ -68,7 +71,8 @@ export class VoiceSystem {
 
     this.manifest = null;
     this._manifestLoading = null;
-    this._bufferCache = new Map(); // url -> Promise<AudioBuffer | null>
+    this._files = new Map(); // url -> Promise<ArrayBuffer | null>, the small MP3 as downloaded
+    this._bufferCache = new Map(); // url -> Promise<AudioBuffer | null>, the last few played
     this._activeSource = null;
     this._activeStatic = null;
     this._activeNodes = [];
@@ -119,25 +123,45 @@ export class VoiceSystem {
     return this._manifestLoading;
   }
 
-  _fetchBuffer(url) {
-    if (this._bufferCache.has(url)) return this._bufferCache.get(url);
-    const ctx = this._getCtx();
-    if (!ctx) return Promise.resolve(null);
+  _fetchFile(url) {
+    if (this._files.has(url)) return this._files.get(url);
     const p = fetch(url)
       .then((res) => (res.ok ? res.arrayBuffer() : null))
-      .then((ab) => (ab ? ctx.decodeAudioData(ab) : null))
-      .catch(() => null);
+      .catch(() => null)
+      .then((file) => {
+        if (!file) this._files.delete(url); // try again the next time it is needed
+        return file;
+      });
+    this._files.set(url, p);
+    return p;
+  }
+
+  _fetchBuffer(url) {
+    const ctx = this._getCtx();
+    if (!ctx) return Promise.resolve(null);
+    let p = this._bufferCache.get(url);
+    this._bufferCache.delete(url); // put back at the end: the one not played for longest goes first
+    // decodeAudioData empties what it is given, so it gets a copy.
+    p ||= this._fetchFile(url)
+      .then((file) => (file ? ctx.decodeAudioData(file.slice(0)) : null))
+      .catch(() => null)
+      .then((buffer) => {
+        if (!buffer) this._bufferCache.delete(url);
+        return buffer;
+      });
     this._bufferCache.set(url, p);
+    if (this._bufferCache.size > KEEP_DECODED) this._bufferCache.delete(this._bufferCache.keys().next().value);
     return p;
   }
 
   _prefetchAll() {
-    if (!this.manifest) return;
-    // Gently warm decoded buffers once audio is unlocked (~650 KB total)
+    if (!this.manifest || this._prefetching) return;
+    this._prefetching = true;
+    // Download the clips one by one once sound is allowed (about 9 MB), so that no line starts late.
     const urls = [...new Set(Object.values(this.manifest))];
     urls.forEach((url, idx) => {
       setTimeout(() => {
-        if (!this._bufferCache.has(url)) this._fetchBuffer(url);
+        this._fetchFile(url);
       }, idx * 80);
     });
   }

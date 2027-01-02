@@ -1,12 +1,24 @@
 /* Moving unseen at night (Chapter 3 and Extra 1).
    - A loudness bar driven by stance, loose gravel and gunshots.
    - Light: sweeping lamps, and parachute flares. Under a flare whoever moves is seen, whoever lies still is not.
-   - How far the enemy has noticed Arjun (HIDDEN / CAUTION / SPOTTED), with a callback once they have.
+   - Each man on watch sees and hears for himself (core/senses.js). Lying down hides Arjun from far off, not from
+     close by. A man who is not sure yet goes to look, and one who finds a dead comrade raises the alarm.
+   - The bar shows the man who has noticed most (HIDDEN / CAUTION / SPOTTED), with a callback once he is sure.
    - [E] close behind a man who has not noticed him: a kill nobody hears. */
 import { THREE } from '../core/three-global.js';
+import { HEARD_MOST, hearingRate, offFront, sightRate } from '../core/senses.js';
+
+const CURIOUS = 0.35; // From here on he goes to look
+const FORGETS = 0.1; // Per second, with nothing to see or hear
+const BODY_SEEN = 9; // Metres at which a dead man is made out in the dark
+const BEHIND = 1.2; // Radians off his front from which he can be taken silently
+
+const _eye = new THREE.Vector3();
+const _body = new THREE.Vector3();
 
 export class StealthFeature {
-  constructor(mountEl, player, input, hud, audio) {
+  constructor(mountEl, player, input, hud, audio, combat) {
+    this.combat = combat;
     this.mountEl = mountEl;
     this.player = player;
     this.input = input;
@@ -28,6 +40,9 @@ export class StealthFeature {
     this.onSpotted = null;
     this.onTakedown = null; // (enemy) => void
     this._t = 0;
+    this._bodies = new Set(); // Dead men who have been found
+    this._lookForBodies = 0;
+    this._warnAgain = 0;
 
     this._buildDom();
   }
@@ -57,7 +72,9 @@ export class StealthFeature {
     this.detFill = this.el.querySelector('#st-det-fill');
   }
 
-  configure({ searchlights = [], screeZones = [], onSpotted = null, onTakedown = null }) {
+  /* alertness: 1 for men on their guard, less for a tired one. */
+  configure({ searchlights = [], screeZones = [], alertness = 1, onSpotted = null, onTakedown = null }) {
+    this.alertness = alertness;
     this.searchlights = searchlights;
     this.screeZones = screeZones;
     this.onSpotted = onSpotted;
@@ -83,6 +100,7 @@ export class StealthFeature {
     this.inLight = false;
     this.flare = false;
     this.onScree = false;
+    this._bodies.clear();
   }
 
   _checkInSearchlight() {
@@ -112,6 +130,73 @@ export class StealthFeature {
     return false;
   }
 
+  /* How far Arjun is from the way this man looks, 0 to PI. */
+  _off(e) {
+    const { x, z } = e.mesh.position;
+    return offFront(e.mesh.rotation.y, this.player.position.x - x, this.player.position.z - z);
+  }
+
+  _notice(e, dt, { noise, lit, inSmoke }) {
+    const p = this.player;
+    const { x, z } = e.mesh.position;
+    const away = Math.hypot(p.position.x - x, p.position.z - z);
+    const seen = !e.canSee || inSmoke || p.dead ? 0 : sightRate({
+      away,
+      off: this._off(e),
+      stance: p.prone ? 'prone' : p.crouching ? 'crouch' : 'stand',
+      moving: Math.hypot(p.velocity.x, p.velocity.z) > 0.4,
+      lit,
+    });
+    const heard = p.dead ? 0 : hearingRate({ away, noise });
+    const sharp = this.combat.getDifficultyScale().senses * this.alertness;
+    if (seen > 0) e.awareness = Math.min(1, e.awareness + seen * sharp * dt);
+    if (heard > 0 && e.awareness < HEARD_MOST) e.awareness = Math.min(HEARD_MOST, e.awareness + heard * sharp * dt);
+    if (!seen && !heard) e.awareness = Math.max(0, e.awareness - FORGETS * dt);
+
+    if (e.bodyFound) { // He is on his way to a dead comrade, or bending over him
+      e.bodyFound -= dt;
+      if (e.bodyFound <= 0) e.awareness = 1;
+      return;
+    }
+    if (e.awareness < CURIOUS || (!seen && !heard)) return;
+    if (e.state !== 'search') {
+      this.combat.goLook(e, p.position.x, p.position.z, { shout: seen ? 'WHO IS THERE?' : 'WHAT WAS THAT?' });
+      if (this._t > this._warnAgain) {
+        this._warnAgain = this._t + 14;
+        this.hud.showToast(seen ? 'He has seen something. Get out of his sight' : 'He has heard you. Move away and keep still', 2.6);
+      }
+    } else if (e.search && Math.hypot(e.search.sx - p.position.x, e.search.sz - p.position.z) > 2) {
+      const { wait, time } = e.search; // He follows what he notices, without stopping again each time
+      this.combat.goLook(e, p.position.x, p.position.z);
+      Object.assign(e.search, { wait, time });
+    }
+    if (e.search) Object.assign(e.search, { sx: p.position.x, sz: p.position.z });
+  }
+
+  /* A few times a second: does anybody see one of the dead? */
+  _findBodies(dt, enemies) {
+    this._lookForBodies -= dt;
+    if (this._lookForBodies > 0) return;
+    this._lookForBodies = 0.4;
+    for (const dead of enemies) {
+      if (dead.alive || !dead.mesh.visible || this._bodies.has(dead)) continue;
+      const at = dead.mesh.position;
+      for (const e of enemies) {
+        if (!e.alive || e.bodyFound) continue;
+        const { x, y, z } = e.mesh.position;
+        const away = Math.hypot(at.x - x, at.z - z);
+        if (away > BODY_SEEN || offFront(e.mesh.rotation.y, at.x - x, at.z - z) > 1) continue;
+        if (!this.combat.hasLineOfSight(_eye.set(x, y + 1.45, z), _body.set(at.x, at.y + 0.4, at.z))) continue;
+        this._bodies.add(dead);
+        e.bodyFound = Math.max(3.5, 1.5 + away / 1.7);
+        e.awareness = Math.max(e.awareness, 0.6);
+        this.combat.goLook(e, at.x, at.z, { shout: 'GET UP! WHAT IS IT?' });
+        this.hud.showToast('He has found the body. Stop him before he raises the alarm', 3);
+        break;
+      }
+    }
+  }
+
   /* Returns optional [E] prompt string when behind an unaware sentry for silent takedown! */
   update(dt, enemies = [], inSmoke = false) {
     this._t += dt;
@@ -131,6 +216,7 @@ export class StealthFeature {
     this.onScree = this._checkOnScree();
     const inLamp = !inSmoke && this._checkInSearchlight();
     const inFlare = this.flare && !inSmoke && enemies.some((e) => e.alive && e.canSee);
+    const lit = inLamp || inFlare;
     this.inLight = inLamp || inFlare;
 
     // Real gunshot noise spikes! Firing a rifle rockets noise to 100% immediately!
@@ -157,7 +243,7 @@ export class StealthFeature {
           this.player.position.x - e.mesh.position.x,
           this.player.position.z - e.mesh.position.z
         );
-        if (d < 2.65 && (!this.compromised || !e.alerted)) {
+        if (d < 2.65 && (!this.compromised || !e.alerted) && this._off(e) > BEHIND) {
           prompt = '[E] Take him silently, from behind';
           if (this.input.consumeJustPressed('KeyE')) {
             this.audio.play('takedown');
@@ -175,35 +261,17 @@ export class StealthFeature {
       }
     }
 
-    // Update enemy awareness meter while still in stealth!
     if (!this.compromised) {
-      let delta = -16; // Smoothly cools off in shadow & silence
-      if (inSmoke) {
-        delta = -24;
-      } else {
-        if (inLamp) delta += this.player.prone ? 18 : this.player.crouching ? 32 : 58;
-        if (inFlare) {
-          const moving = Math.hypot(this.player.velocity.x, this.player.velocity.z) > 0.4;
-          if (moving) delta += this.player.prone ? 26 : this.player.crouching ? 44 : 70;
-          else delta += this.player.prone ? 2 : this.player.crouching ? 9 : 40;
-        }
-        if (effNoise > 0.65) delta += 52 * effNoise;
-        else if (effNoise > 0.4 && !this.player.crouching && !this.player.prone) delta += 16;
-
-        // Direct proximity to any alertable enemy within sight cone
-        for (const e of enemies) {
-          if (!e.alive) continue;
-          const d = Math.hypot(
-            this.player.position.x - e.mesh.position.x,
-            this.player.position.z - e.mesh.position.z
-          );
-          if (d < 13 && !this.player.prone) {
-            delta += (13 - d) * (this.player.crouching ? 2.1 : 4.2);
-          }
-        }
+      let most = 0;
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        if (!e.watch) this.combat.putOnWatch(e);
+        this._notice(e, dt, { noise: effNoise, lit, inSmoke });
+        most = Math.max(most, e.awareness);
       }
-
-      this.awareness = Math.max(0, Math.min(100, this.awareness + delta * dt));
+      this._findBodies(dt, enemies);
+      this.awareness = most * 100;
+      if (this.awareness > 30) this.player.heart.raise(0.15 + this.awareness * 0.007);
       if (this.awareness >= 100) {
         this.compromised = true;
         this.audio.play('alertSting');

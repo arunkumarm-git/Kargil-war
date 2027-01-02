@@ -723,6 +723,28 @@ kbd {
   transform: translate(-50%, -0.5rem);
 }
 
+/* Top right, out of the way of messages and of the picture in a scene */
+#save-note {
+  position: fixed;
+  right: var(--edge);
+  top: var(--edge);
+  z-index: 32;
+  font-size: 0.92rem;
+  color: var(--soft);
+  text-shadow: var(--lift);
+  opacity: 0;
+  transition: opacity 0.5s;
+}
+
+#save-note::before {
+  content: '✓ ';
+  color: var(--good);
+}
+
+#save-note.is-on {
+  opacity: 1;
+}
+
 #hud-subtitles {
   bottom: 5rem;
   z-index: 20;
@@ -1325,6 +1347,14 @@ kbd {
 
 /* ---------------- cold */
 
+#heart-edge {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(ellipse at center, rgba(20, 2, 0, 0) 52%, rgba(38, 4, 0, 0.85));
+  opacity: 0;
+}
+
 #frost-vignette {
   position: fixed;
   inset: 0;
@@ -1513,9 +1543,9 @@ kbd {
   color: var(--soft);
 }
 
-#chapter-about .primary-btn {
+#chapter-about button {
   min-width: 12rem;
-  margin-top: 0.4rem;
+  margin: 0.4rem 0.5rem 0 0;
 }
 
 .disclaimer {
